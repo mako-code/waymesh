@@ -217,14 +217,39 @@ func (e *androidEnv) peerLogin(t *testing.T) string {
 	return st.User[st.Self.UserID].LoginName
 }
 
+// The initial account may use a forwarded loopback server. Later browser
+// accounts use the emulator host, and signed-out Settings shows "Accounts".
+func settingsAccountRow(t *testing.T, controlURL, browserHost string) func(uiNode) bool {
+	t.Helper()
+	u, err := url.Parse(controlURL)
+	if err != nil || u.Hostname() == "" || browserHost == "" {
+		t.Fatal("missing test control or browser host")
+	}
+	host, accounts := u.Hostname(), appString(t, strAccounts)
+	return func(n uiNode) bool {
+		return n.Text == host || n.Text == browserHost || n.Text == accounts
+	}
+}
+
+func TestSettingsAccountRow(t *testing.T) {
+	match := settingsAccountRow(t, "http://127.0.0.1:12345", "10.0.2.2")
+	for _, label := range []string{"127.0.0.1", "10.0.2.2", appString(t, strAccounts)} {
+		if !match(uiNode{Text: label}) {
+			t.Errorf("missing account row for %q", label)
+		}
+	}
+	for _, label := range []string{"", "127.0.0.10", "Settings"} {
+		if match(uiNode{Text: label}) {
+			t.Errorf("matched unrelated row %q", label)
+		}
+	}
+}
+
 func openAccounts(t *testing.T, e *androidEnv) {
 	t.Helper()
 	openSettings(t, e)
-	// The row shows the test server's host when signed in and "Accounts" when not.
-	accounts := appString(t, strAccounts)
-	tap(t, e.adb, waitForAppNode(t, e, "the Settings account row", func(n uiNode) bool {
-		return n.Text == *emulatorHost || n.Text == accounts
-	}))
+	match := settingsAccountRow(t, e.controlURL, *emulatorHost)
+	tap(t, e.adb, waitForAppNode(t, e, "the Settings account row", match))
 	option := appString(t, strCustomControlMenu)
 	waitForAppNode(t, e, option, withText(option))
 }
