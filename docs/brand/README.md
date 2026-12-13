@@ -2,7 +2,7 @@
 
 ![Waymesh network globe and wordmark](../../metadata/en-US/images/featureGraphic.png)
 
-[Product tour](https://github.com/mako-code/waymesh/releases/download/v1.0.1/Waymesh-tour.mp4) · [Vector mark](mark.svg) · [App icon](../../metadata/en-US/images/icon.png) · [Screenshots](../../metadata/en-US/images/phoneScreenshots) · [Press notes and copy](press.md) · [Listing](../../metadata/en-US)
+[Product tour](https://github.com/mako-code/waymesh/releases/download/v1.0.2/Waymesh-tour.mp4) · [Vector mark](mark.svg) · [App icon](../../metadata/en-US/images/icon.png) · [Screenshots](../../metadata/en-US/images/phoneScreenshots) · [Press notes and copy](press.md) · [Listing](../../metadata/en-US)
 
 The mark pairs a silhouette of Earth with a single satellite above the Mediterranean. Keep the coastlines transparent and the gap around the satellite clear. Use the supplied single-color silhouette on small surfaces.
 
@@ -35,7 +35,7 @@ The export command refreshes the README header, store listing images and a separ
 
 Run `node docs/brand/render.cjs --readme` with the same dependencies to rebuild the animated banner. It uses the same globe, paths and wordmark as the static image. The dots travel only when the viewer allows motion. Both animated images have static alternatives.
 
-The controls preview uses the silent middle section of the [tour](https://github.com/mako-code/waymesh/releases/download/v1.0.1/Waymesh-tour.mp4). From the repository root, with the video in the current directory and FFmpeg and WebP tools installed, run the following.
+The controls preview uses the silent middle section of the [tour](https://github.com/mako-code/waymesh/releases/download/v1.0.2/Waymesh-tour.mp4). From the repository root, with the video in the current directory and FFmpeg and WebP tools installed, run the following.
 
 ```sh
 frames="$(mktemp -d)"
