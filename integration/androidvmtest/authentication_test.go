@@ -24,11 +24,13 @@ import (
 const browserPeerHostname = "tsnetbrowserpeer"
 
 func logInToCustomControlServer(t *testing.T, e *androidEnv) {
+	// Boot completion does not mean Android has a route to the host yet.
+	e.waitForProbeBody(t, e.controlURL+"/waymesh-ready", "ready")
 	addAccountWithCustomServer(t, e)
 	addAccountWithAuthKey(t, e)
+	waitForNodeCount(t, e.control, 2)
 	allowNotifications(t, e)
 	waitForConnected(t, e)
-	waitForNodeCount(t, e.control, 2)
 	e.checkPeerTraffic(t)
 	checkSettingsShowServer(t, e)
 }
@@ -47,7 +49,28 @@ func addAccount(t *testing.T, e *androidEnv, menuItem, screenText, value string,
 	waitForAppNode(t, e, text, withText(text))
 	typeInto(t, e.adb, waitForAppNode(t, e, "the text field", withClass(editTextClass)), value)
 	hideKeyboard(t, e.adb)
-	tap(t, e.adb, waitForAppNode(t, e, "the Add account button", withText(appString(t, strAddAccount))))
+	// Compose can publish the label before the submit action becomes enabled.
+	label := appString(t, strAddAccount)
+	tap(t, e.adb, waitForAppNode(t, e, "the enabled Add account button", enabledButton(label)))
+}
+
+func enabledButton(label string) func(uiNode) bool {
+	return func(n uiNode) bool {
+		return n.Enabled && n.Clickable && n.holds(withText(label))
+	}
+}
+
+func TestEnabledButton(t *testing.T) {
+	label := uiNode{Text: "Add", Enabled: true}
+	button := uiNode{Clickable: true, Children: []uiNode{label}}
+	match := enabledButton("Add")
+	if match(label) || match(button) {
+		t.Fatal("matched a plain label or disabled button")
+	}
+	button.Enabled = true
+	if !match(button) || !match(uiNode{Text: "Add", Enabled: true, Clickable: true}) || enabledButton("Other")(button) {
+		t.Fatal("expected only the enabled button with the requested label")
+	}
 }
 
 func addAccountWithCustomServer(t *testing.T, e *androidEnv) {
@@ -70,7 +93,23 @@ func addAccountWithAuthKey(t *testing.T, e *androidEnv) {
 
 func allowNotifications(t *testing.T, e *androidEnv) {
 	t.Helper()
-	tap(t, e.adb, waitForAppNode(t, e, "the optional status switch", withText(appString(t, strLiveStatus))))
+	// The action is pinned below a scrollable panel. On a compact display
+	// the panel's last row may be absent from the accessibility tree.
+	done, status := appString(t, strSetupDone), appString(t, strLiveStatus)
+	waitForAppNode(t, e, "setup completion", withText(done))
+	var toggle uiNode
+	pollUI(t, e.adb, "the optional status switch", func(s uiScreen) bool {
+		if s.pkg() != androidPackage || !s.has(withText(done)) {
+			return false
+		}
+		if row, ok := s.row(withText(status)); ok && row.Enabled {
+			toggle = row
+			return true
+		}
+		swipeUp(t, e.adb)
+		return false
+	})
+	tap(t, e.adb, toggle)
 	tap(t, e.adb, waitForNode(t, e.adb, "the notifications permission dialog", withResourceIDSuffix(":id/permission_allow_button")))
 	tap(t, e.adb, waitForAppNode(t, e, "finish setup", withText(appString(t, strSetupDone))))
 }
@@ -119,7 +158,12 @@ func fastUserSwitching(t *testing.T, e *androidEnv, b *browserTailnet, first str
 	tap(t, e.adb, waitForAppNode(t, e, add, withText(add)))
 	showMainScreen(t, e)
 	visits := b.visits.Load()
-	addAccount(t, e, strCustomControlMenu, strCustomControlDesc, b.controlURL, false)
+	// Add account starts the default HTTPS login. Chrome is disabled and our
+	// test browser only handles the local HTTP control server. Its expected
+	// error can arrive while navigating to the alternate server form.
+	adding := *e
+	adding.dismissDialog = missingBrowserDialog(appString(t, "login_browser_unavailable"))
+	addAccount(t, &adding, strCustomControlMenu, strCustomControlDesc, b.controlURL, false)
 	b.waitForVisits(t, visits+1)
 	showMainScreen(t, e)
 	waitForConnected(t, e)
@@ -129,6 +173,37 @@ func fastUserSwitching(t *testing.T, e *androidEnv, b *browserTailnet, first str
 		switchToAccount(t, e, login)
 		e.waitForProbeBody(t, b.peerURL, login)
 		checkCurrentAccount(t, e, login)
+	}
+}
+
+func missingBrowserDialog(message string) func(uiScreen) (uiNode, bool) {
+	return func(s uiScreen) (uiNode, bool) {
+		if s.pkg() != androidPackage || !s.has(withText(message)) {
+			return uiNode{}, false
+		}
+		return s.find(func(n uiNode) bool {
+			return n.ResourceID == "android:id/button1" && n.Enabled && n.Clickable
+		})
+	}
+}
+
+func TestMissingBrowserDialog(t *testing.T) {
+	message := appString(t, "login_browser_unavailable")
+	match := missingBrowserDialog(message)
+	s := uiScreen{nodes: []uiNode{
+		{Package: androidPackage, Text: message},
+		{ResourceID: "android:id/button1", Clickable: true, Enabled: true},
+	}}
+	if _, ok := match(s); !ok {
+		t.Fatal("expected browser unavailable dialog")
+	}
+	s.nodes[0].Package = "other"
+	if _, ok := match(s); ok {
+		t.Fatal("matched another app's dialog")
+	}
+	s.nodes[0] = uiNode{Package: androidPackage, Text: "Login failed"}
+	if _, ok := match(s); ok {
+		t.Fatal("matched an unrelated error")
 	}
 }
 
@@ -167,6 +242,11 @@ func waitForMainText(t *testing.T, e *androidEnv, want string) {
 	failed := appString(t, strLogoutFailed)
 	n := waitForAppNode(t, e, want, func(n uiNode) bool { return n.Text == want || n.Text == failed })
 	if n.Text == failed {
+		// A terminal dialog bypasses pollUI's timeout diagnostics. Check both
+		// sides of the failed logout without issuing another logout request.
+		t.Logf("test control nodes after failure: %d", e.control.NumNodes())
+		t.Logf("control reachability after failure: %q", e.probe(t, e.controlURL+"/waymesh-ready"))
+		logUIDiagnostics(t, e.adb, uiScreen{}, nil)
 		t.Fatalf("the app showed %q while waiting for %q", failed, want)
 	}
 }

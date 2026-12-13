@@ -14,7 +14,7 @@ if [ "$seconds" -lt 1 ]; then
     exit 2
 fi
 
-app=app.waymesh.android
+app=${WAYMESH_PACKAGE:-app.waymesh.android.debug}
 process_id() {
     adb shell pidof "$app" | tr -d '\r'
 }

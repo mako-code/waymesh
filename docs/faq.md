@@ -8,7 +8,7 @@ Yes. Install Waymesh alongside the official client and sign in to your existing 
 
 ## What if Android refuses the update?
 
-Check the [signer](../SECURITY.md#verify-the-signer) and version first. Update the public build in place with a newer official Waymesh APK. A developer-signed build uses a different key. Switching from one requires a reinstall, which removes local settings, places and account state. Record any rules you need first and expect to sign in again. Avoid uninstalling a working version to resolve an unexpected signature mismatch.
+Check the [signer](../SECURITY.md#verify-the-signer) and version first. Update the public build in place with a newer official Waymesh APK. Waymesh Dev installs alongside the public app and starts with its own data. Older debug builds shared the public package name and used a different key. Switching from one of those requires a reinstall, which removes local settings, places and account state. Record any rules you need first and expect to sign in again. Avoid uninstalling a working version to resolve an unexpected signature mismatch.
 
 ## Sign-in never opens
 

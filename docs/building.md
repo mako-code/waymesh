@@ -4,18 +4,26 @@ Run commands from the repository root. The Android Gradle project lives in `andr
 
 ## Toolchain
 
-Use a Go installation compatible with [go.mod](../go.mod), JDK 21, Make, Git and the Android SDK with Command-line Tools (latest). Set `ANDROID_HOME` and `JAVA_HOME` for your installation. See [gradle.properties](../android/gradle.properties) for SDK versions.
+Use macOS or Linux with JDK 21, GNU Make, Git, curl, tar, zip, unzip, Python 3 and the Android SDK with Command-line Tools (latest). The [Go wrapper](../tool/go) downloads the pinned toolchain on first use. Set `ANDROID_HOME` and `JAVA_HOME` for your installation. See [gradle.properties](../android/gradle.properties) for SDK versions.
 
 The Makefile targets Android API 36 and compiles against 37.2 with Build Tools 36.0.0. Use the SDK Manager or review `make androidsdk` first. That target accepts SDK licenses and updates installed tools. The repository pins NDK 27.0.11902837 for Go, native debug symbols and Gradle. Install that revision before building.
 
 ## Local build
 
 ```sh
-make tailscale-debug GOMOBILE_TARGET=android/arm64
-adb install -r tailscale-debug.apk
+./scripts/setup-dev.sh
 ```
 
-Omit `GOMOBILE_TARGET` to build all supported architectures. Use `android/amd64` for an x86-64 emulator. Rebuild the Go archive when changing targets. The architecture of `libgojni.so` determines where a single-architecture build will work.
+The script checks prerequisites, downloads build dependencies, builds the native library and runs tests. It produces `tailscale-debug.apk` for ARM64 by default. It leaves devices and SDK licenses alone. For a toolchain check only, use `./scripts/setup-dev.sh --check`.
+
+| Target | Command |
+| --- | --- |
+| x86-64 emulator | `GOMOBILE_TARGET=android/amd64 ./scripts/setup-dev.sh` |
+| All four ABIs | `GOMOBILE_TARGET=android ./scripts/setup-dev.sh` |
+
+Install on a test device with `adb install -r tailscale-debug.apk`. Look for **Waymesh Dev** (`app.waymesh.android.debug`). It has separate data and launcher shortcuts. Android permits one active VPN per profile, so connecting either app can disconnect the other. Use a disposable emulator to avoid interrupting your connection.
+
+Rebuild the Go archive when changing targets. The architecture of `libgojni.so` determines where a single-architecture build will work.
 
 For Kotlin iteration, open `android/` in Android Studio after building the native library. From a shell with the native prerequisites in place, run the following.
 
@@ -96,7 +104,7 @@ To check for replayed animations, take a second reading of the total frame count
 
 ## Check idle work
 
-Open the app and leave the screen unchanged until its animations settle. Run `./scripts/check-idle.sh 60` with one Android target connected, or set `ANDROID_SERIAL` to choose a target. Repeat on the same screen with the same connection state and brightness. Record the Android version, network, peer count and whether Battery Saver is on.
+Open the app and leave the screen unchanged until its animations settle. Run `WAYMESH_PACKAGE=app.waymesh.android ./scripts/check-idle.sh 60` for the release or `./scripts/check-idle.sh 60` for Waymesh Dev with one Android target connected, or set `ANDROID_SERIAL` to choose a target. Repeat on the same screen with the same connection state and brightness. Record the Android version, network, peer count and whether Battery Saver is on.
 
 The script reports additional frames, frames Android marked janky, cumulative process CPU time at both ends of the interval and a final memory sample. It uses read-only ADB diagnostics and leaves existing frame counters intact. Device rotation, locking or a process restart can invalidate a sample. A quiet screen can still use power for networking. Measure energy separately on an unplugged handset.
 

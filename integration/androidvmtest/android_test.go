@@ -59,9 +59,19 @@ var (
 	waitTimeout   = flag.Duration("android.wait", 2*time.Minute, "time to wait for Android to register with testcontrol")
 )
 
+// Only the isolated, minified smoke job runs with the production ID.
+// Default to the development app because these tests clear application data.
+var (
+	androidPackage = func() string {
+		if os.Getenv("WAYMESH_SMOKE_RELEASE") == "1" {
+			return "app.waymesh.android"
+		}
+		return "app.waymesh.android.debug"
+	}()
+	mainActivity = androidPackage + "/com.tailscale.ipn.MainActivity"
+)
+
 const (
-	androidPackage    = "app.waymesh.android"
-	mainActivity      = androidPackage + "/com.tailscale.ipn.MainActivity"
 	probePackage      = "com.tailscale.ipn.integrationprobe"
 	probeReceiver     = probePackage + "/.NetprobeReceiver"
 	loginAction       = "app.waymesh.android.integration.LOGIN"
@@ -78,12 +88,14 @@ func TestAndroidAuthKeyLogin(t *testing.T) {
 }
 
 type androidEnv struct {
-	adb        adbRunner
-	control    *testcontrol.Server
-	controlURL string
-	peer       *tsnet.Server
-	peerIP     netip.Addr
-	derpMap    *tailcfg.DERPMap
+	// Optional one-shot handler scoped to a specific navigation flow.
+	dismissDialog func(uiScreen) (uiNode, bool)
+	adb           adbRunner
+	control       *testcontrol.Server
+	controlURL    string
+	peer          *tsnet.Server
+	peerIP        netip.Addr
+	derpMap       *tailcfg.DERPMap
 }
 
 func newAndroidEnv(t *testing.T) *androidEnv {
@@ -113,7 +125,13 @@ func newAndroidEnv(t *testing.T) *androidEnv {
 		AllNodesSameUser: true,
 		MagicDNSDomain:   magicDNSDomain,
 	}
-	controlServer := httptest.NewServer(control)
+	// Exercise the emulator-to-host route independently of VPN registration.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/waymesh-ready", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "ready")
+	})
+	mux.Handle("/", control)
+	controlServer := httptest.NewServer(mux)
 	t.Cleanup(controlServer.Close)
 
 	controlURL := rewriteHost(t, controlServer.URL, *emulatorHost)

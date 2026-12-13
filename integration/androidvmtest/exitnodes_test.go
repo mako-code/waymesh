@@ -114,6 +114,10 @@ func stopUsingExitNode(t *testing.T, e *androidEnv) {
 	none := appString(t, strNone)
 	tap(t, e.adb, waitForAppNode(t, e, "None in the exit node list", withText(none)))
 	waitForExitNodeRow(t, e, none)
+	// The selection updates before Android finishes replacing the VPN routes.
+	// Verify both paths before starting another exit session or logging out.
+	e.waitForProbeBody(t, e.controlURL+"/waymesh-ready", "ready")
+	e.waitForProbeBody(t, fmt.Sprintf("http://%s/", e.peerIP), wantBody)
 }
 
 func waitForExitNodeRow(t *testing.T, e *androidEnv, texts ...string) {
