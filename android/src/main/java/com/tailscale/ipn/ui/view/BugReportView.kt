@@ -84,24 +84,26 @@ fun BugReportView(backToSettings: () -> Unit, model: BugReportViewModel = viewMo
             Modifier.padding(16.dp),
         )
       }
-      OpenURLButton(stringResource(R.string.wm_project_help), Links.WAYMESH_ISSUES)
-      Lists.InfoItem(stringResource(R.string.wm_diagnostic_note))
-      when {
-        loading -> androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
-        bugReportID.isBlank() ->
-            androidx.compose.material3.Button(
-                modifier = Modifier.padding(16.dp).fillMaxWidth(),
-                onClick = model::retry,
-            ) {
-              Text(stringResource(if (failed) R.string.try_again else R.string.wm_generate))
-            }
-        else -> ClipboardValueView(bugReportID, title = stringResource(R.string.bug_report_id))
-      }
+      SettingsGroup {
+        OpenURLButton(stringResource(R.string.wm_project_help), Links.WAYMESH_ISSUES)
+        Lists.InfoItem(stringResource(R.string.wm_diagnostic_note))
+        when {
+          loading -> androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+          bugReportID.isBlank() ->
+              androidx.compose.material3.Button(
+                  modifier = Modifier.padding(16.dp).fillMaxWidth(),
+                  onClick = model::retry,
+              ) {
+                Text(stringResource(if (failed) R.string.try_again else R.string.wm_generate))
+              }
+          else -> ClipboardValueView(bugReportID, title = stringResource(R.string.bug_report_id))
+        }
 
-      if (bugReportID.isNotBlank()) {
-        Lists.InfoItem(stringResource(id = R.string.bug_report_id_desc))
-        Lists.MultilineDescription {
-          Text(text = contactText(), style = MaterialTheme.typography.bodyMedium)
+        if (bugReportID.isNotBlank()) {
+          Lists.InfoItem(stringResource(id = R.string.bug_report_id_desc))
+          Lists.MultilineDescription {
+            Text(text = contactText(), style = MaterialTheme.typography.bodyMedium)
+          }
         }
       }
     }

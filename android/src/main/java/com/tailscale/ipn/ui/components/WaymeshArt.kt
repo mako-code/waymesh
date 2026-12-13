@@ -30,7 +30,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.model.Tailcfg
+import com.tailscale.ipn.ui.theme.LocalAppearance
 import com.tailscale.ipn.ui.theme.LocalNight
+import com.tailscale.ipn.ui.theme.Palette
 import com.tailscale.ipn.ui.theme.motionEnabled
 import kotlin.math.*
 import kotlinx.coroutines.Dispatchers
@@ -120,7 +122,9 @@ private object EarthSamples {
 internal fun DottedEarth(modifier: Modifier, rotation: GlobeRotation) {
   val resources = androidx.compose.ui.platform.LocalResources.current
   val night = LocalNight.current
-  val ink = MaterialTheme.colorScheme.onSurface
+  val colors = MaterialTheme.colorScheme
+  val festive = LocalAppearance.current.palette == Palette.Solstice
+  val ink = colors.onSurface
   // Returning from Settings should not show a blank frame while waiting
   // for a dispatcher. Only the first decode needs a worker.
   val samples by
@@ -138,6 +142,8 @@ internal fun DottedEarth(modifier: Modifier, rotation: GlobeRotation) {
         val opacity =
             if (night) intArrayOf(100, 75, 64, 54, 151, 179, 201, 211)
             else intArrayOf(69, 63, 54, 46, 137, 156, 177, 193)
+        val ocean = (if (festive) colors.tertiary else ink).toArgb()
+        val land = (if (festive) colors.primary else ink).toArgb()
         val diameter =
             FloatArray(8) { i ->
               size.minDimension * .5f * (if (i < 4) .0115f else .023f) * (.58f + .14f * (i % 4))
@@ -146,6 +152,7 @@ internal fun DottedEarth(modifier: Modifier, rotation: GlobeRotation) {
           earth.project(size.minDimension, -.17453f + rotation.longitude, rotation.tilt)
           val canvas = drawContext.canvas.nativeCanvas
           for (i in 0..7) {
+            paint.color = if (i < 4) ocean else land
             paint.alpha = opacity[i]
             paint.strokeWidth = diameter[i]
             if (earth.sizes[i] > 0) canvas.drawPoints(earth.batches[i], 0, earth.sizes[i], paint)
@@ -401,6 +408,8 @@ internal fun Modifier.sharedDevice(id: String?): Modifier {
 @Composable
 fun NetworkHero(icon: Int, modifier: Modifier = Modifier, deviceId: String? = null) {
   val phase = sceneClock(3450)
+  val festive =
+      icon == R.drawable.waymesh_mark && LocalAppearance.current.palette == Palette.Solstice
   val colors = MaterialTheme.colorScheme
   Box(modifier.fillMaxWidth().height(146.dp), contentAlignment = Alignment.Center) {
     if (icon == R.drawable.waymesh_mark) Snowfall()
@@ -431,6 +440,8 @@ fun NetworkHero(icon: Int, modifier: Modifier = Modifier, deviceId: String? = nu
               }
           val base = colors.onSurfaceVariant.copy(alpha = .32f).toArgb()
           val accent = colors.primary.copy(alpha = .68f).toArgb()
+          val gold = colors.tertiary.copy(alpha = .8f).toArgb()
+          val berry = colors.secondary.copy(alpha = .8f).toArgb()
           onDrawBehind {
             val t = phase.value
             val w = size.width
@@ -448,7 +459,13 @@ fun NetworkHero(icon: Int, modifier: Modifier = Modifier, deviceId: String? = nu
                         sineWeight[j] * sine +
                         cosineWeight[j] * cosine
               }
-              paint.color = if (i == 9) accent else base
+              paint.color =
+                  when {
+                    i == 9 -> accent
+                    festive && i == 3 -> berry
+                    festive && i == 15 -> gold
+                    else -> base
+                  }
               canvas.drawPoints(points, paint)
               if (i % 6 == 3 && t < 1f) {
                 val p = (t * 2.35f - i * .019f).coerceIn(0f, 2f) % 1f
@@ -458,7 +475,9 @@ fun NetworkHero(icon: Int, modifier: Modifier = Modifier, deviceId: String? = nu
                     points[2 * left + 1] +
                         (x - left) * (points[2 * left + 3] - points[2 * left + 1])
                 drawCircle(
-                    colors.primary.copy(alpha = min(1f, 10f * min(p, 1f - p))),
+                    (if (festive) Color(paint.color) else colors.primary).copy(
+                        alpha = min(1f, 10f * min(p, 1f - p))
+                    ),
                     2.1.dp.toPx(),
                     Offset(w * p, y),
                 )

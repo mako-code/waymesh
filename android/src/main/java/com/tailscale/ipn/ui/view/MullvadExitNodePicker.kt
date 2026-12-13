@@ -27,7 +27,6 @@ import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.util.LoadingIndicator
 import com.tailscale.ipn.ui.util.flag
-import com.tailscale.ipn.ui.util.itemsWithDividers
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerNav
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModel
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModelFactory
@@ -114,23 +113,25 @@ private fun MullvadExitNodePickerScreen(
     LazyColumn(modifier = Modifier.padding(innerPadding)) {
       if (state.nodes.size > 1) {
         item {
-          ListItemExitNode(
-              node =
-                  ExitNode(
-                      id = state.best.id,
-                      label = stringResource(R.string.best_available),
-                      online = state.best.online,
-                      selected = false,
-                  ),
-              forcedExitNodeId = state.forcedExitNodeId,
-              isRunningExitNode = state.isRunningExitNode,
-              setExitNode = setExitNode,
-          )
+          SettingsGroup(spaced = true) {
+            ListItemExitNode(
+                node =
+                    ExitNode(
+                        id = state.best.id,
+                        label = stringResource(R.string.best_available),
+                        online = state.best.online,
+                        selected = false,
+                    ),
+                forcedExitNodeId = state.forcedExitNodeId,
+                isRunningExitNode = state.isRunningExitNode,
+                setExitNode = setExitNode,
+            )
+          }
           Lists.SectionDivider()
         }
       }
 
-      itemsWithDividers(state.nodes) { node ->
+      settingsItems(state.nodes) { node ->
         ListItemExitNode(
             node = node,
             forcedExitNodeId = state.forcedExitNodeId,

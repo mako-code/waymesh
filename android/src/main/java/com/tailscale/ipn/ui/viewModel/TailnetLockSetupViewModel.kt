@@ -38,18 +38,18 @@ class TailnetLockSetupViewModel(
   private val _statusItems = MutableStateFlow<List<StatusItem>>(emptyList())
   val statusItems: StateFlow<List<StatusItem>> = _statusItems.asStateFlow()
 
-  private val _nodeKey = MutableStateFlow("unknown")
-  val nodeKey: StateFlow<String> = _nodeKey.asStateFlow()
+  private val _nodeKey = MutableStateFlow<String?>(null)
+  val nodeKey: StateFlow<String?> = _nodeKey.asStateFlow()
 
-  private val _tailnetLockKey = MutableStateFlow("unknown")
-  val tailnetLockKey: StateFlow<String> = _tailnetLockKey.asStateFlow()
+  private val _tailnetLockKey = MutableStateFlow<String?>(null)
+  val tailnetLockKey: StateFlow<String?> = _tailnetLockKey.asStateFlow()
 
   suspend fun load() = suspendCancellableCoroutine { continuation ->
     dataSource.loadStatus(viewModelScope) { result ->
       if (!continuation.isActive) return@loadStatus
       _statusItems.value = generateStatusItems(result.getOrNull())
-      _nodeKey.value = result.getOrNull()?.NodeKey ?: "unknown"
-      _tailnetLockKey.value = result.getOrNull()?.PublicKey ?: "unknown"
+      _nodeKey.value = displayLockKey(result.getOrNull()?.NodeKey)
+      _tailnetLockKey.value = displayLockKey(result.getOrNull()?.PublicKey)
       continuation.resume(Unit)
     }
   }
@@ -87,4 +87,11 @@ class TailnetLockSetupViewModel(
             )
         )
       }
+}
+
+internal fun displayLockKey(raw: String?): String? {
+  val key = raw?.trim() ?: return null
+  val value = key.substringAfter(':')
+  if (value.isBlank() || value.all { it == '0' }) return null
+  return if (key.startsWith("nlpub:")) "tlpub:$value" else key
 }

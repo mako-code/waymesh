@@ -37,7 +37,6 @@ import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.util.LoadingIndicator
-import com.tailscale.ipn.ui.util.itemsWithDividers
 import com.tailscale.ipn.ui.viewModel.SubnetRoutingViewModel
 import com.tailscale.ipn.ui.viewModel.SubnetRoutingViewModelFactory
 import kotlin.Boolean
@@ -171,7 +170,7 @@ private fun SubnetRoutingScreen(
           }
         }
 
-        itemsWithDividers(state.subnetRoutes, key = { it }) { route ->
+        settingsItems(state.subnetRoutes, key = { it }) { route ->
           SubnetRouteRowView(
               route = route,
               onEdit = { startEditingRoute(route) },

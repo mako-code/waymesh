@@ -9,7 +9,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.tailscale.ipn.ui.theme.ts_color_light_blue
 
 @Composable
 fun ActivityIndicator(progress: Double, size: Int = 32) {
@@ -19,8 +18,8 @@ fun ActivityIndicator(progress: Double, size: Int = 32) {
   LinearProgressIndicator(
       progress = { progress.toFloat() },
       modifier = Modifier.width(size.dp),
-      color = ts_color_light_blue,
-      trackColor = MaterialTheme.colorScheme.secondary,
+      color = MaterialTheme.colorScheme.primary,
+      trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
       gapSize = -height,
       drawStopIndicator = {},
   )

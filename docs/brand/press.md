@@ -14,7 +14,7 @@ Your devices, one network. Meet Waymesh for Android. Find your machines on a dot
 
 ## Publishing notes
 
-- **Status** — Waymesh 1.0.0 is distributed through GitHub Releases. Places is experimental. Keep battery and speed comparisons out of launch copy until measured.
+- **Status** — Waymesh 1.0.1 is distributed through GitHub Releases. Places is experimental. Keep battery and speed comparisons out of launch copy until measured.
 - **Credit** — Waymesh contributors. Based on the open-source Tailscale Android client. Waymesh is independent of Tailscale Inc.
 - **Artwork** — Use the two-tone globe on light surfaces and the mint version on dark ones. Leave at least one node diameter of clear space around the mark. Use the square icon for stores that apply their own mask.
 - **Palette** — Pine `#073F37`, Alpine `#00694F`, mint `#A4F5CA`, sea glass `#63D6BD`, chalk `#F6F7F3`. Use system sans-serif for interface copy.

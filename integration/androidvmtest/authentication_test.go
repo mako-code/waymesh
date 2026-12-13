@@ -33,27 +33,20 @@ func logInToCustomControlServer(t *testing.T, e *androidEnv) {
 	checkSettingsShowServer(t, e)
 }
 
-func openAccountsMenuItem(t *testing.T, e *androidEnv, item string) {
-	t.Helper()
-	tap(t, e.adb, waitForAppNode(t, e, "the settings button", withDesc(settingsDesc)))
-	tap(t, e.adb, waitForAppNode(t, e, "the Accounts row", withText(appString(t, strAccounts))))
-	tap(t, e.adb, waitForAppNode(t, e, "the Accounts menu", withDesc(accountsMenuDesc)))
-	tap(t, e.adb, waitForAppNode(t, e, item, withText(item)))
-}
-
 func addAccount(t *testing.T, e *androidEnv, menuItem, screenText, value string, setup bool) {
 	t.Helper()
 	if setup {
 		n := waitForAppNode(t, e, "other sign-in options", withText(appString(t, strSetupOther)))
 		tap(t, e.adb, n)
-		choice := appString(t, menuItem)
-		tap(t, e.adb, waitForAppNode(t, e, choice, withText(choice)))
 	} else {
-		openAccountsMenuItem(t, e, appString(t, menuItem))
+		openAccounts(t, e)
 	}
+	choice := appString(t, menuItem)
+	tap(t, e.adb, waitForAppNode(t, e, choice, withText(choice)))
 	text := appString(t, screenText)
 	waitForAppNode(t, e, text, withText(text))
 	typeInto(t, e.adb, waitForAppNode(t, e, "the text field", withClass(editTextClass)), value)
+	hideKeyboard(t, e.adb)
 	tap(t, e.adb, waitForAppNode(t, e, "the Add account button", withText(appString(t, strAddAccount))))
 }
 
@@ -99,9 +92,11 @@ func logOut(t *testing.T, e *androidEnv) {
 	tap(t, e.adb, waitForAppNode(t, e, button, withText(button)))
 	waitForMainText(t, e, appString(t, strLoginToJoin))
 	openAccounts(t, e)
-	add := appString(t, strAddAnotherAccount)
+	signIn := appString(t, strLogIn)
+	deleteTailnet := appString(t, strDeleteTailnet)
 	pollUI(t, e.adb, login+" gone from the Accounts list", func(s uiScreen) bool {
-		return s.has(withText(add)) && !s.has(withText(login)) && len(checkedNodes(s)) == 0
+		return s.has(withText(signIn)) && !s.has(withText(login)) && !s.has(withText(button)) &&
+			!s.has(withText(deleteTailnet)) && len(checkedNodes(s)) == 0
 	})
 }
 
@@ -155,8 +150,8 @@ func openAccounts(t *testing.T, e *androidEnv) {
 	tap(t, e.adb, waitForAppNode(t, e, "the Settings account row", func(n uiNode) bool {
 		return n.Text == *emulatorHost || n.Text == accounts
 	}))
-	add := appString(t, strAddAnotherAccount)
-	waitForAppNode(t, e, add, withText(add))
+	option := appString(t, strCustomControlMenu)
+	waitForAppNode(t, e, option, withText(option))
 }
 
 func switchToAccount(t *testing.T, e *androidEnv, login string) {

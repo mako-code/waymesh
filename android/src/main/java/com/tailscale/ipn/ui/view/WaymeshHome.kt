@@ -527,7 +527,8 @@ internal fun WaymeshHome(
                 }
           }
         }
-    if (exact.size > 1) item("ambiguous") { Hint(stringResource(R.string.smart_ambiguous)) }
+    if (exact.size > 1)
+        item("ambiguous") { Panel { Hint(stringResource(R.string.smart_ambiguous)) } }
     itemsIndexed(
         results,
         key = { _, peer -> "peer:" + peer.StableID },

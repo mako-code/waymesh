@@ -17,8 +17,8 @@ type appTheme struct {
 }
 
 var (
-	lightTheme = appTheme{nightMode: "no", background: rgb(0xF7F5F4), surface: rgb(0xFFFFFF)}
-	darkTheme  = appTheme{nightMode: "yes", background: rgb(0x181717), surface: rgb(0x232222)}
+	lightTheme = appTheme{nightMode: "no", background: rgb(0xF6F6F3), surface: rgb(0xFFFFFF)}
+	darkTheme  = appTheme{nightMode: "yes", background: rgb(0x171918), surface: rgb(0x202220)}
 )
 
 func rgb(v uint32) color.NRGBA {
@@ -29,11 +29,11 @@ func appDisplaysIn(t *testing.T, e *androidEnv, want, other appTheme) {
 	showMainScreen(t, e)
 	waitForConnected(t, e)
 	restoreNightMode(t, e.adb)
-	connected, peer := withText(appString(t, strConnected)), withText(peerHostname)
+	devices, connected := withText(appString(t, strDevices)), withText(appString(t, strConnected))
 	setNightMode(t, e.adb, other.nightMode)
-	waitForThemeColors(t, e, "the main screen", connected, peer, other)
+	waitForThemeColors(t, e, "the main screen", devices, connected, other)
 	setNightMode(t, e.adb, want.nightMode)
-	waitForThemeColors(t, e, "the main screen", connected, peer, want)
+	waitForThemeColors(t, e, "the main screen", devices, connected, want)
 	openSettings(t, e)
 	title, dns := withText(appString(t, strSettingsTitle)), withText(appString(t, strDNSSettings))
 	waitForThemeColors(t, e, "Settings", title, dns, want)

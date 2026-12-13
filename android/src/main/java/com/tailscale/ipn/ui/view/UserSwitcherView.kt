@@ -229,24 +229,25 @@ private fun UserSwitcherScreen(
             onBack = nav.backToSettings,
             isTv = isTv,
             actions = {
-              Row {
-                if (state.showHeaderMenu) {
-                  FusMenu(
-                      onDismiss = { toggleHeaderMenu(false) },
-                      onCustomClick = {
-                        toggleHeaderMenu(false)
-                        nav.onNavigateCustomControl()
-                      },
-                      onAuthKeyClick = {
-                        toggleHeaderMenu(false)
-                        nav.onNavigateToAuthKey()
-                      },
-                  )
-                }
-                IconButton(onClick = { toggleHeaderMenu(!state.showHeaderMenu) }) {
-                  Icon(Icons.Default.MoreVert, "menu")
-                }
-              }
+              if (isTv)
+                  Row {
+                    if (state.showHeaderMenu) {
+                      FusMenu(
+                          onDismiss = { toggleHeaderMenu(false) },
+                          onCustomClick = {
+                            toggleHeaderMenu(false)
+                            nav.onNavigateCustomControl()
+                          },
+                          onAuthKeyClick = {
+                            toggleHeaderMenu(false)
+                            nav.onNavigateToAuthKey()
+                          },
+                      )
+                    }
+                    IconButton(onClick = { toggleHeaderMenu(!state.showHeaderMenu) }) {
+                      Icon(Icons.Default.MoreVert, "menu")
+                    }
+                  }
             },
         )
       }
@@ -256,7 +257,7 @@ private fun UserSwitcherScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       LazyColumn(Modifier.padding(horizontal = if (isTv) 0.dp else 16.dp)) {
-        if (!isTv)
+        if (!isTv && state.users.isNotEmpty())
             item {
               Text(
                   stringResource(R.string.wm_accounts_help),
@@ -287,11 +288,14 @@ private fun UserSwitcherScreen(
               }
             }
         item {
-          Lists.SectionDivider()
-          if (isTv) ListItemText(R.string.add_account, onClick = addProfile)
+          if (state.users.isNotEmpty() || isTv) Lists.SectionDivider()
+          val firstLogin = state.users.isEmpty() && state.currentUser == null
+          val accountAction = if (firstLogin) login else addProfile
+          val accountLabel = if (firstLogin) R.string.log_in else R.string.add_account
+          if (isTv) ListItemText(accountLabel, onClick = accountAction)
           else
               Panel {
-                WaymeshLink(R.drawable.wm_phone, R.string.add_account, addProfile)
+                WaymeshLink(R.drawable.wm_phone, accountLabel, accountAction)
                 WaymeshLink(
                     R.drawable.wm_server,
                     R.string.custom_control_menu,
@@ -299,27 +303,17 @@ private fun UserSwitcherScreen(
                 )
                 WaymeshLink(R.drawable.wm_shield, R.string.auth_key_menu, nav.onNavigateToAuthKey)
               }
-
-          Lists.SectionDivider()
-          SettingsGroup(inset = false) {
-            ListItemText(R.string.reauthenticate, onClick = login)
-
-            if (state.currentUser != null) {
+          if (state.currentUser != null) {
+            Lists.SectionDivider()
+            SettingsGroup(inset = false) {
+              ListItemText(R.string.reauthenticate, onClick = login)
               Lists.ItemDivider()
-              ListItemText(
-                  R.string.log_out,
-                  destructive = true,
-                  onClick = logout,
-              )
+              ListItemText(R.string.log_out, destructive = true, onClick = logout)
             }
-          }
-          Lists.SectionDivider()
-          SettingsGroup(inset = false) {
-            ListItemText(
-                R.string.delete_tailnet,
-                destructive = true,
-                onClick = showDeleteDialog,
-            )
+            Lists.SectionDivider()
+            SettingsGroup(inset = false) {
+              ListItemText(R.string.delete_tailnet, destructive = true, onClick = showDeleteDialog)
+            }
           }
         }
       }

@@ -231,7 +231,7 @@ private fun FileSharePeerList(
     if (recent.isNotEmpty()) {
       item { SectionDivider(stringResource(R.string.taildrop_recently_used)) }
       items(recent) { PeerRow(it, stateViewGenerator, onShare) }
-      item { SectionDivider(stringResource(R.string.taildrop_all_devices)) }
+      if (other.isNotEmpty()) item { SectionDivider(stringResource(R.string.taildrop_all_devices)) }
     } else {
       item { SectionDivider(stringResource(R.string.my_devices)) }
     }
@@ -245,12 +245,14 @@ private fun PeerRow(
     stateViewGenerator: @Composable (String) -> Unit,
     onShare: (Tailcfg.Node) -> Unit,
 ) {
-  PeerView(
-      peer = peer,
-      onClick = { onShare(peer) },
-      subtitle = { peer.Hostinfo.OS ?: "" },
-      trailingContent = { stateViewGenerator(peer.StableID) },
-  )
+  SettingsGroup(spaced = true) {
+    PeerView(
+        peer = peer,
+        onClick = { onShare(peer) },
+        subtitle = { peer.Hostinfo.OS ?: "" },
+        trailingContent = { stateViewGenerator(peer.StableID) },
+    )
+  }
 }
 
 @Composable

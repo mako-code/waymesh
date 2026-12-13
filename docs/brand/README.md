@@ -2,11 +2,11 @@
 
 ![Waymesh network globe and wordmark](../../metadata/en-US/images/featureGraphic.png)
 
-[Product tour](https://github.com/mako-code/waymesh/releases/download/v1.0.0/Waymesh-tour.mp4) · [Vector mark](mark.svg) · [App icon](../../metadata/en-US/images/icon.png) · [Screenshots](../../metadata/en-US/images/phoneScreenshots) · [Press notes and copy](press.md) · [Listing](../../metadata/en-US)
+[Product tour](https://github.com/mako-code/waymesh/releases/download/v1.0.1/Waymesh-tour.mp4) · [Vector mark](mark.svg) · [App icon](../../metadata/en-US/images/icon.png) · [Screenshots](../../metadata/en-US/images/phoneScreenshots) · [Press notes and copy](press.md) · [Listing](../../metadata/en-US)
 
 The mark pairs a silhouette of Earth with a single satellite above the Mediterranean. Keep the coastlines transparent and the gap around the satellite clear. Use the supplied single-color silhouette on small surfaces.
 
-In the app, Earth uses the Material primary color and the satellite uses tertiary. Android 12 and newer supply the selected device palette by default. Choose a different palette in **Settings → Appearance**. Earlier Android versions default to Alpine. The splash screen and widget follow the system. The launcher controls [themed icons](https://developer.android.com/develop/ui/compose/system/icon_design_adaptive) separately. The standard icon is mint and lime on evergreen.
+In the app, Earth uses the Material primary color and the satellite uses tertiary. Alpine is the default. Choose Solstice or, on Android 12 and newer, Device colors in **Settings → Appearance**. The splash screen and widget follow the system. The launcher controls [themed icons](https://developer.android.com/develop/ui/compose/system/icon_design_adaptive) separately. The standard icon is mint and lime on evergreen.
 
 [Natural Earth](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/) supplies the public-domain land data used by the app and banner.
 
@@ -31,16 +31,18 @@ Run the Android option after changing [mark.svg](mark.svg). Keep the two filled 
 
 The export command refreshes the README header, store listing images and a separate press kit with editable SVGs, PNGs, copy and video. Check text widths if the installed fonts differ.
 
-## App colors
+## README motion
 
-Iris, Lagoon and Coral use Material Color Utilities’ 2025 Expressive phone schemes. Dune and Solstice use custom pairs of tonal palettes. The generator maps the surface roles to Waymesh cards and preserves app-specific status colors. Alpine and the Android device palette live in `Theme.kt`. Choosing a palette changes the app without changing Android settings.
+Run `node docs/brand/render.cjs --readme` with the same dependencies to rebuild the animated banner. It uses the same globe, paths and wordmark as the static image. The dots travel only when the viewer allows motion. Both animated images have static alternatives.
 
-To regenerate the static color roles from the repository root, run the following.
+The controls preview uses the silent middle section of the [tour](https://github.com/mako-code/waymesh/releases/download/v1.0.1/Waymesh-tour.mp4). From the repository root, with the video in the current directory and FFmpeg and WebP tools installed, run the following.
 
 ```sh
-studio="$(mktemp -d)"
-npm install --prefix "$studio" --no-audit --no-fund @material/material-color-utilities@0.4.0 esbuild
-NODE_PATH="$studio/node_modules" "$studio/node_modules/.bin/esbuild" docs/brand/palettes.mjs --bundle --platform=node --outfile="$studio/palettes.cjs"
-node "$studio/palettes.cjs" > android/src/main/java/com/tailscale/ipn/ui/theme/PaletteColors.kt
-(cd android && ./gradlew ktfmtFormatMain testDebugUnitTest --tests '*PaletteTest')
+frames="$(mktemp -d)"
+ffmpeg -v error -ss 9.84 -i Waymesh-tour.mp4 -t 15.36 -vf 'fps=12.5,scale=768:432:flags=lanczos' -an "$frames/%03d.png"
+img2webp -loop 0 -lossy -q 70 -m 5 -d 80 "$frames/"*.png -o docs/images/controls.webp
 ```
+
+## App colors
+
+Alpine and Device colors use the Android color roles in `Theme.kt`. Solstice has its own light and dark roles in `PaletteColors.kt`. Check the swatches and text contrast in both modes and run `cd android && ./gradlew testDebugUnitTest --tests '*PaletteTest'` after editing them. The Appearance examples in the README use the Android emulator. Device colors vary with the system palette.
