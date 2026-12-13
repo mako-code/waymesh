@@ -82,7 +82,7 @@ const (
 )
 
 func TestAndroidAuthKeyLogin(t *testing.T) {
-	e := newAndroidEnv(t)
+	e := newAndroidEnv(t, directControl)
 	e.loginWithDebugBroadcast(t)
 	e.checkPeerTraffic(t)
 }
@@ -98,7 +98,14 @@ type androidEnv struct {
 	derpMap       *tailcfg.DERPMap
 }
 
-func newAndroidEnv(t *testing.T) *androidEnv {
+type controlRoute int
+
+const (
+	directControl controlRoute = iota
+	loopbackControl
+)
+
+func newAndroidEnv(t *testing.T, route controlRoute) *androidEnv {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("Android integration test currently only runs on Linux")
@@ -134,7 +141,18 @@ func newAndroidEnv(t *testing.T) *androidEnv {
 	controlServer := httptest.NewServer(mux)
 	t.Cleanup(controlServer.Close)
 
+	adb := adbRunner{path: *adbPath, serial: *adbSerial}
+	adb.run(t, "wait-for-device")
 	controlURL := rewriteHost(t, controlServer.URL, *emulatorHost)
+	if route == loopbackControl {
+		// The smoke test deliberately cuts off the emulator's LAN (10.0.2.2).
+		// Keep the long-lived control connection outside that fault domain.
+		// Only forward this server. LAN probes and peer traffic stay on Android.
+		port := fmt.Sprintf("tcp:%d", controlServer.Listener.Addr().(*net.TCPAddr).Port)
+		adb.run(t, "reverse", "--no-rebind", port, port)
+		t.Cleanup(func() { adb.runAllowError(t, "reverse", "--remove", port) })
+		controlURL = controlServer.URL
+	}
 	control.ExplicitBaseURL = controlURL
 	t.Logf("test control URL for Android: %s", controlURL)
 
@@ -170,8 +188,6 @@ func newAndroidEnv(t *testing.T) *androidEnv {
 		fmt.Fprint(w, wantBody)
 	}))
 
-	adb := adbRunner{path: *adbPath, serial: *adbSerial}
-	adb.run(t, "wait-for-device")
 	adb.run(t, "install", "-r", "-t", *apkPath)
 	probePath := buildAndroidProbe(t)
 	probeAPKPath := buildProbeAPK(t, probePath)
@@ -183,11 +199,14 @@ func newAndroidEnv(t *testing.T) *androidEnv {
 
 func (e *androidEnv) loginWithDebugBroadcast(t *testing.T) {
 	t.Helper()
-	e.adb.shell(t, "appops", "set", androidPackage, "ACTIVATE_VPN", "allow")
 	e.adb.shell(t, "am", "force-stop", androidPackage)
 	e.adb.shell(t, "pm", "clear", androidPackage)
+	// Clear data before granting VPN access. Boot completion alone does not
+	// guarantee that the emulator can reach the test server.
+	e.adb.shell(t, "appops", "set", androidPackage, "ACTIVATE_VPN", "allow")
+	e.waitForProbeBody(t, e.controlURL+"/waymesh-ready", "ready")
 
-	e.adb.shell(t,
+	out := e.adb.shellOutput(t,
 		"am", "broadcast",
 		"-a", loginAction,
 		"-n", androidPackage+"/com.tailscale.ipn.IntegrationLoginReceiver",
@@ -196,6 +215,9 @@ func (e *androidEnv) loginWithDebugBroadcast(t *testing.T) {
 		"--es", "auth_key", authKey,
 	)
 
+	if !strings.Contains(out, "Broadcast completed: result=-1") {
+		t.Fatalf("debug login worker was not acknowledged: %s", out)
+	}
 	waitForNodeCount(t, e.control, 2)
 }
 

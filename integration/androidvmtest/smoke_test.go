@@ -3,15 +3,19 @@
 
 package androidvmtest
 
-import "testing"
+import (
+	"flag"
+	"testing"
+)
+
+var quickSmoke = flag.Bool("android.quick", false, "run only startup, login, peer traffic and appearance checks")
 
 func TestAndroidSmoke(t *testing.T) {
-	e := newAndroidEnv(t)
+	e := newAndroidEnv(t, loopbackControl)
 	requireNoDebugPolicies(t)
 	e.resetApp(t)
 	prepareDeviceForUI(t, e.adb)
 	disableBrowser(t, e)
-	browser := e.startBrowserTailnet(t)
 
 	var launched, loggedIn, magicDNS, usingExitNode, loggedOut bool
 	var firstAccount string
@@ -42,6 +46,10 @@ func TestAndroidSmoke(t *testing.T) {
 		recordScreen(t, e.adb)
 		appDisplaysIn(t, e, darkTheme, lightTheme)
 	})
+	if *quickSmoke {
+		return
+	}
+	browser := e.startBrowserTailnet(t)
 	t.Run("Taildrop Send", func(t *testing.T) {
 		if !loggedIn {
 			t.Skip("needs Log in to a custom control server to pass")
