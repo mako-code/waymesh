@@ -35,6 +35,14 @@ if [[ ! -e /dev/kvm ]]; then
     exit 1
 fi
 
+# Use the APK identity even when a caller renames the test artifact.
+package=$("$ANDROID_HOME/build-tools/34.0.0/aapt2" dump packagename "$APK")
+case "$package" in
+    app.waymesh.android.debug) export WAYMESH_SMOKE_RELEASE=0 ;;
+    app.waymesh.android) export WAYMESH_SMOKE_RELEASE=1 ;;
+    *) echo "Unexpected Android package: $package" >&2; exit 1 ;;
+esac
+
 begin_section "Start emulator"
 mkdir -p "${HOME}/.android"
 touch "${HOME}/.android/repositories.cfg"

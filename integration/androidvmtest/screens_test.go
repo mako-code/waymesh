@@ -86,6 +86,13 @@ func waitForAppNode(t *testing.T, e *androidEnv, what string, match func(uiNode)
 			dismissForeignApp(t, e, s.pkg())
 			return false
 		}
+		if e.dismissDialog != nil {
+			if action, ok := e.dismissDialog(s); ok {
+				e.dismissDialog = nil
+				tap(t, e.adb, action)
+				return false
+			}
+		}
 		n, ok := s.find(match)
 		found = n
 		return ok
