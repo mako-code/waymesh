@@ -5,6 +5,7 @@ package com.tailscale.ipn.ui.dataSource
 
 import com.tailscale.ipn.App
 import com.tailscale.ipn.UninitializedApp
+import com.tailscale.ipn.awaitSingleCallback
 import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.IpnLocal
@@ -13,7 +14,10 @@ import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.util.TSLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 interface UserSwitcherDataSource {
   val state: StateFlow<Ipn.State>
@@ -61,11 +65,26 @@ class UserSwitcherDataSourceImpl : UserSwitcherDataSource {
   }
 
   override fun logout(scope: CoroutineScope, completionHandler: (Result<String>) -> Unit) {
-    Client(scope).logout { result ->
-      result
-          .onSuccess { TSLog.d(tag, "Logout started: $it") }
-          .onFailure { TSLog.e(tag, "Error starting logout: ${it.message}") }
-      completionHandler(result)
+    val app = App.get()
+    app.applicationScope.launch {
+      val client = Client(this)
+      val result =
+          logoutAfterDisconnect(
+              state,
+              app.getAppScopedViewModel().vpnActive,
+              currentProfile = {
+                awaitSingleCallback<IpnLocal.LoginProfile>(client::currentProfile).map { it.ID }
+              },
+              pause = {
+                awaitSingleCallback<Ipn.Prefs> { done ->
+                      client.editPrefs(Ipn.MaskedPrefs().apply { WantRunning = false }, done)
+                    }
+                    .map { it.WantRunning }
+              },
+              logout = { awaitSingleCallback(client::logout) },
+          )
+      result.onFailure { TSLog.e(tag, "Logout failed: ${it.message}") }
+      scope.launch { completionHandler(result) }
     }
   }
 
@@ -108,4 +127,44 @@ class UserSwitcherDataSourceImpl : UserSwitcherDataSource {
   override fun startVPN() {
     UninitializedApp.get().startVPN()
   }
+}
+
+// The backend publishes Stopped before engine reconfiguration finishes. Wait for
+// both the preference reply and Android's descriptor release before revoking
+// the node key. A direct logout is still valid for inactive or expired accounts.
+internal suspend fun logoutAfterDisconnect(
+    state: StateFlow<Ipn.State>,
+    vpnActive: StateFlow<Boolean>,
+    currentProfile: suspend () -> Result<String>,
+    pause: suspend () -> Result<Boolean>,
+    logout: suspend () -> Result<String>,
+): Result<String> {
+  fun idle(session: Ipn.State, active: Boolean) =
+      !active &&
+          session != Ipn.State.Running &&
+          session != Ipn.State.Starting &&
+          session != Ipn.State.Stopping
+
+  if (idle(state.value, vpnActive.value)) return logout()
+
+  val owner =
+      currentProfile().getOrElse {
+        return Result.failure(it)
+      }
+  if (owner.isBlank()) return Result.failure(IllegalStateException("No active account"))
+  val wantRunning =
+      pause().getOrElse {
+        return Result.failure(it)
+      }
+  if (wantRunning) return Result.failure(IllegalStateException("VPN stop rejected"))
+  if (withTimeoutOrNull(5_000) { combine(state, vpnActive, ::idle).first { it } } == null)
+      return Result.failure(IllegalStateException("VPN did not close before logout"))
+
+  val current =
+      currentProfile().getOrElse {
+        return Result.failure(it)
+      }
+  if (current != owner || !idle(state.value, vpnActive.value))
+      return Result.failure(IllegalStateException("Session changed during logout"))
+  return logout()
 }
