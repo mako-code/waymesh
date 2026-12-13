@@ -1,23 +1,23 @@
 # Waymesh roadmap
 
-The [initial Android review](docs/history/android-review.md) records the issues behind this fork. The [verification report](docs/verification.md) distinguishes tested behavior from open work.
+## Shipped in the 1.0 series
 
-The [feature checklist](docs/feature-priorities.md) tracks the first ten additions to Waymesh. These are the next priorities for Android.
+- [GitHub releases](https://github.com/mako-code/waymesh/releases) with a signed universal APK, checksums and manual updates.
+- Guided sign-in, approval handling, local device search, Smart DNS lookup and network health.
+- Scheduled reconnects, network automation, routing profiles, a home screen widget and optional live status. Places remains experimental.
+- Alpine by default, optional device colors and Solstice. Version 1.0.1 also refined settings and device lists.
 
-## 1. Connection reliability and power
+See the [feature checklist](docs/feature-priorities.md), [verification notes](docs/verification.md) and [initial review](docs/history/android-review.md) for scope and evidence.
 
-- Exercise browser return, expired sessions, VPN permission revocation and account switching against disposable accounts. Verify DNS and routing after Wi-Fi, cellular, sleep and competing VPN transitions.
-- Compare release builds with upstream on the same physical phone. Measure idle current, foreground graphics memory, frame times and direct versus relayed transfers. Investigate long-tail frames and retained graphics memory before promising efficiency gains.
-- Test real Places boundary crossings on hardware. Cover delayed crossings, reboot, revocation, overlapping areas, stale events, multiple accounts and always-on restrictions. Keep it experimental until verified.
+## Next up
 
-## 2. Daily use and recovery
+1. **Connection reliability.** Exercise expired sessions, sign-in return, approval, revoked VPN permissions and account switches. Verify routing and DNS across sleep, Wi-Fi and cellular changes.
+2. **Power and motion.** Compare release builds with upstream on the same phone under matched workloads. Track idle current, frame times, memory and direct versus relayed transfers.
+3. **Automation safety.** Test Places crossings on hardware, including overlap, reboot, delayed events and permission loss. Verify that manual disconnects remain respected.
+4. **Accessibility and recovery.** Check TalkBack, large text, RTL and tablets. Exercise interrupted transfers, revoked folder access and files larger than 4 GiB.
 
-- Finish the accessibility pass with TalkBack, large text, RTL, landscape and tablets. Exercise route failures and file transfers against real providers, including revoked access, interrupted transfers and files larger than 4 GiB.
-- Keep release lint clean and update integration coverage for the redesigned screens. Test notifications, shortcuts and Quick Settings across supported Android versions.
-- Test the connection summary with managed DNS, blocked control servers and unavailable exit nodes. Keep hostnames, addresses, warning details and logs out of the copyable report.
+## Later
 
-## 3. GitHub Releases and larger screens
+Evaluate an optional update checker while keeping manual installation available. Validate TV navigation and QR login before advertising TV support.
 
-- Keep signed APKs on GitHub Releases. Evaluate an optional update checker after 1.0.0. Keep manual installation available.
-- Verify the exact signed APK on a clean install and a same-key update. Check that every supported CPU architecture includes the VPN engine. Publish checksums, the signer fingerprint, license notices and upgrade instructions with the release.
-- Validate TV navigation and QR login before advertising TV support. Validate the widget and evaluate larger-screen layouts after phone regressions are covered.
+[Pick a starter issue](https://github.com/mako-code/waymesh/labels/good%20first%20issue) · [Contributing](CONTRIBUTING.md)

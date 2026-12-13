@@ -47,7 +47,28 @@ func addAccount(t *testing.T, e *androidEnv, menuItem, screenText, value string,
 	waitForAppNode(t, e, text, withText(text))
 	typeInto(t, e.adb, waitForAppNode(t, e, "the text field", withClass(editTextClass)), value)
 	hideKeyboard(t, e.adb)
-	tap(t, e.adb, waitForAppNode(t, e, "the Add account button", withText(appString(t, strAddAccount))))
+	// Compose can publish the label before the submit action becomes enabled.
+	label := appString(t, strAddAccount)
+	tap(t, e.adb, waitForAppNode(t, e, "the enabled Add account button", enabledButton(label)))
+}
+
+func enabledButton(label string) func(uiNode) bool {
+	return func(n uiNode) bool {
+		return n.Enabled && n.Clickable && n.holds(withText(label))
+	}
+}
+
+func TestEnabledButton(t *testing.T) {
+	label := uiNode{Text: "Add", Enabled: true}
+	button := uiNode{Clickable: true, Children: []uiNode{label}}
+	match := enabledButton("Add")
+	if match(label) || match(button) {
+		t.Fatal("matched a plain label or disabled button")
+	}
+	button.Enabled = true
+	if !match(button) || !match(uiNode{Text: "Add", Enabled: true, Clickable: true}) || enabledButton("Other")(button) {
+		t.Fatal("expected only the enabled button with the requested label")
+	}
 }
 
 func addAccountWithCustomServer(t *testing.T, e *androidEnv) {

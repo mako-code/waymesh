@@ -118,8 +118,12 @@ func parseAppStrings(data []byte) (map[string]string, error) {
 
 func appString(t *testing.T, name string) string {
 	t.Helper()
-	for _, file := range []string{"strings.xml", "waymesh.xml", "setup.xml"} {
-		path := filepath.Join(repoRoot(t), "android", "src", "main", "res", "values", file)
+	files := []string{"main/res/values/strings.xml", "main/res/values/waymesh.xml", "main/res/values/setup.xml"}
+	if strings.HasSuffix(androidPackage, ".debug") {
+		files = append([]string{"debug/res/values/strings.xml"}, files...)
+	}
+	for _, file := range files {
+		path := filepath.Join(repoRoot(t), "android", "src", file)
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)

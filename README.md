@@ -42,7 +42,7 @@ Globe positions are illustrative. They do not reveal where your devices are.
 3. Open the APK and follow Android’s installer prompts. If you grant your browser or file manager permission to install apps, you can revoke it afterward.
 4. Choose **Get Started → Allow VPN access → Sign in with Tailscale**. Finish in the browser and return to Waymesh. For a different server or an auth key choose **Other sign-in options**.
 
-**Updates are manual.** Install a newer signed APK over the existing public copy. Keep the same app installed to retain local data. Development builds use a different key and [require a separate migration](docs/faq.md#what-if-android-refuses-the-update).
+**Updates are manual.** Install a newer signed APK over the existing public copy. Keep the same app installed to retain local data. Waymesh Dev installs separately. [Older debug builds](docs/faq.md#what-if-android-refuses-the-update) may still share the release package name.
 
 The app ID is `app.waymesh.android`. You can keep the official client installed. Android allows one active VPN per profile, so connecting may replace your current VPN. If sign-in stalls or the network requires approval, see [sign-in help](docs/faq.md#sign-in-never-opens).
 
@@ -77,8 +77,14 @@ Open **Settings → Connection controls** to manage profiles, network rules and 
 
 **Privacy and automation.** Remote client logging starts off on unmanaged installations. Control by external apps starts off too. Enabling it allows other apps on your phone to request VPN or exit-node changes. Read the [privacy notice](android/src/main/res/raw/waymesh_privacy.txt) before enabling optional features.
 
+## Contribute
+
+[Find a first issue](https://github.com/mako-code/waymesh/labels/good%20first%20issue) · [Contributor guide](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Community guidelines](CODE_OF_CONDUCT.md)
+
+With the [prerequisites](docs/building.md#toolchain) installed, run `./scripts/setup-dev.sh` to build Waymesh Dev for ARM64. Documentation changes need no Android setup.
+
 ## Project
 
-[Build locally](docs/building.md) · [Test results](docs/verification.md) · [Roadmap](ROADMAP.md) · [Contribute](CONTRIBUTING.md) · [Press kit](docs/brand/README.md) · [License](LICENSE) · [Patents](PATENTS)
+[Build locally](docs/building.md) · [Test results](docs/verification.md) · [Roadmap](ROADMAP.md) · [Press kit](docs/brand/README.md) · [License](LICENSE) · [Patents](PATENTS)
 
 Waymesh builds on [tailscale/tailscale-android](https://github.com/tailscale/tailscale-android). Tailscale Inc. does not publish or support Waymesh. WireGuard is a registered trademark of Jason A. Donenfeld.

@@ -59,9 +59,19 @@ var (
 	waitTimeout   = flag.Duration("android.wait", 2*time.Minute, "time to wait for Android to register with testcontrol")
 )
 
+// Only the isolated, minified smoke job runs with the production ID.
+// Default to the development app because these tests clear application data.
+var (
+	androidPackage = func() string {
+		if os.Getenv("WAYMESH_SMOKE_RELEASE") == "1" {
+			return "app.waymesh.android"
+		}
+		return "app.waymesh.android.debug"
+	}()
+	mainActivity = androidPackage + "/com.tailscale.ipn.MainActivity"
+)
+
 const (
-	androidPackage    = "app.waymesh.android"
-	mainActivity      = androidPackage + "/com.tailscale.ipn.MainActivity"
 	probePackage      = "com.tailscale.ipn.integrationprobe"
 	probeReceiver     = probePackage + "/.NetprobeReceiver"
 	loginAction       = "app.waymesh.android.integration.LOGIN"

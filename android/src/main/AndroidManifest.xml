@@ -102,8 +102,8 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
-                <action android:name="app.waymesh.android.CONNECT_VPN" />
-                <action android:name="app.waymesh.android.DISCONNECT_VPN" />
+                <action android:name="${applicationId}.CONNECT_VPN" />
+                <action android:name="${applicationId}.DISCONNECT_VPN" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
@@ -147,9 +147,9 @@
             tools:ignore="ExportedReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="app.waymesh.android.CONNECT_VPN" />
-                <action android:name="app.waymesh.android.DISCONNECT_VPN" />
-                <action android:name="app.waymesh.android.USE_EXIT_NODE" />
+                <action android:name="${applicationId}.CONNECT_VPN" />
+                <action android:name="${applicationId}.DISCONNECT_VPN" />
+                <action android:name="${applicationId}.USE_EXIT_NODE" />
             </intent-filter>
         </receiver>
 
