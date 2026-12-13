@@ -158,7 +158,12 @@ func fastUserSwitching(t *testing.T, e *androidEnv, b *browserTailnet, first str
 	tap(t, e.adb, waitForAppNode(t, e, add, withText(add)))
 	showMainScreen(t, e)
 	visits := b.visits.Load()
-	addAccount(t, e, strCustomControlMenu, strCustomControlDesc, b.controlURL, false)
+	// Add account starts the default HTTPS login. Chrome is disabled and our
+	// test browser only handles the local HTTP control server. Its expected
+	// error can arrive while navigating to the alternate server form.
+	adding := *e
+	adding.dismissDialog = missingBrowserDialog(appString(t, "login_browser_unavailable"))
+	addAccount(t, &adding, strCustomControlMenu, strCustomControlDesc, b.controlURL, false)
 	b.waitForVisits(t, visits+1)
 	showMainScreen(t, e)
 	waitForConnected(t, e)
@@ -168,6 +173,37 @@ func fastUserSwitching(t *testing.T, e *androidEnv, b *browserTailnet, first str
 		switchToAccount(t, e, login)
 		e.waitForProbeBody(t, b.peerURL, login)
 		checkCurrentAccount(t, e, login)
+	}
+}
+
+func missingBrowserDialog(message string) func(uiScreen) (uiNode, bool) {
+	return func(s uiScreen) (uiNode, bool) {
+		if s.pkg() != androidPackage || !s.has(withText(message)) {
+			return uiNode{}, false
+		}
+		return s.find(func(n uiNode) bool {
+			return n.ResourceID == "android:id/button1" && n.Enabled && n.Clickable
+		})
+	}
+}
+
+func TestMissingBrowserDialog(t *testing.T) {
+	message := appString(t, "login_browser_unavailable")
+	match := missingBrowserDialog(message)
+	s := uiScreen{nodes: []uiNode{
+		{Package: androidPackage, Text: message},
+		{ResourceID: "android:id/button1", Clickable: true, Enabled: true},
+	}}
+	if _, ok := match(s); !ok {
+		t.Fatal("expected browser unavailable dialog")
+	}
+	s.nodes[0].Package = "other"
+	if _, ok := match(s); ok {
+		t.Fatal("matched another app's dialog")
+	}
+	s.nodes[0] = uiNode{Package: androidPackage, Text: "Login failed"}
+	if _, ok := match(s); ok {
+		t.Fatal("matched an unrelated error")
 	}
 }
 

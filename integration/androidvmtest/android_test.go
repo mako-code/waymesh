@@ -88,12 +88,14 @@ func TestAndroidAuthKeyLogin(t *testing.T) {
 }
 
 type androidEnv struct {
-	adb        adbRunner
-	control    *testcontrol.Server
-	controlURL string
-	peer       *tsnet.Server
-	peerIP     netip.Addr
-	derpMap    *tailcfg.DERPMap
+	// Optional one-shot handler scoped to a specific navigation flow.
+	dismissDialog func(uiScreen) (uiNode, bool)
+	adb           adbRunner
+	control       *testcontrol.Server
+	controlURL    string
+	peer          *tsnet.Server
+	peerIP        netip.Addr
+	derpMap       *tailcfg.DERPMap
 }
 
 func newAndroidEnv(t *testing.T) *androidEnv {
