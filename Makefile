@@ -16,7 +16,7 @@ DOCKER_IMAGE := waymesh-android-build-amd64-20261213-1
 # integration tests. Bump this tag when docker/Dockerfile.android-integration
 # or the required tool versions change, using:
 # tailscale-android-integration-amd64-YYYYMMDD-N
-ANDROID_INTEGRATION_DOCKER_IMAGE := waymesh-android-integration-amd64-20261213-1
+ANDROID_INTEGRATION_DOCKER_IMAGE := waymesh-android-integration-amd64-20261213-2
 export TS_USE_TOOLCHAIN=1
 
 # If set, additional comma-separated build tags passed to the libtailscale Go

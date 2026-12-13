@@ -44,12 +44,26 @@ case "$package" in
 esac
 
 begin_section "Start emulator"
-mkdir -p "${HOME}/.android"
-touch "${HOME}/.android/repositories.cfg"
+# Recent command-line tools and the emulator can choose different default
+# AVD directories. Use one explicit home for the registry and device data.
+export ANDROID_USER_HOME="$HOME/.android"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+touch "$ANDROID_USER_HOME/repositories.cfg"
 
-if ! grep -q "Name: ${AVD}$" <<< "$(avdmanager list avd)"; then
-    echo "Creating AVD ${AVD} (${AVD_IMAGE})"
-    echo "no" | avdmanager create avd -n "${AVD}" -k "${AVD_IMAGE}" --device pixel
+if [[ ! -s "$ANDROID_AVD_HOME/$AVD.ini" ]]; then
+    echo "Creating AVD $AVD ($AVD_IMAGE)"
+    avdmanager create avd -n "$AVD" -k "$AVD_IMAGE" --device pixel \
+        --path "$ANDROID_AVD_HOME/$AVD.avd" <<< no
+fi
+
+# Check the launcher's view, not just avdmanager's exit status.
+available=$(emulator -list-avds)
+if [[ ! -s "$ANDROID_AVD_HOME/$AVD.ini" ]] || ! grep -Fxq -- "$AVD" <<< "$available"; then
+    echo "Missing AVD $AVD in $ANDROID_AVD_HOME. Emulator sees: $available" >&2
+    avdmanager list avd >&2 || true
+    exit 1
 fi
 
 emulator -avd "${AVD}" \
