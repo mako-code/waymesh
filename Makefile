@@ -447,6 +447,7 @@ define run-androidvmtest
 		--env GITHUB_STEP_SUMMARY=/workspace/$(ANDROID_TEST_SUMMARY) \
 		--env TS_TESTWRAPPER_RESULTS_JSON=/workspace/$(ANDROID_TEST_RESULTS) \
 		--env TS_TESTWRAPPER_RESULTS_SUMMARY \
+		$(2) \
 		-w /workspace \
 		$(ANDROID_INTEGRATION_DOCKER_IMAGE) \
 		/usr/local/bin/run-android-integration-test /workspace/$(DEBUG_APK) -artifacts -outputdir=/workspace/$(ANDROID_INTEGRATION_ARTIFACTS_DIR) $(1)
@@ -464,7 +465,10 @@ android-smoke-test: docker-tailscale-debug android-smoke-test-run ## Build APK a
 
 .PHONY: android-smoke-test-run
 android-smoke-test-run: docker-build-android-integration-image docker-android-integration-dir ## Run the Android UI smoke test in Docker using existing APK
-	$(call run-androidvmtest,-run '^TestAndroidSmoke$$')
+	# The wrapper caps automatic retries at five minutes. This stateful suite
+	# takes longer even on success. Preserve the first failure and recording;
+	# rerun the full job on a fresh emulator with the normal 30-minute limit.
+	$(call run-androidvmtest,-run '^TestAndroidSmoke$$',--env TS_TESTWRAPPER_MAX_RETRY_TIME=0s)
 
 .PHONY: docker-remove-build-image
 docker-remove-build-image: ## Removes the current docker build image

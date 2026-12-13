@@ -242,6 +242,11 @@ func waitForMainText(t *testing.T, e *androidEnv, want string) {
 	failed := appString(t, strLogoutFailed)
 	n := waitForAppNode(t, e, want, func(n uiNode) bool { return n.Text == want || n.Text == failed })
 	if n.Text == failed {
+		// A terminal dialog bypasses pollUI's timeout diagnostics. Check both
+		// sides of the failed logout without issuing another logout request.
+		t.Logf("test control nodes after failure: %d", e.control.NumNodes())
+		t.Logf("control reachability after failure: %q", e.probe(t, e.controlURL+"/waymesh-ready"))
+		logUIDiagnostics(t, e.adb, uiScreen{}, nil)
 		t.Fatalf("the app showed %q while waiting for %q", failed, want)
 	}
 }
