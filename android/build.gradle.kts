@@ -73,7 +73,10 @@ android {
   namespace = "com.tailscale.ipn"
 
   buildTypes {
-    debug { manifestPlaceholders["leanbackRequired"] = isTV() }
+    debug {
+      applicationIdSuffix = ".debug"
+      manifestPlaceholders["leanbackRequired"] = isTV()
+    }
 
     release {
       manifestPlaceholders["leanbackRequired"] = isTV()

@@ -16,7 +16,7 @@ DOCKER_IMAGE := waymesh-android-build-amd64-20261213-1
 # integration tests. Bump this tag when docker/Dockerfile.android-integration
 # or the required tool versions change, using:
 # tailscale-android-integration-amd64-YYYYMMDD-N
-ANDROID_INTEGRATION_DOCKER_IMAGE := tailscale-android-integration-amd64-20261118-1
+ANDROID_INTEGRATION_DOCKER_IMAGE := waymesh-android-integration-amd64-20261213-1
 export TS_USE_TOOLCHAIN=1
 
 # If set, additional comma-separated build tags passed to the libtailscale Go
@@ -258,7 +258,7 @@ waymesh-release: gradle-dependencies
 	@grep -qx 'VERSION_TRACK="stable"' tailscale.version || { echo "Waymesh releases require a stable Tailscale engine"; exit 1; }
 	@version=$$(./tool/go list -m -f '{{.Version}}' tailscale.com) && \
 		grep -Fxq "VERSION_SHORT=\"$${version#v}\"" tailscale.version || { echo "Engine version stamp does not match go.mod"; exit 1; }
-	(cd android && ./gradlew --max-workers=4 ktfmtCheck test lintRelease assembleRelease)
+	(cd android && ./gradlew --max-workers=4 ktfmtCheck test lintRelease assembleRelease $(EXTRA_GRADLE_TASKS))
 	python3 scripts/check-release-apk.py android/build/outputs/apk/release/android-release-unsigned.apk
 	"$(ANDROID_HOME)/build-tools/$(ANDROID_BUILD_TOOLS_VERSION)/zipalign" -c -P 16 4 android/build/outputs/apk/release/android-release-unsigned.apk
 
@@ -369,7 +369,7 @@ install: $(DEBUG_APK) ## Install the debug APK on a connected device
 
 .PHONY: run
 run: install ## Run the debug APK on a connected device
-	adb shell am start -n app.waymesh.android/com.tailscale.ipn.MainActivity
+	adb shell am start -n app.waymesh.android.debug/com.tailscale.ipn.MainActivity
 
 .PHONY: docker-build-image
 docker-build-image: ## Builds the docker image for the android build environment if it does not exist
@@ -447,6 +447,7 @@ define run-androidvmtest
 		--env GITHUB_STEP_SUMMARY=/workspace/$(ANDROID_TEST_SUMMARY) \
 		--env TS_TESTWRAPPER_RESULTS_JSON=/workspace/$(ANDROID_TEST_RESULTS) \
 		--env TS_TESTWRAPPER_RESULTS_SUMMARY \
+		$(2) \
 		-w /workspace \
 		$(ANDROID_INTEGRATION_DOCKER_IMAGE) \
 		/usr/local/bin/run-android-integration-test /workspace/$(DEBUG_APK) -artifacts -outputdir=/workspace/$(ANDROID_INTEGRATION_ARTIFACTS_DIR) $(1)
@@ -464,7 +465,10 @@ android-smoke-test: docker-tailscale-debug android-smoke-test-run ## Build APK a
 
 .PHONY: android-smoke-test-run
 android-smoke-test-run: docker-build-android-integration-image docker-android-integration-dir ## Run the Android UI smoke test in Docker using existing APK
-	$(call run-androidvmtest,-run '^TestAndroidSmoke$$')
+	# The wrapper caps automatic retries at five minutes. This stateful suite
+	# takes longer even on success. Preserve the first failure and recording;
+	# rerun the full job on a fresh emulator with the normal 30-minute limit.
+	$(call run-androidvmtest,-run '^TestAndroidSmoke$$',--env TS_TESTWRAPPER_MAX_RETRY_TIME=0s)
 
 .PHONY: docker-remove-build-image
 docker-remove-build-image: ## Removes the current docker build image
