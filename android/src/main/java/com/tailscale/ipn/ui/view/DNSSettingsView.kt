@@ -149,8 +149,8 @@ private fun DNSSettingsScreen(
                     supportingContent = {
                       Text(
                           stringResource(
-                              if (running) R.string.smart_detail else R.string.smart_disconnected
-                          )
+                              if (running) R.string.smart_detail else R.string.smart_disconnected,
+                          ),
                       )
                     },
                 )

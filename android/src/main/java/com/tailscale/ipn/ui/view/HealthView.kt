@@ -105,7 +105,7 @@ private fun HealthScreen(
             Icon(
                 painter =
                     painterResource(
-                        id = if (connected) R.drawable.check_circle else R.drawable.xmark_circle
+                        id = if (connected) R.drawable.check_circle else R.drawable.xmark_circle,
                     ),
                 modifier = Modifier.size(48.dp),
                 contentDescription = null,
@@ -122,7 +122,7 @@ private fun HealthScreen(
               Text(
                   text =
                       stringResource(
-                          if (connected) R.string.no_issues_found else R.string.not_connected
+                          if (connected) R.string.no_issues_found else R.string.not_connected,
                       ),
                   fontSize = MaterialTheme.typography.titleMedium.fontSize,
                   fontWeight = MaterialTheme.typography.titleMedium.fontWeight,
@@ -131,7 +131,7 @@ private fun HealthScreen(
                   text =
                       stringResource(
                           if (connected) R.string.tailscale_is_operating_normally
-                          else R.string.connect_to_vpn
+                          else R.string.connect_to_vpn,
                       ),
                   color = MaterialTheme.colorScheme.secondary,
               )
@@ -171,7 +171,7 @@ private fun SummaryButton(connected: Boolean, warningCount: Int) {
                   true -> R.string.on
                   false -> R.string.off
                   null -> R.string.wm_summary_unknown
-                }
+                },
             )
         snapshot = buildString {
           appendLine("Waymesh ${AppVersion.Short()} · Android API ${Build.VERSION.SDK_INT}")
@@ -226,7 +226,7 @@ private fun SummaryButton(connected: Boolean, warningCount: Int) {
                 if (Build.VERSION.SDK_INT < 33)
                     Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
                 snapshot = null
-              }
+              },
           ) {
             Text(stringResource(R.string.copy))
           }

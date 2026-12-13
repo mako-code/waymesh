@@ -40,7 +40,7 @@ fun MDMSettingsDebugView(
             onBack = backToSettings,
             isTv = AndroidTVUtil.isAndroidTV(),
         )
-      }
+      },
   ) { innerPadding ->
     LazyColumn(modifier = Modifier.padding(innerPadding)) {
       if (debugPoliciesActive) {

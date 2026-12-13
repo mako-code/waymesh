@@ -90,7 +90,7 @@ internal fun ConnectionCheck(
           RecoveryStep.REVIEW -> stringResource(R.string.tools_warnings)
           RecoveryStep.CLEAR ->
               stringResource(if (tested) R.string.tools_checked else R.string.tools_check_hint)
-        }
+        },
     )
     Row(Modifier.padding(horizontal = 8.dp)) {
       when (step) {
@@ -100,7 +100,7 @@ internal fun ConnectionCheck(
                 onClick = {
                   runCatching { context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) }
                       .onFailure { failure() }
-                }
+                },
             ) {
               Text(stringResource(R.string.tools_wireless))
             }

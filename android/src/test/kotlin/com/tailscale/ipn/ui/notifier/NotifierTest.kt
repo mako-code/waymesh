@@ -32,7 +32,7 @@ class NotifierTest {
           {"NodeID":1,"Key":"first","Online":true,"KeyExpiry":"2027-01-02T03:04:05Z"},
           {"NodeID":1,"Online":false,"CapMap":{"new-cap":null}},
           {"NodeID":1,"Key":"last","DERPRegion":9}
-        ]}"""
+        ]}""",
             )
             .PeerChangedPatch!!
     val updated = applyPeerPatches(listOf(old), changes)
@@ -79,7 +79,7 @@ class NotifierTest {
     val decoder = Json { ignoreUnknownKeys = true }
     val notification =
         decoder.decodeFromString<Notify>(
-            """{"PeerChangedPatch":[{"NodeID":2,"Online":false,"DERPRegion":4},{"NodeID":3,"LastSeen":"2026-03-01T10:00:00Z"}]}"""
+            """{"PeerChangedPatch":[{"NodeID":2,"Online":false,"DERPRegion":4},{"NodeID":3,"LastSeen":"2026-03-01T10:00:00Z"}]}""",
         )
     assertTrue(notification.hasNetworkMapChanges())
     val peers = (1L..4L).map { Tailcfg.Node(ID = it, StableID = "device-$it", Online = true) }

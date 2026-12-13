@@ -69,7 +69,7 @@ fun SplitTunnelAppPickerView(
                 onClick = {
                   confirmDiscard = false
                   backToSettings()
-                }
+                },
             ) {
               Text(stringResource(R.string.wm_discard))
             }
@@ -87,7 +87,7 @@ fun SplitTunnelAppPickerView(
             onBack = leave,
             isTv = AndroidTVUtil.isAndroidTV(),
         )
-      }
+      },
   ) { padding ->
     Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
       if (managed) {
@@ -96,7 +96,7 @@ fun SplitTunnelAppPickerView(
               stringResource(
                   if (!excluded.value.isNullOrEmpty())
                       R.string.certain_apps_are_not_routed_via_tailscale
-                  else R.string.only_specific_apps_are_routed_via_tailscale
+                  else R.string.only_specific_apps_are_routed_via_tailscale,
               ),
               Modifier.padding(20.dp),
           )
@@ -134,7 +134,7 @@ fun SplitTunnelAppPickerView(
                       if (rules.include) R.string.selected_apps_will_access_tailscale
                       else
                           R.string
-                              .selected_apps_will_access_the_internet_directly_without_using_tailscale
+                              .selected_apps_will_access_the_internet_directly_without_using_tailscale,
                   ),
                   Modifier.padding(top = 6.dp),
                   style = MaterialTheme.typography.bodyMedium,
@@ -143,8 +143,8 @@ fun SplitTunnelAppPickerView(
                 Text(
                     stringResource(
                         if (rules.include) R.string.switch_to_select_to_exclude
-                        else R.string.switch_to_select_to_include
-                    )
+                        else R.string.switch_to_select_to_include,
+                    ),
                 )
               }
             }
@@ -239,13 +239,13 @@ fun SwitchAlertDialog(allowSelected: Boolean, onConfirm: (() -> Unit), onDismiss
   val switchString =
       stringResource(
           if (allowSelected) R.string.switch_to_select_to_exclude
-          else R.string.switch_to_select_to_include
+          else R.string.switch_to_select_to_include,
       )
   val switchDescription =
       stringResource(
           if (allowSelected)
               R.string.selected_apps_will_access_the_internet_directly_without_using_tailscale
-          else R.string.selected_apps_will_access_tailscale
+          else R.string.selected_apps_will_access_tailscale,
       )
 
   AlertDialog(
@@ -254,7 +254,7 @@ fun SwitchAlertDialog(allowSelected: Boolean, onConfirm: (() -> Unit), onDismiss
         Text(
             text =
                 stringResource(R.string.your_current_selection_will_be_cleared) +
-                    "\n$switchDescription"
+                    "\n$switchDescription",
         )
       },
       onDismissRequest = onDismiss,

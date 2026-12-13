@@ -141,7 +141,7 @@ fun UserSwitcherView(
                     Intent(Intent.ACTION_VIEW, "https://tailscale.com/contact/support".toUri())
                 context.startActivity(intent)
                 showDeleteDialog = false
-              }
+              },
           ) {
             Text(text = stringResource(R.string.contact_support))
           }
@@ -250,7 +250,7 @@ private fun UserSwitcherScreen(
                   }
             },
         )
-      }
+      },
   ) { innerPadding ->
     Column(
         modifier = Modifier.padding(innerPadding).fillMaxWidth(),

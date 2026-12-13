@@ -33,7 +33,7 @@ fun MullvadInfoView(nav: ExitNodePickerNav) {
             onBack = nav.onNavigateBackToExitNodes,
             isTv = AndroidTVUtil.isAndroidTV(),
         )
-      }
+      },
   ) { innerPadding ->
     LazyColumn(
         horizontalAlignment = Alignment.CenterHorizontally,

@@ -79,7 +79,7 @@ fun LoginWithCustomControlURLView(
             onBack = customLoginNav.backToSettings,
             isTv = AndroidTVUtil.isAndroidTV(),
         )
-      }
+      },
   ) { innerPadding ->
     LoginView(
         innerPadding = innerPadding,
@@ -119,7 +119,7 @@ fun LoginWithAuthKeyView(
             onBack = customLoginNav.backToSettings,
             isTv = AndroidTVUtil.isAndroidTV(),
         )
-      }
+      },
   ) { innerPadding ->
     LoginView(
         innerPadding = innerPadding,
@@ -150,7 +150,7 @@ private fun LoginView(
               .fillMaxWidth()
               .imePadding()
               .verticalScroll(rememberScrollState())
-              .padding(horizontal = 16.dp)
+              .padding(horizontal = 16.dp),
   ) {
     if (!AndroidTVUtil.isAndroidTV())
         com.tailscale.ipn.ui.components.NetworkHero(R.drawable.wm_server)
@@ -192,7 +192,7 @@ private fun LoginView(
                     ),
                 keyboardActions =
                     KeyboardActions(
-                        onGo = { if (textVal.isNotBlank()) onSubmitAction(textVal.trim()) }
+                        onGo = { if (textVal.isNotBlank()) onSubmitAction(textVal.trim()) },
                     ),
             )
           },

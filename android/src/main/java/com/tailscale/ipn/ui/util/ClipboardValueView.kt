@@ -45,7 +45,7 @@ fun ClipboardValueView(value: String, title: String? = null, subtitle: String? =
               }
               .background(
                   if (isFocused.value) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                  else Color.Transparent
+                  else Color.Transparent,
               ),
       overlineContent = title?.let { { Text(it, style = MaterialTheme.typography.titleMedium) } },
       headlineContent = { Text(text = value, style = MaterialTheme.typography.bodyMedium) },

@@ -89,7 +89,7 @@ internal fun DeviceToolbar(
           onClick = {
             requestFocus = true
             onQuery("")
-          }
+          },
       ) {
         Icon(Icons.Outlined.Search, stringResource(R.string.search))
       }
@@ -123,7 +123,7 @@ internal fun DeviceToolbar(
                 onClick = {
                   focus.clearFocus()
                   onQuery(null)
-                }
+                },
             ) {
               Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.wm_close_search))
             }
@@ -136,7 +136,7 @@ internal fun DeviceToolbar(
                         onClick = {
                           onQuery("")
                           requester.requestFocus()
-                        }
+                        },
                     ) {
                       Icon(Icons.Default.Clear, stringResource(R.string.clear_search))
                     }

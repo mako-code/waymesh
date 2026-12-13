@@ -132,7 +132,7 @@ fun SettingsView(
               onClick = {
                 showDisableLoggingDialog = false
                 settingsViewModel.toggleIsClientRemoteLoggingEnabled()
-              }
+              },
           ) {
             Text(
                 stringResource(R.string.client_remote_logging_disable_confirm_button),
@@ -194,7 +194,7 @@ private fun SettingsScreen(
                     )
                 if (state.isAdmin) {
                   androidx.compose.material3.HorizontalDivider(
-                      color = MaterialTheme.colorScheme.outlineVariant
+                      color = MaterialTheme.colorScheme.outlineVariant,
                   )
                   WaymeshLink(R.drawable.wm_server, R.string.open_admin_console, openAdmin)
                 }
@@ -270,7 +270,7 @@ private fun SettingsScreen(
                     stringResource(
                         if (state.isMDMConfigured)
                             R.string.client_remote_logging_enabled_subtitle_mdm
-                        else R.string.client_remote_logging_enabled_subtitle
+                        else R.string.client_remote_logging_enabled_subtitle,
                     ),
                 isOn = state.isClientRemoteLoggingEnabled,
                 enabled = !state.isMDMConfigured,
@@ -334,7 +334,7 @@ private fun SettingsScreen(
               subtitle =
                   stringResource(
                       if (state.isMDMConfigured) R.string.client_remote_logging_enabled_subtitle_mdm
-                      else R.string.client_remote_logging_enabled_subtitle
+                      else R.string.client_remote_logging_enabled_subtitle,
                   ),
               isOn = state.isClientRemoteLoggingEnabled,
               enabled = !state.isMDMConfigured,

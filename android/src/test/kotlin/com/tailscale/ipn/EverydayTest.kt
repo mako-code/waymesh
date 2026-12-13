@@ -41,7 +41,7 @@ class EverydayTest {
     assertFalse(canResume(55, 0, "work", "work", Ipn.State.Stopped))
     assertFalse(canResume(55, 55, "home", "work", Ipn.State.Stopped))
     for (state in Ipn.State.entries.filter { it != Ipn.State.Stopped }) assertFalse(
-        canResume(55, 55, "work", "work", state)
+        canResume(55, 55, "work", "work", state),
     )
   }
 
@@ -107,7 +107,7 @@ class EverydayTest {
     assertFalse(routeAllowed(profile.copy(packages = emptySet()), setOf("server")))
     assertTrue(routeAllowed(profile, setOf("server")))
     assertTrue(
-        routeAllowed(profile.copy(exit = "", include = false, packages = emptySet()), emptySet())
+        routeAllowed(profile.copy(exit = "", include = false, packages = emptySet()), emptySet()),
     )
   }
 
@@ -179,7 +179,7 @@ class EverydayTest {
                 emptySet(),
             )
             .single()
-            .Finished
+            .Finished,
     )
   }
 }

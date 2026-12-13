@@ -98,7 +98,7 @@ object Permissions {
                   "",
                   R.string.permission_post_notifications,
                   R.string.permission_post_notifications_needed,
-              ) to NotificationManagerCompat.from(context).areNotificationsEnabled()
+              ) to NotificationManagerCompat.from(context).areNotificationsEnabled(),
           )
         }
 
@@ -131,7 +131,7 @@ object Permissions {
               Manifest.permission.WRITE_EXTERNAL_STORAGE,
               R.string.permission_write_external_storage,
               R.string.permission_write_external_storage_needed,
-          )
+          ),
       )
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -140,7 +140,7 @@ object Permissions {
               Manifest.permission.POST_NOTIFICATIONS,
               R.string.permission_post_notifications,
               R.string.permission_post_notifications_needed,
-          )
+          ),
       )
     }
     result

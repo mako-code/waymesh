@@ -122,7 +122,7 @@ internal fun SetupView(
                     SetupStep.Connecting -> R.string.setup_connecting
                     SetupStep.Paused -> R.string.setup_paused_detail
                     SetupStep.Ready -> R.string.setup_detail
-                  }
+                  },
               )
   val action =
       when (step) {
@@ -164,7 +164,7 @@ internal fun SetupView(
             Text(
                 stringResource(
                     if (canGoBack || step == SetupStep.Welcome) R.string.setup_later
-                    else R.string.setup_view_status
+                    else R.string.setup_view_status,
                 ),
                 color = content.onSurfaceVariant,
             )
@@ -264,7 +264,7 @@ internal fun SetupView(
               SetupStep.Approval ->
                   if (publicServer)
                       openAdmin(
-                          viewModel.selfNode.value?.nodeAdminUrl ?: Links.ADMIN_URL + "/machines"
+                          viewModel.selfNode.value?.nodeAdminUrl ?: Links.ADMIN_URL + "/machines",
                       )
                   else finish()
               SetupStep.Connecting,
@@ -340,7 +340,7 @@ private fun SetupProgress(step: Int) {
   val label = if (step > 0) stringResource(R.string.setup_progress, step) else null
   val colors = MaterialTheme.colorScheme
   androidx.compose.foundation.Canvas(
-      Modifier.size(62.dp, 4.dp).semantics { if (label != null) contentDescription = label }
+      Modifier.size(62.dp, 4.dp).semantics { if (label != null) contentDescription = label },
   ) {
     val width = (size.width - 12.dp.toPx()) / 3
     for (i in 0..2) {

@@ -52,7 +52,7 @@ class DNSSettingsViewModelTest {
   }
 
   private fun TestScope.startWith(
-      config: Tailcfg.DNSConfig
+      config: Tailcfg.DNSConfig,
   ): Pair<FakeDNSSettingsDataSource, DNSSettingsViewModel> {
     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
     val source = FakeDNSSettingsDataSource()

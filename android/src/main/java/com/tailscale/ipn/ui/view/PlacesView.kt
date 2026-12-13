@@ -168,7 +168,7 @@ internal fun PlacesView(back: () -> Unit) {
         Intent(
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             "package:${context.packageName}".toUri(),
-        )
+        ),
     )
   }
   // Errors and new rules appear above the editor, often off-screen on compact phones.
@@ -239,7 +239,7 @@ internal fun PlacesView(back: () -> Unit) {
       if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
       if (error == R.string.places_accuracy)
           TextButton(
-              onClick = { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+              onClick = { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) },
           ) {
             Text(stringResource(R.string.places_settings_location))
           }
@@ -293,8 +293,8 @@ internal fun PlacesView(back: () -> Unit) {
               ) {
                 Text(
                     stringResource(
-                        if (place.enabled) R.string.places_pause else R.string.places_resume
-                    )
+                        if (place.enabled) R.string.places_pause else R.string.places_resume,
+                    ),
                 )
               }
               TextButton(enabled = !busy, onClick = { forgetId = place.id }) {
@@ -341,9 +341,9 @@ internal fun PlacesView(back: () -> Unit) {
                       arrayOf(
                           Manifest.permission.ACCESS_COARSE_LOCATION,
                           Manifest.permission.ACCESS_FINE_LOCATION,
-                      )
+                      ),
                   )
-                }
+                },
             ) {
               Text(stringResource(R.string.places_precise))
             }
@@ -352,7 +352,7 @@ internal fun PlacesView(back: () -> Unit) {
                 onClick = {
                   askedBackground = true
                   permission.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
-                }
+                },
             ) {
               Text(stringResource(R.string.places_background))
             }
@@ -364,7 +364,7 @@ internal fun PlacesView(back: () -> Unit) {
             Button(
                 onClick = {
                   context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                }
+                },
             ) {
               Text(stringResource(R.string.places_gps))
             }
@@ -415,7 +415,7 @@ private fun PlaceEditor(
                     if (it.isEmpty()) null
                     else PlaceAddress(it[0] as String, it[1] as Double, it[2] as Double)
                   },
-              )
+              ),
       ) {
         mutableStateOf<PlaceAddress?>(null)
       }

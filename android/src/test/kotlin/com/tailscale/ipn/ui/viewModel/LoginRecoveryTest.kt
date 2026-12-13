@@ -47,7 +47,9 @@ class LoginRecoveryTest {
   fun resolvesOnlyOfficialServersAndAcceptsOneWorkingFamily() {
     assertNull(loginDnsIssue("https://controlplane.tailscale.com/") { arrayOf(address) })
     assertNull(
-        loginDnsIssue("https://custom.example") { error("Private server must not query Tailscale") }
+        loginDnsIssue("https://custom.example") {
+          error("Private server must not query Tailscale")
+        },
     )
     assertEquals(
         LoginStatus.LoginDns,

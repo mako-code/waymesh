@@ -50,14 +50,14 @@ fun BugReportView(backToSettings: () -> Unit, model: BugReportViewModel = viewMo
             onBack = backToSettings,
             isTv = AndroidTVUtil.isAndroidTV(),
         )
-      }
+      },
   ) { innerPadding ->
     Column(
         modifier =
             Modifier.padding(innerPadding)
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(rememberScrollState()),
     ) {
       val connected by App.get().getAppScopedViewModel().vpnActive.collectAsStateWithLifecycle()
       val prefs by Notifier.prefs.collectAsStateWithLifecycle()
@@ -79,7 +79,8 @@ fun BugReportView(backToSettings: () -> Unit, model: BugReportViewModel = viewMo
             stringResource(R.string.wm_exit) +
                 " · " +
                 stringResource(
-                    if (prefs?.activeExitNodeID.isNullOrEmpty()) R.string.none else R.string.enabled
+                    if (prefs?.activeExitNodeID.isNullOrEmpty()) R.string.none
+                    else R.string.enabled,
                 ),
             Modifier.padding(16.dp),
         )
@@ -123,7 +124,7 @@ fun contactText(): AnnotatedString {
             SpanStyle(
                 color = MaterialTheme.colorScheme.link,
                 textDecoration = TextDecoration.Underline,
-            )
+            ),
     ) {
       append(stringResource(id = R.string.bug_report_instructions_linktext))
     }

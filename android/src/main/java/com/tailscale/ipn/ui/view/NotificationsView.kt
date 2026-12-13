@@ -97,7 +97,7 @@ private fun LiveStatusSwitch(option: StatusOption, setup: Boolean = false) {
       subtitle =
           stringResource(
               if (blocked && (enabled || denied || channelBlocked)) R.string.wm_live_disabled
-              else if (chip) R.string.wm_chip_detail else R.string.wm_live_detail
+              else if (chip) R.string.wm_chip_detail else R.string.wm_live_detail,
           ),
       isOn = enabled && !blocked,
       onToggle = { want ->
@@ -110,7 +110,7 @@ private fun LiveStatusSwitch(option: StatusOption, setup: Boolean = false) {
             pendingEnable =
                 openNotificationSettings(
                     if (channelBlocked) Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
-                    else Settings.ACTION_APP_NOTIFICATION_SETTINGS
+                    else Settings.ACTION_APP_NOTIFICATION_SETTINGS,
                 )
             if (!pendingEnable) denied = true
           }
@@ -134,14 +134,16 @@ fun NotificationsView(backToPermissionsView: () -> Unit, openApplicationSettings
     Column(
         Modifier.fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 17.dp, vertical = 10.dp)
+            .padding(horizontal = 17.dp, vertical = 10.dp),
     ) {
       if (!tv) NetworkHero(R.drawable.baseline_notifications_none_24)
       Panel(Modifier.liftIn(scene, .05f)) {
         if (supportsChip) LiveStatusSwitch(StatusOption.Chip)
         LiveStatusSwitch(StatusOption.Timer)
         Hint(
-            stringResource(if (supportsChip) R.string.wm_chip_explain else R.string.wm_live_explain)
+            stringResource(
+                if (supportsChip) R.string.wm_chip_explain else R.string.wm_live_explain,
+            ),
         )
       }
       Spacer(Modifier.height(12.dp))

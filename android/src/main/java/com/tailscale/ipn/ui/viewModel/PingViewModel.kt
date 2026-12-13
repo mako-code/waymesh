@@ -89,7 +89,7 @@ class PingViewModel : ViewModel() {
                               R.string.request_timed_out_make_sure_that_is_online,
                               peer.ComputedName,
                           )
-                  else App.get().getString(R.string.an_unknown_error_occurred_please_try_again)
+                  else App.get().getString(R.string.an_unknown_error_occurred_please_try_again),
               )
             }
       }

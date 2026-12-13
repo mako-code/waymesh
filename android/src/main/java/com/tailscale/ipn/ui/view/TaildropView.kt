@@ -98,7 +98,7 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
   }
   val chooseAgain =
       androidx.activity.compose.rememberLauncherForActivityResult(
-          androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+          androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
       ) { uri ->
         val choice = replacement.value
         replacement.value = null
@@ -131,7 +131,7 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
                         onClick = {
                           taildropViewModel.retryFile(current, file.ID)
                           retrying.value = null
-                        }
+                        },
                     ) {
                       Text(stringResource(R.string.tools_retry, file.Name))
                     }
@@ -139,7 +139,7 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
                         onClick = {
                           replacement.value = current.StableID to file.ID
                           chooseAgain.launch(arrayOf("*/*"))
-                        }
+                        },
                     ) {
                       Text(stringResource(R.string.tools_reselect))
                     }

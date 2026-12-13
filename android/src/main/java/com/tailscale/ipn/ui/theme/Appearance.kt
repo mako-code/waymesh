@@ -50,7 +50,7 @@ class Appearance(context: Context) {
               prefs.getString("palette", null),
               prefs.getBoolean("deviceColors", false),
               Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-          )
+          ),
       )
     private set
 

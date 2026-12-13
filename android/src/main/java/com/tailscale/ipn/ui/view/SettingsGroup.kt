@@ -27,7 +27,7 @@ internal fun SettingsGroup(
           Modifier.padding(
               horizontal = if (inset) 16.dp else 0.dp,
               vertical = if (spaced) 4.dp else 0.dp,
-          )
+          ),
       ) {
         content()
       }

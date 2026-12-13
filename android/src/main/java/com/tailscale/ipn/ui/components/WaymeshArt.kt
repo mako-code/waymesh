@@ -158,7 +158,7 @@ internal fun DottedEarth(modifier: Modifier, rotation: GlobeRotation) {
             if (earth.sizes[i] > 0) canvas.drawPoints(earth.batches[i], 0, earth.sizes[i], paint)
           }
         }
-      }
+      },
   )
 }
 
@@ -256,7 +256,7 @@ fun DeviceGlobe(
                 drawCircle(colors.background, (if (online) 1.55.dp else 2.5.dp).toPx() * point, end)
               }
             }
-          }
+          },
       )
       // Animate only tiny layers along the same quadratic curves. Once drawn, the
       // routes and globe stay in their display lists for the entire pulse train.
@@ -270,7 +270,7 @@ fun DeviceGlobe(
                       .padding(3.dp)
                       .background(colors.primary, CircleShape)
                       .padding(2.dp)
-                      .background(colors.surface, CircleShape)
+                      .background(colors.surface, CircleShape),
               )
             }
           }
@@ -306,7 +306,7 @@ fun DeviceGlobe(
             }
         Box(
             Modifier.align(
-                    if (i % 2 == 0) AbsoluteAlignment.CenterLeft else AbsoluteAlignment.CenterRight
+                    if (i % 2 == 0) AbsoluteAlignment.CenterLeft else AbsoluteAlignment.CenterRight,
                 )
                 .layout { child, bounds ->
                   val label =
@@ -476,7 +476,7 @@ fun NetworkHero(icon: Int, modifier: Modifier = Modifier, deviceId: String? = nu
                         (x - left) * (points[2 * left + 3] - points[2 * left + 1])
                 drawCircle(
                     (if (festive) Color(paint.color) else colors.primary).copy(
-                        alpha = min(1f, 10f * min(p, 1f - p))
+                        alpha = min(1f, 10f * min(p, 1f - p)),
                     ),
                     2.1.dp.toPx(),
                     Offset(w * p, y),
@@ -484,7 +484,7 @@ fun NetworkHero(icon: Int, modifier: Modifier = Modifier, deviceId: String? = nu
               }
             }
           }
-        }
+        },
     )
     Surface(
         modifier =
@@ -533,7 +533,7 @@ fun RouteDiagram(stations: List<Pair<Int, String>>, active: Boolean = true) {
                     Offset(start.x + (end.x - start.x) * (flow.value * 2 % 1), size.height / 2f),
                 )
           }
-        }
+        },
     )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
       stations.forEachIndexed { index, (icon, label) ->

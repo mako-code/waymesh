@@ -56,7 +56,7 @@ fun SearchView(
       Modifier.fillMaxSize()
           .background(MaterialTheme.colorScheme.background)
           .safeDrawingPadding()
-          .imePadding()
+          .imePadding(),
   ) {
     // Cursor and composing region changes belong to the input alone. The
     // list only needs to see results as the debounced filter publishes them.
@@ -125,7 +125,7 @@ private fun SearchInput(
                 focusManager.clearFocus()
                 onNavigateBack()
               }
-            }
+            },
         ) {
           Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
         }
@@ -136,7 +136,7 @@ private fun SearchInput(
               onClick = {
                 update(TextFieldValue())
                 focusRequester.requestFocus()
-              }
+              },
           ) {
             Icon(Icons.Default.Clear, stringResource(R.string.clear_search))
           }
@@ -214,7 +214,7 @@ private fun SearchResults(
               Text(
                   stringResource(
                       if (peer.Online == true || peer.StableID == selfId) R.string.smart_local
-                      else R.string.smart_offline
+                      else R.string.smart_offline,
                   ),
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,

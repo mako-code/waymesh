@@ -64,7 +64,7 @@ class TailnetLockSetupViewModel(
                 title =
                     if (enabled) R.string.tailnet_lock_enabled else R.string.tailnet_lock_disabled,
                 icon = if (enabled) R.drawable.check_circle else R.drawable.xmark_circle,
-            )
+            ),
         )
 
         val signed = status.NodeKeySigned == true
@@ -74,7 +74,7 @@ class TailnetLockSetupViewModel(
                     if (signed) R.string.this_node_has_been_signed
                     else R.string.this_node_has_not_been_signed,
                 icon = if (signed) R.drawable.check_circle else R.drawable.xmark_circle,
-            )
+            ),
         )
 
         val trusted = status.IsPublicKeyTrusted()
@@ -84,7 +84,7 @@ class TailnetLockSetupViewModel(
                     if (trusted) R.string.this_node_is_trusted
                     else R.string.this_node_is_not_trusted,
                 icon = if (trusted) R.drawable.check_circle else R.drawable.xmark_circle,
-            )
+            ),
         )
       }
 }

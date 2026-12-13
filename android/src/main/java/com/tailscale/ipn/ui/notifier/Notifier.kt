@@ -402,7 +402,7 @@ object Notifier {
                       next.SelfNode,
                       next.Peers.orEmpty(),
                       changed.map { it.withDisplayNames(suffix) },
-                  )
+                  ),
           )
     }
 
@@ -425,7 +425,7 @@ object Notifier {
   }
 
   private fun IpnState.Status.toNetworkMapOrNull(
-      profiles: Map<String, Tailcfg.UserProfile>
+      profiles: Map<String, Tailcfg.UserProfile>,
   ): Netmap.NetworkMap? {
     val self = Self?.toNode(this) ?: return null
     return Netmap.NetworkMap(

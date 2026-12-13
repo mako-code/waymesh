@@ -138,7 +138,7 @@ private fun RunExitNodeScreen(
             onBack = nav.onNavigateBackToExitNodes,
             isTv = isTv,
         )
-      }
+      },
   ) { innerPadding ->
     LoadingIndicator.Wrap {
       Column(

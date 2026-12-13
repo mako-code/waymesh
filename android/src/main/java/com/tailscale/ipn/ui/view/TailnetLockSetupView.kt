@@ -98,7 +98,7 @@ private fun explainerText(): AnnotatedString {
             SpanStyle(
                 color = MaterialTheme.colorScheme.link,
                 textDecoration = TextDecoration.Underline,
-            )
+            ),
     ) {
       append(stringResource(id = R.string.learn_more))
     }
@@ -125,7 +125,7 @@ private fun TailnetLockSetupScreen(
             onBack = onBack,
             isTv = isTv,
         )
-      }
+      },
   ) { innerPadding ->
     LoadingIndicator.Wrap {
       LazyColumn(modifier = Modifier.padding(innerPadding).fillMaxSize()) {

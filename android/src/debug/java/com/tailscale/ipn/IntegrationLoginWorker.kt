@@ -98,7 +98,7 @@ class IntegrationLoginReceiver : BroadcastReceiver() {
                 workDataOf(
                     IntegrationLoginWorker.EXTRA_CONTROL_URL to controlURL,
                     IntegrationLoginWorker.EXTRA_AUTH_KEY to authKey,
-                )
+                ),
             )
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .addTag(IntegrationLoginWorker.WORK_NAME)
