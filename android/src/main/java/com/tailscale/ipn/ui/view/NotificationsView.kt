@@ -140,13 +140,10 @@ fun NotificationsView(backToPermissionsView: () -> Unit, openApplicationSettings
       Panel(Modifier.liftIn(scene, .05f)) {
         if (supportsChip) LiveStatusSwitch(StatusOption.Chip)
         LiveStatusSwitch(StatusOption.Timer)
+        Hint(
+            stringResource(if (supportsChip) R.string.wm_chip_explain else R.string.wm_live_explain)
+        )
       }
-      Text(
-          stringResource(if (supportsChip) R.string.wm_chip_explain else R.string.wm_live_explain),
-          modifier = Modifier.liftIn(scene, .11f).padding(14.dp),
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
       Spacer(Modifier.height(12.dp))
       Panel(Modifier.liftIn(scene, .18f)) {
         Text(

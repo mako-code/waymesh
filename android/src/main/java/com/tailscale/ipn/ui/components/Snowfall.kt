@@ -57,11 +57,21 @@ internal fun BoxScope.Snowfall() {
             val edge = min(1f, min(y, 1 - y) * 9)
             val center = Offset(x, y * size.height)
             if (i % 6 == 0) {
-              val color = (if (i % 12 == 0) c.tertiary else frost).copy(alpha = .72f * edge)
+              val tint =
+                  when (i % 18) {
+                    0 -> c.tertiary
+                    6 -> c.secondary
+                    else -> frost
+                  }
+              val color = tint.copy(alpha = .88f * edge)
               for (arm in arms) {
                 val vector = arm * (wave * .56f)
                 drawLine(color, center - vector, center + vector, stroke, StrokeCap.Round)
               }
+            } else if (i % 5 == 1) {
+              val tint = if (i % 2 == 0) c.secondary else c.tertiary
+              drawCircle(tint.copy(alpha = .16f * edge), stroke * 4.8f, center)
+              drawCircle(tint.copy(alpha = .94f * edge), stroke * 2.1f, center)
             } else
                 drawCircle(
                     frost.copy(alpha = (.18f + .36f * depth) * edge),

@@ -64,6 +64,7 @@ fun PermissionsView(
           )
         }
 
+        if (permissions.isNotEmpty()) Lists.ItemDivider()
         ListItem(
             modifier = Modifier.clickable { navToTaildropDirView() },
             leadingContent = {
@@ -84,7 +85,7 @@ fun PermissionsView(
               val displayPath =
                   permissionsViewModel.currentDir.collectAsStateWithLifecycle().value?.let {
                     friendlyDirName(it)
-                  } ?: "No access"
+                  } ?: stringResource(R.string.wm_no_dir)
 
               Text(displayPath)
             },

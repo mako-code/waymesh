@@ -3,10 +3,7 @@
 
 package com.tailscale.ipn.ui.view
 
-import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -58,7 +55,6 @@ fun TailnetLockSetupView(
   val statusItems by tailnetLockSetupViewModel.statusItems.collectAsStateWithLifecycle()
   val nodeKey by tailnetLockSetupViewModel.nodeKey.collectAsStateWithLifecycle()
   val tailnetLockKey by tailnetLockSetupViewModel.tailnetLockKey.collectAsStateWithLifecycle()
-  val tailnetLockTlPubKey = tailnetLockKey.replace("nlpub", "tlpub")
 
   LaunchedEffect(tailnetLockSetupViewModel) {
     LoadingIndicator.start()
@@ -74,7 +70,7 @@ fun TailnetLockSetupView(
           TailnetLockSetupUIState(
               statusItems = statusItems,
               nodeKey = nodeKey,
-              tailnetLockTlPubKey = tailnetLockTlPubKey,
+              tailnetLockTlPubKey = tailnetLockKey,
           ),
       onBack = backToSettings,
       isTv = AndroidTVUtil.isAndroidTV(),
@@ -112,8 +108,8 @@ private fun explainerText(): AnnotatedString {
 
 private data class TailnetLockSetupUIState(
     val statusItems: List<StatusItem>,
-    val nodeKey: String,
-    val tailnetLockTlPubKey: String,
+    val nodeKey: String?,
+    val tailnetLockTlPubKey: String?,
 )
 
 @Composable
@@ -138,13 +134,8 @@ private fun TailnetLockSetupScreen(
 
         items(state.statusItems) { statusItem ->
           SettingsGroup(spaced = true) {
-            val interactionSource = remember { MutableInteractionSource() }
             ListItem(
-                modifier =
-                    Modifier.focusable(interactionSource = interactionSource).clickable(
-                        interactionSource = interactionSource,
-                        indication = LocalIndication.current,
-                    ) {},
+                modifier = Modifier.focusable(enabled = isTv),
                 leadingContent = {
                   Icon(
                       painter = painterResource(id = statusItem.icon),
@@ -157,25 +148,28 @@ private fun TailnetLockSetupScreen(
           }
         }
 
-        item {
-          // Node key section
-          Lists.SectionDivider()
-          SettingsGroup() {
-            ClipboardValueView(
-                value = state.nodeKey,
-                title = stringResource(R.string.node_key),
-                subtitle = stringResource(R.string.node_key_explainer),
-            )
+        state.nodeKey?.let { key ->
+          item("node-key") {
+            Lists.SectionDivider()
+            SettingsGroup() {
+              ClipboardValueView(
+                  value = key,
+                  title = stringResource(R.string.node_key),
+                  subtitle = stringResource(R.string.node_key_explainer),
+              )
+            }
           }
-
-          // Tailnet lock key section
-          Lists.SectionDivider()
-          SettingsGroup() {
-            ClipboardValueView(
-                value = state.tailnetLockTlPubKey,
-                title = stringResource(R.string.tailnet_lock_key),
-                subtitle = stringResource(R.string.tailnet_lock_key_explainer),
-            )
+        }
+        state.tailnetLockTlPubKey?.let { key ->
+          item("tailnet-lock-key") {
+            Lists.SectionDivider()
+            SettingsGroup() {
+              ClipboardValueView(
+                  value = key,
+                  title = stringResource(R.string.tailnet_lock_key),
+                  subtitle = stringResource(R.string.tailnet_lock_key_explainer),
+              )
+            }
           }
         }
       }

@@ -18,4 +18,4 @@ The application ID is `app.waymesh.android`. The SHA-256 fingerprint of the **pr
 83:53:3B:C9:E3:09:A7:8E:EE:50:24:5D:C2:33:E2:C4:FB:19:8D:DD:A5:52:BE:C1:02:19:7F:9B:30:50:EA:C1
 ```
 
-With Android SDK Build Tools installed, run `apksigner verify --verbose --print-certs Waymesh-1.0.0.apk`. Ignore case and separators when comparing the signer certificate SHA-256. Stop if verification fails or the signer differs. Each release has its own file digest in `SHA256SUMS`. The signing key stays outside the repository and CI.
+With Android SDK Build Tools installed, run `apksigner verify --verbose --print-certs Waymesh-1.0.1.apk`. Ignore case and separators when comparing the signer certificate SHA-256. Stop if verification fails or the signer differs. Each release has its own file digest in `SHA256SUMS`. The signing key stays outside the repository and CI.

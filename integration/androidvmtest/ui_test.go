@@ -28,6 +28,7 @@ const (
 
 type uiNode struct {
 	Text       string   `xml:"text,attr"`
+	Password   bool     `xml:"password,attr"`
 	ResourceID string   `xml:"resource-id,attr"`
 	Class      string   `xml:"class,attr"`
 	Package    string   `xml:"package,attr"`
@@ -259,7 +260,9 @@ func typeInto(t *testing.T, adb adbRunner, field uiNode, text string) {
 	tap(t, adb, field)
 	waitForNode(t, adb, "a focused text field", func(n uiNode) bool { return n.Class == editTextClass && n.Focused })
 	adb.shell(t, "input", "text", text)
-	waitForNode(t, adb, fmt.Sprintf("a text field showing %q", text), func(n uiNode) bool { return n.Class == editTextClass && n.Text == text })
+	waitForNode(t, adb, "the populated text field", func(n uiNode) bool {
+		return n.Class == editTextClass && (n.Text == text || (field.Password && n.Password && n.Text != "" && n.Text != field.Text))
+	})
 }
 
 // hideKeyboard presses BACK only while the keyboard shows, since BACK also closes a dialog.
@@ -411,13 +414,13 @@ func TestParseUIDump(t *testing.T) {
 }
 
 func TestUIRow(t *testing.T) {
-	const dump = `<hierarchy rotation="0"><node clickable="true" package="app.waymesh.android" bounds="[0,0][1080,2400]"><node clickable="true" bounds="[42,300][1038,470]"><node text="EXIT NODE" bounds="[84,320][300,350]" /><node text="%s" bounds="[84,360][400,410]" /></node><node clickable="true" bounds="[0,600][1080,700]"><node text="tsnetpeer" bounds="[84,620][400,680]" /></node></node></hierarchy>`
+	const dump = `<hierarchy rotation="0"><node clickable="true" package="app.waymesh.android" bounds="[0,0][1080,2400]"><node clickable="true" bounds="[42,300][1038,470]"><node text="Exit node" bounds="[84,320][300,350]" /><node text="%s" bounds="[84,360][400,410]" /></node><node clickable="true" bounds="[0,600][1080,700]"><node text="tsnetpeer" bounds="[84,620][400,680]" /></node></node></hierarchy>`
 	for _, headline := range []string{"None", "tsnetpeer"} {
 		s, err := parseUIDump(fmt.Sprintf(dump, headline))
 		if err != nil {
 			t.Fatal(err)
 		}
-		row, found := s.row(withText("EXIT NODE"))
+		row, found := s.row(withText("Exit node"))
 		if !found || row.Bounds != "[42,300][1038,470]" {
 			t.Fatalf("row bounds = %q, found=%v; want [42,300][1038,470]", row.Bounds, found)
 		}
@@ -425,7 +428,7 @@ func TestUIRow(t *testing.T) {
 			t.Errorf("with headline %q, the row holds tsnetpeer = %v; want %v", headline, got, want)
 		}
 	}
-	if _, found := (uiScreen{nodes: []uiNode{{Text: "EXIT NODE"}}}).row(withText("EXIT NODE")); found {
+	if _, found := (uiScreen{nodes: []uiNode{{Text: "Exit node"}}}).row(withText("Exit node")); found {
 		t.Errorf("row found a row with no clickable node")
 	}
 }

@@ -8,7 +8,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -92,14 +91,16 @@ fun SplitTunnelAppPickerView(
   ) { padding ->
     Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
       if (managed) {
-        Text(
-            stringResource(
-                if (!excluded.value.isNullOrEmpty())
-                    R.string.certain_apps_are_not_routed_via_tailscale
-                else R.string.only_specific_apps_are_routed_via_tailscale
-            ),
-            Modifier.padding(20.dp),
-        )
+        SettingsGroup(spaced = true) {
+          Text(
+              stringResource(
+                  if (!excluded.value.isNullOrEmpty())
+                      R.string.certain_apps_are_not_routed_via_tailscale
+                  else R.string.only_specific_apps_are_routed_via_tailscale
+              ),
+              Modifier.padding(20.dp),
+          )
+        }
         return@Column
       }
       val checked =
@@ -118,10 +119,7 @@ fun SplitTunnelAppPickerView(
           contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
       ) {
         item {
-          Surface(
-              shape = RoundedCornerShape(22.dp),
-              color = MaterialTheme.colorScheme.surfaceContainer,
-          ) {
+          SettingsGroup(inset = false) {
             Column(Modifier.padding(16.dp)) {
               Text(
                   stringResource(
@@ -174,9 +172,12 @@ fun SplitTunnelAppPickerView(
               { Text(stringResource(R.string.wm_selected)) },
           )
           if (apps == null) CircularProgressIndicator()
-          else if (results.isEmpty()) Text(stringResource(R.string.wm_no_apps))
+          else if (results.isEmpty())
+              SettingsGroup(inset = false, spaced = true) {
+                Hint(stringResource(R.string.wm_no_apps))
+              }
         }
-        items(results, key = { it.packageName }) { app ->
+        settingsItems(results, key = { it.packageName }, inset = false) { app ->
           val enabled = app.packageName !in model.locked
           val selected = app.packageName in checked
           ListItem(

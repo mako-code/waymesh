@@ -27,7 +27,6 @@ import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.util.friendlyDirName
 import com.tailscale.ipn.ui.viewModel.PermissionsViewModel
-import com.tailscale.ipn.util.TSLog
 
 @Composable
 fun TaildropDirView(
@@ -68,8 +67,8 @@ fun TaildropDirView(
 
       item {
         val currentDir by permissionsViewModel.currentDir.collectAsStateWithLifecycle()
-        TSLog.d("TaildropDirView", "currentDir in UI: $currentDir")
-        val displayPath = currentDir?.let { friendlyDirName(it) } ?: "No access"
+        val displayPath =
+            currentDir?.let { friendlyDirName(it) } ?: stringResource(R.string.wm_no_dir)
 
         SettingsGroup(spaced = true) {
           ListItem(
@@ -87,7 +86,11 @@ fun TaildropDirView(
                       onClick = { openDirectoryLauncher.launch(null) },
                       modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                   ) {
-                    Text(stringResource(R.string.pick_dir))
+                    Text(
+                        stringResource(
+                            if (currentDir == null) R.string.wm_pick_dir else R.string.pick_dir
+                        )
+                    )
                   }
                 }
               },

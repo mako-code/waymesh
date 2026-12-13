@@ -76,15 +76,22 @@ private fun ManagedByScreen(
                 .padding(horizontal = 16.dp)
                 .verticalScroll(rememberScrollState()),
     ) {
-      state.organizationName?.let {
-        Text(stringResource(R.string.managed_by_explainer_orgName, it))
-      } ?: run { Text(stringResource(R.string.managed_by_explainer)) }
+      SettingsGroup(inset = false) {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          state.organizationName?.let {
+            Text(stringResource(R.string.managed_by_explainer_orgName, it))
+          } ?: run { Text(stringResource(R.string.managed_by_explainer)) }
 
-      state.caption?.takeIf { it.isNotEmpty() }?.let { Text(it) }
+          state.caption?.takeIf { it.isNotEmpty() }?.let { Text(it) }
 
-      state.supportUrl
-          ?.takeIf { it.isNotEmpty() }
-          ?.let { OpenURLButton(stringResource(R.string.open_support), it) }
+          state.supportUrl
+              ?.takeIf { it.isNotEmpty() }
+              ?.let { OpenURLButton(stringResource(R.string.open_support), it) }
+        }
+      }
     }
   }
 }

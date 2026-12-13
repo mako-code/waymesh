@@ -135,49 +135,7 @@ fun AppearanceView(back: () -> Unit) {
           }
         }
       }
-      Column(Modifier.selectableGroup()) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-          Spacer(Modifier.height(12.dp))
-          val origin = remember { mutableStateOf(Offset.Zero) }
-          val selected = appearance.palette == Palette.Device
-          Panel {
-            Row(
-                Modifier.fillMaxWidth()
-                    .trackCenter(origin)
-                    .selectable(selected, role = Role.RadioButton) {
-                      choose(Palette.Device, origin.value)
-                    }
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Swatch(paletteColors(Palette.Device, dark), Modifier.size(39.dp))
-              Column(Modifier.weight(1f)) {
-                Text(
-                    stringResource(R.string.wm_device_palette),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    stringResource(R.string.wm_device_palette_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
-              }
-              RadioButton(selected = selected, onClick = null)
-            }
-          }
-        }
-        PaletteRow(
-            R.string.wm_expressive,
-            listOf(Palette.Iris, Palette.Lagoon, Palette.Coral),
-            ::choose,
-        )
-        PaletteRow(
-            R.string.wm_curated,
-            listOf(Palette.Alpine, Palette.Dune, Palette.Solstice),
-            ::choose,
-        )
-      }
+      PaletteRow(::choose)
       Spacer(Modifier.height(18.dp))
       Panel {
         if (appearance.palette == Palette.Solstice) {
@@ -210,22 +168,23 @@ private fun Modifier.trackCenter(state: MutableState<Offset>) = onGloballyPositi
 @Composable
 private fun Swatch(colors: ColorScheme, modifier: Modifier) {
   Canvas(modifier) {
-    drawCircle(colors.primaryContainer)
+    drawCircle(colors.secondary)
     drawArc(colors.primary, startAngle = 180f, sweepAngle = 180f, useCenter = true)
     drawArc(colors.tertiary, startAngle = 0f, sweepAngle = 90f, useCenter = true)
   }
 }
 
 @Composable
-private fun PaletteRow(title: Int, choices: List<Palette>, choose: (Palette, Offset) -> Unit) {
+private fun PaletteRow(choose: (Palette, Offset) -> Unit) {
+  val choices = remember { Palette.available(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) }
   Text(
-      stringResource(title),
+      stringResource(R.string.wm_colors),
       Modifier.padding(start = 5.dp, top = 18.dp, bottom = 9.dp).semantics { heading() },
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
   )
   Row(
-      Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+      Modifier.fillMaxWidth().selectableGroup().height(IntrinsicSize.Min),
       horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     for (palette in choices) {
@@ -242,11 +201,12 @@ private fun PaletteRow(title: Int, choices: List<Palette>, choose: (Palette, Off
               if (selected) BorderStroke(2.dp, c.primary) else BorderStroke(1.dp, c.outlineVariant),
       ) {
         Column(
-            Modifier.trackCenter(origin)
+            Modifier.fillMaxHeight()
+                .trackCenter(origin)
                 .selectable(selected, role = Role.RadioButton) { choose(palette, origin.value) }
                 .padding(vertical = 13.dp, horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           Box(Modifier.fillMaxWidth().height(42.dp), contentAlignment = Alignment.Center) {
             if (palette == Palette.Solstice)
@@ -254,7 +214,7 @@ private fun PaletteRow(title: Int, choices: List<Palette>, choose: (Palette, Off
                     painterResource(R.drawable.wm_snow),
                     null,
                     Modifier.align(Alignment.TopEnd).padding(end = 5.dp).size(15.dp),
-                    tint = c.onSurfaceVariant,
+                    tint = swatch.tertiary,
                 )
             Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
               Swatch(swatch, Modifier.fillMaxSize())
@@ -268,12 +228,14 @@ private fun PaletteRow(title: Int, choices: List<Palette>, choose: (Palette, Off
                   )
             }
           }
-          Text(
-              stringResource(palette.title),
-              style = MaterialTheme.typography.bodyMedium,
-              color = c.onSurface,
-              textAlign = TextAlign.Center,
-          )
+          Box(Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) {
+            Text(
+                stringResource(palette.title),
+                style = MaterialTheme.typography.bodyMedium,
+                color = c.onSurface,
+                textAlign = TextAlign.Center,
+            )
+          }
         }
       }
     }

@@ -13,7 +13,6 @@ const (
 	vpnDialogsPackage = "com.android.vpndialogs"
 	chromePackage     = "com.android.chrome"
 	settingsDesc      = "Open settings"
-	accountsMenuDesc  = "menu"
 	settingsDeepLink  = "waymesh://navigate/settings"
 	mainDeepLink      = "waymesh://navigate/main/devices"
 )

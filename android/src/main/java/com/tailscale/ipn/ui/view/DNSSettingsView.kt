@@ -5,7 +5,7 @@ package com.tailscale.ipn.ui.view
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -136,47 +136,55 @@ private fun DNSSettingsScreen(
 
         if (!isTv)
             item("smart-dns") {
-              SectionLabel(R.string.smart_dns)
+              Lists.SectionDivider()
               SettingsGroup {
-                Hint(
-                    stringResource(
-                        if (state.enablement == DNSEnablementState.NOT_RUNNING)
-                            R.string.smart_disconnected
-                        else R.string.smart_detail
-                    )
+                val running = state.enablement != DNSEnablementState.NOT_RUNNING
+                ListItem(
+                    headlineContent = {
+                      Text(
+                          stringResource(R.string.smart_dns),
+                          style = MaterialTheme.typography.titleMedium,
+                      )
+                    },
+                    supportingContent = {
+                      Text(
+                          stringResource(
+                              if (running) R.string.smart_detail else R.string.smart_disconnected
+                          )
+                      )
+                    },
                 )
-                if (state.enablement != DNSEnablementState.NOT_RUNNING)
-                    WaymeshLink(R.drawable.wm_server, R.string.smart_lookup, searchDevices)
+                if (running) {
+                  Lists.ItemDivider()
+                  WaymeshLink(R.drawable.wm_server, R.string.smart_lookup, searchDevices)
+                }
               }
             }
-        if (state.resolvers.isNotEmpty()) {
-          item("resolversHeader") { Lists.SectionDivider(stringResource(R.string.resolvers)) }
-
-          items(state.resolvers) { resolver ->
-            SettingsGroup(spaced = true) { ClipboardValueView(resolver) }
-          }
-        }
-
-        if (state.domains.isNotEmpty()) {
-          item("domainsHeader") { Lists.SectionDivider(stringResource(R.string.search_domains)) }
-
-          items(state.domains) { domain ->
-            SettingsGroup(spaced = true) { ClipboardValueView(domain) }
-          }
-        }
-
-        if (state.routes.isNotEmpty()) {
-          state.routes.forEach { route ->
-            item { Lists.SectionDivider("Route: ${route.name}") }
-
-            items(route.resolvers) { resolver ->
-              SettingsGroup(spaced = true) { ClipboardValueView(resolver.Addr.orEmpty()) }
-            }
-          }
+        dnsGroup(R.string.resolvers, state.resolvers)
+        dnsGroup(R.string.search_domains, state.domains)
+        state.routes.forEach { route ->
+          dnsGroup(R.string.wm_dns_route, route.resolvers.mapNotNull { it.Addr }, route.name)
         }
       }
     }
   }
+}
+
+private fun LazyListScope.dnsGroup(title: Int, addresses: List<String>, route: String? = null) {
+  val values = addresses.filter { it.isNotBlank() }
+  if (route == null && values.isEmpty()) return
+  item {
+    Lists.SectionDivider()
+    SettingsGroup {
+      Lists.MutedHeader(stringResource(title))
+      route?.let { ClipboardValueView(it) }
+      if (values.isNotEmpty()) {
+        if (route != null) Lists.ItemDivider()
+        ClipboardValueView(values.first())
+      }
+    }
+  }
+  settingsItems(values.drop(1)) { ClipboardValueView(it) }
 }
 
 @Preview(showSystemUi = true)

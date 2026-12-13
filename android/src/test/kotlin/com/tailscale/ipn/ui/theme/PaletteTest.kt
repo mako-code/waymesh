@@ -17,7 +17,23 @@ class PaletteTest {
     assertEquals(Palette.Alpine, Palette.restored(null, false, true))
     assertEquals(Palette.Alpine, Palette.restored(null, true, false))
     assertEquals(Palette.Alpine, Palette.restored("Device", true, false))
-    assertEquals(Palette.Device, Palette.restored("removed", true, true))
+  }
+
+  @Test
+  fun alpineOnFirstLaunchAndAfterPaletteRemoval() {
+    for (supportsDevice in listOf(false, true)) {
+      assertEquals(Palette.Alpine, Palette.restored(null, supportsDevice = supportsDevice))
+      for (retired in listOf("Iris", "Dune", "Lagoon", "Coral", "unknown", "")) {
+        assertEquals(Palette.Alpine, Palette.restored(retired, true, supportsDevice))
+      }
+    }
+  }
+
+  @Test
+  fun deviceColorsAreOptionalAndLast() {
+    val defaults = listOf(Palette.Alpine, Palette.Solstice)
+    assertEquals(defaults, Palette.available(false))
+    assertEquals(defaults + Palette.Device, Palette.available(true))
   }
 
   @Test
@@ -54,6 +70,11 @@ class PaletteTest {
         checkPair(c.primary, c.surface)
         checkPair(c.primary, c.background)
         checkPair(c.onTertiary, c.tertiary)
+        checkPair(c.onTertiaryContainer, c.tertiaryContainer)
+        checkPair(c.onSecondary, c.secondary)
+        checkPair(c.secondary, c.surface)
+        checkPair(c.tertiary, c.surface)
+        checkPair(c.inverseOnSurface, c.inverseSurface)
         assertEquals(dark, c.background.luminance() < .5f)
       }
     }

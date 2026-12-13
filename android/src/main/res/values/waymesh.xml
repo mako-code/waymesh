@@ -28,15 +28,9 @@
     <string name="wm_close_search">Close search</string>
     <string name="wm_appearance">Appearance</string>
     <string name="wm_device_palette">Device colors</string>
-    <string name="wm_device_palette_hint">Use your Android palette</string>
-    <string name="wm_curated">Waymesh colors</string>
-    <string name="wm_expressive">Material 3 Expressive</string>
+    <string name="wm_colors">Color palette</string>
     <string name="wm_alpine">Alpine</string>
-    <string name="wm_dune">Dune</string>
     <string name="wm_solstice">Solstice</string>
-    <string name="wm_lagoon">Lagoon</string>
-    <string name="wm_iris">Iris</string>
-    <string name="wm_coral">Coral</string>
     <string name="wm_snowfall">Snowfall</string>
     <string name="wm_snowfall_hint">Snow drifts around the globe, then settles.</string>
     <string name="wm_snow_still">Still snow while animations are off</string>
@@ -91,4 +85,11 @@
     <string name="wm_engine_notices">Tailscale dependency notices</string>
     <string name="wm_service_privacy">Tailscale privacy policy</string>
     <string name="wm_project_help">Report a Waymesh issue</string>
+    <string name="wm_dns_route">DNS route</string>
+    <string name="wm_no_dir">No folder selected</string>
+    <string name="wm_pick_dir">Choose a folder</string>
+    <plurals name="wm_countries">
+        <item quantity="one">%d country</item>
+        <item quantity="other">%d countries</item>
+    </plurals>
 </resources>
