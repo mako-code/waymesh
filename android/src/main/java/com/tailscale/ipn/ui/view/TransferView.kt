@@ -91,16 +91,16 @@ fun TransferView(vm: MainViewModel, back: () -> Unit) {
                   if (file.Finished)
                       Icon(
                           painterResource(
-                              if (file.Succeeded) R.drawable.check_circle else R.drawable.warning
+                              if (file.Succeeded) R.drawable.check_circle else R.drawable.warning,
                           ),
                           stringResource(
                               if (file.Succeeded) R.string.wm_sent
-                              else R.string.taildrop_share_failed_short
+                              else R.string.taildrop_share_failed_short,
                           ),
                       )
                   else if (file.DeclaredSize > 0)
                       CircularProgressIndicator(
-                          progress = { (file.Sent.toFloat() / file.DeclaredSize).coerceIn(0f, 1f) }
+                          progress = { (file.Sent.toFloat() / file.DeclaredSize).coerceIn(0f, 1f) },
                       )
                   else CircularProgressIndicator()
                 },
@@ -131,7 +131,7 @@ fun TransferView(vm: MainViewModel, back: () -> Unit) {
             {
               context.startActivity(
                   Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                      .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                      .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName),
               )
             },
         )
@@ -141,7 +141,7 @@ fun TransferView(vm: MainViewModel, back: () -> Unit) {
   val show by vm.pendingTaildrop.isPresentingPendingItemsList.collectAsStateWithLifecycle()
   if (show)
       ModalBottomSheet(
-          onDismissRequest = { vm.pendingTaildrop.isPresentingPendingItemsList.value = false }
+          onDismissRequest = { vm.pendingTaildrop.isPresentingPendingItemsList.value = false },
       ) {
         InlineShareListSheet(viewModel = vm.pendingTaildrop)
       }

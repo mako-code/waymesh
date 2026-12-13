@@ -108,7 +108,7 @@ private fun MullvadExitNodePickerScreen(
             onBack = nav.onNavigateBackToMullvad,
             isTv = isTv,
         )
-      }
+      },
   ) { innerPadding ->
     LazyColumn(modifier = Modifier.padding(innerPadding)) {
       if (state.nodes.size > 1) {

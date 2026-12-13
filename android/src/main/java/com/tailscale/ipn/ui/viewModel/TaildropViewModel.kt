@@ -89,7 +89,7 @@ class TaildropViewModel(
           loading.value = true
           val result =
               kotlinx.coroutines.suspendCancellableCoroutine<
-                  Result<com.tailscale.ipn.ui.dataSource.TaildropPeers>
+                  Result<com.tailscale.ipn.ui.dataSource.TaildropPeers>,
               > { cont ->
                 dataSource.loadPeers(kotlinx.coroutines.CoroutineScope(cont.context)) {
                   cont.resumeWith(Result.success(it))

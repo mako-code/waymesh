@@ -23,7 +23,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 private const val EDIT_PREFS_TIMEOUT_MILLIS = 35_000L
 
 internal suspend fun <T> awaitSingleCallback(
-    register: ((kotlin.Result<T>) -> Unit) -> Unit
+    register: ((kotlin.Result<T>) -> Unit) -> Unit,
 ): kotlin.Result<T> = suspendCancellableCoroutine { continuation ->
   val completed = AtomicBoolean(false)
   continuation.invokeOnCancellation { completed.set(true) }

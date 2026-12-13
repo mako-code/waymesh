@@ -133,7 +133,7 @@ internal class Places(private val context: Context) {
     save(
         places.mapNotNull {
           if (it.id != id) it else if (delete) null else it.copy(enabled = false, inside = null)
-        }
+        },
     )
     unregister(listOf(id))
     if (places.none { it.enabled }) prefs.edit { remove("failed") }
@@ -161,7 +161,7 @@ internal class Places(private val context: Context) {
         if (context.hasPlacePermissions() && current.canEnable(place, replaceId)) {
           save(
               if (replaceId == null) current + place
-              else current.map { if (it.id == replaceId) place else it }
+              else current.map { if (it.id == replaceId) place else it },
           )
         } else {
           if (current.none { it.id == place.id && it.enabled }) unregister(listOf(place.id))
@@ -197,7 +197,7 @@ internal class Places(private val context: Context) {
   }
 
   @SuppressLint(
-      "MissingPermission"
+      "MissingPermission",
   ) // Foreground + background grants checked immediately before registration.
   private fun register(rules: List<Place>, done: (Boolean) -> Unit) {
     registrationError = null
@@ -219,12 +219,12 @@ internal class Places(private val context: Context) {
                       .setRequestId(place.id)
                       .setCircularRegion(place.lat, place.lon, place.radius.toFloat())
                       .setTransitionTypes(
-                          Geofence.GEOFENCE_TRANSITION_ENTER or Geofence.GEOFENCE_TRANSITION_EXIT
+                          Geofence.GEOFENCE_TRANSITION_ENTER or Geofence.GEOFENCE_TRANSITION_EXIT,
                       )
                       .setNotificationResponsiveness(120_000)
                       .setExpirationDuration(Geofence.NEVER_EXPIRE)
                       .build()
-                }
+                },
             )
             .build()
     // Both the editor and a goAsync boot receiver use this request. A stalled
@@ -279,13 +279,13 @@ internal class Places(private val context: Context) {
         return
     com.tailscale.ipn.Everyday.log(
         if (shouldConnect) com.tailscale.ipn.Event.PLACE_CONNECT
-        else com.tailscale.ipn.Event.PLACE_STOP
+        else com.tailscale.ipn.Event.PLACE_STOP,
     )
     if (shouldConnect) app.startAutomaticVPN()
     else if (Build.VERSION.SDK_INT >= 29) {
       try {
         context.startService(
-            Intent(context, IPNService::class.java).setAction(IPNService.ACTION_STOP_AT_PLACE)
+            Intent(context, IPNService::class.java).setAction(IPNService.ACTION_STOP_AT_PLACE),
         )
       } catch (_: IllegalStateException) {
         markFailure()

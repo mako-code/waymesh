@@ -83,7 +83,7 @@ fun AppearanceView(back: () -> Unit) {
                           maxOf(center.x, size.width - center.x),
                           maxOf(center.y, size.height - center.y),
                       ) * radius,
-                  )
+                  ),
               )
               clipPath(path) { this@drawWithContent.drawContent() }
             }
@@ -144,7 +144,7 @@ fun AppearanceView(back: () -> Unit) {
               subtitle =
                   stringResource(
                       if (motion || !appearance.snowfall) R.string.wm_snowfall_hint
-                      else R.string.wm_snow_still
+                      else R.string.wm_snow_still,
                   ),
               isOn = appearance.snowfall,
               onToggle = appearance::showSnow,

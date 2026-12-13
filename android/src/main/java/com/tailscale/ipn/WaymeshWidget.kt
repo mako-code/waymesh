@@ -47,7 +47,7 @@ class WaymeshWidget : AppWidgetProvider() {
           else
               Intent(context, LocalAutomationActivity::class.java)
                   .setAction(
-                      if (on) IPNReceiver.INTENT_DISCONNECT_VPN else IPNReceiver.INTENT_CONNECT_VPN
+                      if (on) IPNReceiver.INTENT_DISCONNECT_VPN else IPNReceiver.INTENT_CONNECT_VPN,
                   )
       fun action(intent: Intent) =
           PendingIntent.getActivity(
@@ -63,7 +63,7 @@ class WaymeshWidget : AppWidgetProvider() {
                 on -> R.string.connected
                 Everyday.paused() -> R.string.tools_paused
                 else -> R.string.not_connected
-              }
+              },
           ),
       )
       remote.setTextViewText(
@@ -73,7 +73,7 @@ class WaymeshWidget : AppWidgetProvider() {
                 locked -> R.string.tools_open
                 on -> R.string.tools_disconnect
                 else -> R.string.connect
-              }
+              },
           ),
       )
       remote.setOnClickPendingIntent(R.id.widget_root, action(open))

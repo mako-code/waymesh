@@ -61,7 +61,7 @@ internal fun SettingsPage(
         Modifier.weight(1f)
             .fillMaxWidth()
             .windowInsetsPadding(safe.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-            .clipToBounds()
+            .clipToBounds(),
     ) {
       content()
     }

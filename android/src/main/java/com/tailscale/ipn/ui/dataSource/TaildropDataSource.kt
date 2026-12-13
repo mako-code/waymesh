@@ -69,7 +69,7 @@ class TaildropDataSourceImpl(
             val onlineFirst =
                 other.sortedWith(
                     compareByDescending<Tailcfg.Node> { it.Online ?: false }
-                        .thenBy { (it.ComputedName ?: it.Name).lowercase() }
+                        .thenBy { (it.ComputedName ?: it.Name).lowercase() },
                 )
             completionHandler(Result.success(TaildropPeers(recent, onlineFirst)))
           }

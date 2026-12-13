@@ -99,7 +99,7 @@ internal fun SetupGlobe(step: SetupStep, busy: Boolean) {
             drawCircle(halo, radius * 1.4f)
             drawCircle(colors.primary.copy(.12f), radius + 1.dp.toPx(), style = line)
           }
-        }
+        },
     )
     DottedEarth(
         Modifier.fillMaxHeight(GlobeDiameterFraction)
@@ -113,7 +113,7 @@ internal fun SetupGlobe(step: SetupStep, busy: Boolean) {
           val orbit = Size(size.width * .906f, size.height * .348f)
           val edge =
               Brush.horizontalGradient(
-                  listOf(colors.primary.copy(.55f), colors.primary, colors.primary.copy(.68f))
+                  listOf(colors.primary.copy(.55f), colors.primary, colors.primary.copy(.68f)),
               )
           val stroke = Stroke(1.4.dp.toPx(), cap = StrokeCap.Round)
           val shadow = Stroke(3.6.dp.toPx(), cap = StrokeCap.Round)
@@ -143,7 +143,7 @@ internal fun SetupGlobe(step: SetupStep, busy: Boolean) {
             drawCircle(colors.primary.copy(.16f), dot * 2.4f, Offset(pos.x, center.y))
             drawCircle(colors.primary, dot, Offset(pos.x, center.y))
           }
-        }
+        },
     )
     if (icon != null)
         key(icon) {

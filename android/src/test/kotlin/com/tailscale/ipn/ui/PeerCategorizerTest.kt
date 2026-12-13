@@ -105,8 +105,8 @@ class PeerCategorizerTest {
   fun overlappingSnapshotsDoNotDuplicateRowKeys() {
     regenerate(
         netmap.copy(
-            Peers = listOf(self, alpha, alpha.copy(ID = 80), alpha.copy(StableID = "other"), delta)
-        )
+            Peers = listOf(self, alpha, alpha.copy(ID = 80), alpha.copy(StableID = "other"), delta),
+        ),
     )
     assertEquals(listOf("self", "a1", "d1"), stableIds(section(ME_ID)))
   }

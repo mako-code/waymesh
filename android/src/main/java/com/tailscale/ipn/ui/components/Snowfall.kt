@@ -80,6 +80,6 @@ internal fun BoxScope.Snowfall() {
                 )
           }
         }
-      }
+      },
   )
 }

@@ -75,7 +75,7 @@ class LogoutTest {
           owner = "two"
           Result.success(false)
         }
-            .isFailure
+            .isFailure,
     )
     assertEquals(0, requests)
   }

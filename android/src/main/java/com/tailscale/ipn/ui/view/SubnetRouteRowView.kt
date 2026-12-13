@@ -48,7 +48,7 @@ fun SubnetRouteRowView(
               onClick = onDelete,
               colors =
                   IconButtonDefaults.iconButtonColors(
-                      contentColor = MaterialTheme.colorScheme.error
+                      contentColor = MaterialTheme.colorScheme.error,
                   ),
           ) {
             Icon(

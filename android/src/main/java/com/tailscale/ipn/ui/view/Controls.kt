@@ -77,7 +77,7 @@ internal fun PauseNotice() {
               R.string.tools_until,
               android.text.format.DateFormat.getTimeFormat(LocalContext.current)
                   .format(Date(until)),
-          )
+          ),
   )
   TextButton(
       onClick = { Everyday.holdAutomation(true) },
@@ -130,12 +130,12 @@ internal fun Controls(vm: MainViewModel, back: () -> Unit, health: () -> Unit, e
                               Intent(app, IPNService::class.java)
                                   .setAction(IPNService.ACTION_PAUSE)
                                   .putExtra("minutes", minutes)
-                                  .putExtra("owner", key)
+                                  .putExtra("owner", key),
                           )
                         }
                         if (result.isFailure) reportFailure()
                       }
-                    }
+                    },
                 ) {
                   Text(stringResource(R.string.tools_minutes, minutes))
                 }
@@ -161,8 +161,8 @@ internal fun Controls(vm: MainViewModel, back: () -> Unit, health: () -> Unit, e
                 Hint(
                     stringResource(
                         if (MDMSettings.isMDMConfigured) R.string.tools_managed
-                        else R.string.tools_connect_profiles
-                    )
+                        else R.string.tools_connect_profiles,
+                    ),
                 )
               }
             }
@@ -227,7 +227,7 @@ private fun NetworkRules(key: String) {
       TextButton(onClick = { setting = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
         Text(
             if (config.exceptWifi.isBlank()) stringResource(R.string.tools_except)
-            else stringResource(R.string.tools_except_name, config.exceptWifi)
+            else stringResource(R.string.tools_except_name, config.exceptWifi),
         )
       }
       Hint(stringResource(R.string.tools_wifi_hint))
@@ -257,9 +257,9 @@ private fun NetworkRules(key: String) {
                           Intent(
                               android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                               ("package:" + context.packageName).toUri(),
-                          )
+                          ),
                       )
-                    }
+                    },
                 ) {
                   Text(stringResource(R.string.permissions))
                 }
@@ -270,7 +270,7 @@ private fun NetworkRules(key: String) {
               onClick = {
                 Everyday.edit(key) { it.copy(exceptWifi = value) }
                 setting = false
-              }
+              },
           ) {
             Text(stringResource(R.string.save))
           }
@@ -327,7 +327,7 @@ private fun HistoryPanel() {
                 " " +
                 time.format(whenOccurred) +
                 "  ·  " +
-                stringResource(eventText(it.event))
+                stringResource(eventText(it.event)),
         )
       }
       if (history.isNotEmpty())

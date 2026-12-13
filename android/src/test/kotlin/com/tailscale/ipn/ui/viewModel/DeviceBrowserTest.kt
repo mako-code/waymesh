@@ -96,7 +96,7 @@ class DeviceBrowserTest {
         HomeDevices("next", emptyList())
             .browse("nas", false, DeviceOrder.Name, true)
             .nodes
-            .isEmpty()
+            .isEmpty(),
     )
   }
 }

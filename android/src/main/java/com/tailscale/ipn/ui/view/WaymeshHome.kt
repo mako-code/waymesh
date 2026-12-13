@@ -137,9 +137,9 @@ internal fun ApprovalLanding(self: Tailcfg.Node?, openAdmin: (String) -> Unit) {
     if (isTailscaleControl(prefs?.ControlURL)) {
       Spacer(Modifier.height(28.dp))
       Box(Modifier.liftIn(scene, .24f)) {
-        PrimaryActionButton({
-          openAdmin(self?.nodeAdminUrl ?: com.tailscale.ipn.ui.Links.ADMIN_URL + "/machines")
-        }) {
+        PrimaryActionButton(
+            { openAdmin(self?.nodeAdminUrl ?: com.tailscale.ipn.ui.Links.ADMIN_URL + "/machines") },
+        ) {
           Text(stringResource(R.string.open_admin_console))
         }
       }
@@ -228,8 +228,8 @@ internal fun ConnectionLanding(
                     !prepared || !login -> R.string.connect
                     error != null -> R.string.try_again
                     else -> R.string.log_in
-                  }
-              )
+                  },
+              ),
           )
         }
       }
@@ -413,7 +413,7 @@ internal fun WaymeshHome(
             Row(verticalAlignment = Alignment.CenterVertically) {
               Box(
                   Modifier.size(10.dp)
-                      .background(if (active) colors.primary else colors.outline, CircleShape)
+                      .background(if (active) colors.primary else colors.outline, CircleShape),
               )
               Spacer(Modifier.width(9.dp))
               Text(
@@ -513,7 +513,7 @@ internal fun WaymeshHome(
                       term.isNotEmpty() -> R.string.no_results
                       onlineOnly -> R.string.wm_no_online
                       else -> R.string.wm_no_peers
-                    }
+                    },
                 ),
                 color = colors.onSurfaceVariant,
             )
@@ -521,8 +521,8 @@ internal fun WaymeshHome(
                 TextButton(onClick = { onlineOnly = false }) {
                   Text(
                       stringResource(
-                          if (term.isEmpty()) R.string.wm_show_all else R.string.wm_include_offline
-                      )
+                          if (term.isEmpty()) R.string.wm_show_all else R.string.wm_include_offline,
+                      ),
                   )
                 }
           }
@@ -584,7 +584,7 @@ internal fun WaymeshHome(
                       if (active && (isSelf || node.Online == true)) colors.primary
                       else colors.outline,
                       CircleShape,
-                  )
+                  ),
           )
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
@@ -641,7 +641,7 @@ internal fun WaymeshHome(
                     val used = (72.dp + 55.dp * results.size.coerceAtMost(100)).roundToPx()
                     layout(0, (viewport - used).coerceAtLeast(0)) {}
                   }
-                  .fillParentMaxHeight()
+                  .fillParentMaxHeight(),
           )
         }
   }

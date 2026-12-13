@@ -87,7 +87,7 @@ class ShareActivity : ComponentActivity() {
                         }
                       },
                   )
-                }
+                },
             ) { innerPadding ->
               Surface(
                   modifier = Modifier.padding(innerPadding),

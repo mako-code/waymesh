@@ -51,7 +51,7 @@ fun PeerView(
           Box(
               modifier =
                   Modifier.size(8.dp)
-                      .background(color = color, shape = RoundedCornerShape(percent = 50))
+                      .background(color = color, shape = RoundedCornerShape(percent = 50)),
           ) {}
           Spacer(modifier = Modifier.size(8.dp))
           Text(

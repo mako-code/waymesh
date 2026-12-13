@@ -41,7 +41,7 @@ fun TaildropDirView(
             onBack = backToPermissionsView,
             isTv = AndroidTVUtil.isAndroidTV(),
         )
-      }
+      },
   ) { innerPadding ->
     LazyColumn(modifier = Modifier.padding(innerPadding)) {
       item {
@@ -88,8 +88,8 @@ fun TaildropDirView(
                   ) {
                     Text(
                         stringResource(
-                            if (currentDir == null) R.string.wm_pick_dir else R.string.pick_dir
-                        )
+                            if (currentDir == null) R.string.wm_pick_dir else R.string.pick_dir,
+                        ),
                     )
                   }
                 }

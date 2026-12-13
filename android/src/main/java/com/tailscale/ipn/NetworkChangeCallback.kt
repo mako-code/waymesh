@@ -134,7 +134,7 @@ object NetworkChangeCallback {
                       hasDns = info.linkProps?.dnsServers?.isNotEmpty() == true,
                       nonMetered =
                           capabilities.hasCapability(
-                              NetworkCapabilities.NET_CAPABILITY_NOT_METERED
+                              NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
                           ),
                   )
               // Signal strength and bandwidth changes do not affect routing.

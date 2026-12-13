@@ -123,7 +123,7 @@ private fun SubnetRoutingScreen(
               }
             },
         )
-      }
+      },
   ) { innerPadding ->
     LoadingIndicator.Wrap {
       LazyColumn(modifier = Modifier.padding(innerPadding)) {
@@ -151,7 +151,7 @@ private fun SubnetRoutingScreen(
                       stringResource(R.string.use_tailscale_subnets_subtitle),
                       modifier = Modifier.padding(bottom = 8.dp),
                   )
-                }
+                },
             )
           }
         }
@@ -165,7 +165,7 @@ private fun SubnetRoutingScreen(
                       stringResource(R.string.run_as_subnet_router_header),
                       modifier = Modifier.padding(vertical = 8.dp),
                   )
-                }
+                },
             )
           }
         }

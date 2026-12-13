@@ -43,7 +43,7 @@ internal fun WaymeshLandscape(modifier: Modifier = Modifier) {
       scale(size.width / 400, size.height / 420, Offset.Zero) {
         val fraction =
             FastOutSlowInEasing.transform(
-                ((progress.value * 1390f - 140f) / 1250f).coerceIn(0f, 1f)
+                ((progress.value * 1390f - 140f) / 1250f).coerceIn(0f, 1f),
             )
         trace.reset()
         route.getSegment(0f, route.length * fraction, trace)
@@ -142,7 +142,7 @@ private fun DrawScope.terrain(night: Boolean) {
   shape(forest, "M400 234 Q355 240 329 263 Q294 281 228 297 L256 304 208 310 400 346Z")
   val pine =
       path(
-          "M0 -100 L-12 -64 -7 -66 -19 -44 -12 -47 -24 -18 -14 -21 -26 -4 -3 -9 -3 0 3 0 3 -9 24 -4 15 -21 22 -18 13 -46 18 -44 8 -67 12 -64Z"
+          "M0 -100 L-12 -64 -7 -66 -19 -44 -12 -47 -24 -18 -14 -21 -26 -4 -3 -9 -3 0 3 0 3 -9 24 -4 15 -21 22 -18 13 -46 18 -44 8 -67 12 -64Z",
       )
   fun trees(
       color: Color,

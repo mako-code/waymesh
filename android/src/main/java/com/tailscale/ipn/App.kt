@@ -226,7 +226,7 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
             // status after logout or a stop, never leave a separate timer behind.
             if (state == Ipn.State.NeedsMachineAuth) {
               notifyStatus(
-                  buildStatusNotification(false, true, null, R.string.machine_auth_required)
+                  buildStatusNotification(false, true, null, R.string.machine_auth_required),
               )
             }
             if (
@@ -440,7 +440,7 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
                 pointToPoint = nif.isPointToPoint,
                 multicast = nif.supportsMulticast(),
                 addrs = addrs,
-            )
+            ),
         )
       } catch (_: Exception) {
         continue
@@ -749,7 +749,7 @@ open class UninitializedApp : Application() {
         ConnectionDisplay(
             timer = prefs.getBoolean(StatusOption.Timer.preference, false),
             chip = prefs.getBoolean(StatusOption.Chip.preference, false),
-        )
+        ),
     )
   }
   internal val liveStatus by lazy { livePreference.asStateFlow() }
@@ -784,7 +784,7 @@ open class UninitializedApp : Application() {
             hideDisconnectAction,
             exitNodeName,
             if (starting) R.string.starting else null,
-        )
+        ),
     )
   }
 
@@ -861,7 +861,7 @@ open class UninitializedApp : Application() {
               if (since != null)
                   setWhen(
                       System.currentTimeMillis() -
-                          (android.os.SystemClock.elapsedRealtime() - since)
+                          (android.os.SystemClock.elapsedRealtime() - since),
                   )
             }
             .setSilent(true)
@@ -869,7 +869,7 @@ open class UninitializedApp : Application() {
             .setContentIntent(pendingIntent)
     if (titleOverride != R.string.machine_auth_required && (!vpnRunning || !hideDisconnectAction)) {
       builder.addAction(
-          NotificationCompat.Action.Builder(0, actionLabel, pendingButtonIntent).build()
+          NotificationCompat.Action.Builder(0, actionLabel, pendingButtonIntent).build(),
       )
     }
     if (promote && session != null) {

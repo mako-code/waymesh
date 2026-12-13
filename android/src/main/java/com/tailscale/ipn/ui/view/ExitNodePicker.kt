@@ -236,10 +236,10 @@ private fun ExitNodePickerScreen(
             onBack = nav.onNavigateBackHome,
             isTv = isTv,
         )
-      }
+      },
   ) { innerPadding ->
     LazyColumn(
-        modifier = Modifier.padding(innerPadding).padding(horizontal = if (isTv) 0.dp else 16.dp)
+        modifier = Modifier.padding(innerPadding).padding(horizontal = if (isTv) 0.dp else 16.dp),
     ) {
       if (!isTv)
           item("route") {

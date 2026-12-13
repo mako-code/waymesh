@@ -49,7 +49,7 @@ fun AboutView(backToSettings: () -> Unit) {
             onBack = backToSettings,
             isTv = AndroidTVUtil.isAndroidTV(),
         )
-      }
+      },
   ) { innerPadding ->
     Column(
         verticalArrangement =
@@ -77,8 +77,8 @@ fun AboutView(backToSettings: () -> Unit) {
                 Modifier.clickable {
                   localClipboardManager.setText(
                       AnnotatedString(
-                          "Waymesh ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Tailscale ${BuildConfig.ENGINE_VERSION}"
-                      )
+                          "Waymesh ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Tailscale ${BuildConfig.ENGINE_VERSION}",
+                      ),
                   )
                 },
             text = "${stringResource(R.string.version)} ${AppVersion.Short()}",

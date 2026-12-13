@@ -57,14 +57,14 @@ internal fun DeviceBookmarks(node: Tailcfg.Node) {
                       runCatching {
                         context.startActivity(
                             Intent(Intent.ACTION_VIEW, link.url.toUri())
-                                .addCategory(Intent.CATEGORY_BROWSABLE)
+                                .addCategory(Intent.CATEGORY_BROWSABLE),
                         )
                       }
                           .onFailure { failure() }
                     }
                   }
                 }
-                .padding(vertical = 10.dp)
+                .padding(vertical = 10.dp),
         ) {
           Text(link.name, color = MaterialTheme.colorScheme.primary)
           Text(link.url, style = MaterialTheme.typography.bodySmall, maxLines = 2)
@@ -199,7 +199,7 @@ internal fun ProfilePanel(owner: String, exits: () -> Unit) {
         Column(
             Modifier.weight(1f)
                 .clickable(enabled = !busy) { choice = p }
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
           Text(p.name, style = MaterialTheme.typography.bodyMedium)
           val exit =
@@ -286,10 +286,10 @@ internal fun ProfilePanel(owner: String, exits: () -> Unit) {
                     else node?.exitNodeName ?: stringResource(R.string.wm_unavailable),
                     stringResource(if (p.dns) R.string.on else R.string.off),
                     stringResource(
-                        if (p.include) R.string.tools_include else R.string.tools_exclude
+                        if (p.include) R.string.tools_include else R.string.tools_exclude,
                     ),
                     p.packages.size,
-                )
+                ),
             )
             p.packages.sorted().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
             Hint(stringResource(R.string.tools_global))

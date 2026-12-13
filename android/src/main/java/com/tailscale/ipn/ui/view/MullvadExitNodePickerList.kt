@@ -79,7 +79,7 @@ fun MullvadExitNodePickerListView(
 }
 
 private data class MullvadExitNodePickerListUIState(
-    val mullvadExitNodesSortedByCountry: List<Map.Entry<String, List<ExitNode>>>
+    val mullvadExitNodesSortedByCountry: List<Map.Entry<String, List<ExitNode>>>,
 )
 
 @Composable
@@ -96,7 +96,7 @@ private fun MullvadExitNodePickerListScreen(
             onBack = nav.onNavigateBackToExitNodes,
             isTv = isTv,
         )
-      }
+      },
   ) { innerPadding ->
     LazyColumn(modifier = Modifier.padding(innerPadding)) {
       settingsItems(state.mullvadExitNodesSortedByCountry) { (countryCode, nodes) ->
@@ -179,7 +179,7 @@ private fun MullvadExitNodePickerPreview() {
         state =
             MullvadExitNodePickerListUIState(
                 mullvadExitNodesSortedByCountry =
-                    mapOf("CA" to listOf(node1, node2)).entries.toList()
+                    mapOf("CA" to listOf(node1, node2)).entries.toList(),
             ),
         setExitNode = {},
         nav =

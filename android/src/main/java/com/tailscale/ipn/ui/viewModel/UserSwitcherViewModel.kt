@@ -117,7 +117,7 @@ class UserSwitcherViewModel(
     perform<Unit>(
         completion = { result ->
           if (result.isFailure) showErrorDialog(ErrorDialogType.LOGIN_FAILED)
-        }
+        },
     ) { done ->
       loginActions.login(scope = viewModelScope, completionHandler = done)
     }

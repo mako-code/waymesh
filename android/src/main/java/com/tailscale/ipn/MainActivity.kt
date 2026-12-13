@@ -364,7 +364,7 @@ class MainActivity : ComponentActivity() {
                     onClick = {
                       showDialog = false
                       directoryPickerLauncher.launch(null)
-                    }
+                    },
                 ) {
                   Text(text = stringResource(id = R.string.taildrop_directory_picker_button))
                 }

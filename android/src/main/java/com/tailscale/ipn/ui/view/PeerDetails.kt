@@ -205,7 +205,7 @@ private fun PeerDetailsScreen(
                                 if (state.connected) MaterialTheme.colorScheme.on
                                 else MaterialTheme.colorScheme.off,
                             shape = RoundedCornerShape(percent = 50),
-                        )
+                        ),
             )
 
             Text(
@@ -230,7 +230,7 @@ private fun PeerDetailsScreen(
               painterResource(if (state.isPinned) R.drawable.unpin_24 else R.drawable.pin_24),
               contentDescription =
                   stringResource(
-                      if (state.isPinned) R.string.unpin_device else R.string.pin_device
+                      if (state.isPinned) R.string.unpin_device else R.string.pin_device,
                   ),
           )
         }

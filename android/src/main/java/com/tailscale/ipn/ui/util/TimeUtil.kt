@@ -32,12 +32,12 @@ object TimeUtil {
                 ComposableStringFormatter.Quantity(
                     if (past) ago else future,
                     (seconds / unit).toInt(),
-                )
+                ),
         )
     return when {
       seconds < 60 ->
           ComposableStringFormatter(
-              if (past) R.string.ago_under_a_minute else R.string.in_under_a_minute
+              if (past) R.string.ago_under_a_minute else R.string.in_under_a_minute,
           )
       seconds < 3600 -> units(R.plurals.ago_x_minutes, R.plurals.in_x_minutes, 60)
       seconds < 86400 -> units(R.plurals.ago_x_hours, R.plurals.in_x_hours, 3600)

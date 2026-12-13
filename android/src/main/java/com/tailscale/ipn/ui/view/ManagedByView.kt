@@ -64,7 +64,7 @@ private fun ManagedByScreen(
             onBack = backToSettings,
             isTv = isTv,
         )
-      }
+      },
   ) { innerPadding ->
     Column(
         verticalArrangement =

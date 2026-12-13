@@ -72,7 +72,7 @@ class PendingFileQueueTest {
             file.copy(Done = false),
             file.copy(Name = "0".repeat(32) + ".txt"),
             file.copy(Name = "test.partial"),
-        )
+        ),
     )
     assertTrue(queue.pending.value.isEmpty())
   }
