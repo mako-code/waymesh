@@ -16,7 +16,7 @@ DOCKER_IMAGE := waymesh-android-build-amd64-20261213-1
 # integration tests. Bump this tag when docker/Dockerfile.android-integration
 # or the required tool versions change, using:
 # tailscale-android-integration-amd64-YYYYMMDD-N
-ANDROID_INTEGRATION_DOCKER_IMAGE := waymesh-android-integration-amd64-20261213-1
+ANDROID_INTEGRATION_DOCKER_IMAGE := waymesh-android-integration-amd64-20261213-2
 export TS_USE_TOOLCHAIN=1
 
 # If set, additional comma-separated build tags passed to the libtailscale Go
@@ -426,7 +426,12 @@ docker-waymesh-smoke: docker-build-image docker-android-dir
 	@docker run --rm $(DOCKER_RUN_VOLS) $(DOCKER_IMAGE) make waymesh-smoke GOMOBILE_TARGET=android/amd64
 
 waymesh-smoke: gradle-dependencies
-	(cd android && ./gradlew assembleRelease)
+	(cd android && ./gradlew --max-workers=4 assembleRelease $(EXTRA_GRADLE_TASKS))
+	$(MAKE) sign-smoke
+
+# CI reuses the already verified release build, with a disposable signing key.
+.PHONY: sign-smoke
+sign-smoke:
 	@set -e; temp=$$(mktemp -d); trap 'rm -rf "$$temp"' EXIT; \
 		keytool -genkeypair -storetype PKCS12 -keystore "$$temp/test.p12" -storepass android \
 			-alias smoke -dname 'CN=Waymesh CI' -keyalg RSA -keysize 2048 -validity 2; \
@@ -468,7 +473,7 @@ android-smoke-test-run: docker-build-android-integration-image docker-android-in
 	# The wrapper caps automatic retries at five minutes. This stateful suite
 	# takes longer even on success. Preserve the first failure and recording;
 	# rerun the full job on a fresh emulator with the normal 30-minute limit.
-	$(call run-androidvmtest,-run '^TestAndroidSmoke$$',--env TS_TESTWRAPPER_MAX_RETRY_TIME=0s)
+	$(call run-androidvmtest,-run '^TestAndroidSmoke$$' $(if $(filter quick,$(SMOKE_SCOPE)),-android.quick),--env TS_TESTWRAPPER_MAX_RETRY_TIME=0s)
 
 .PHONY: docker-remove-build-image
 docker-remove-build-image: ## Removes the current docker build image

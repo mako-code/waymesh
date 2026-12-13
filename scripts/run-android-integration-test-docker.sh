@@ -44,16 +44,33 @@ case "$package" in
 esac
 
 begin_section "Start emulator"
-mkdir -p "${HOME}/.android"
-touch "${HOME}/.android/repositories.cfg"
+# Recent command-line tools and the emulator can choose different default
+# AVD directories. Use one explicit home for the registry and device data.
+export ANDROID_USER_HOME="$HOME/.android"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+touch "$ANDROID_USER_HOME/repositories.cfg"
 
-if ! avdmanager list avd | grep -q "Name: ${AVD}$"; then
-    echo "Creating AVD ${AVD} (${AVD_IMAGE})"
-    echo "no" | avdmanager create avd -n "${AVD}" -k "${AVD_IMAGE}" --device pixel
+if [[ ! -s "$ANDROID_AVD_HOME/$AVD.ini" ]]; then
+    echo "Creating AVD $AVD ($AVD_IMAGE)"
+    avdmanager create avd -n "$AVD" -k "$AVD_IMAGE" --device pixel \
+        --path "$ANDROID_AVD_HOME/$AVD.avd" <<< no
+fi
+
+# Check the launcher's view, not just avdmanager's exit status.
+available=$(emulator -list-avds)
+if [[ ! -s "$ANDROID_AVD_HOME/$AVD.ini" ]] || ! grep -Fxq -- "$AVD" <<< "$available"; then
+    echo "Missing AVD $AVD in $ANDROID_AVD_HOME. Emulator sees: $available" >&2
+    avdmanager list avd >&2 || true
+    exit 1
 fi
 
 emulator -avd "${AVD}" \
     -no-window \
+    -cores 2 \
+    -memory 2048 \
+    -partition-size 2048 \
     -no-audio \
     -no-snapshot \
     -no-boot-anim \
@@ -63,19 +80,31 @@ emulator -avd "${AVD}" \
 emulator_pid=$!
 
 cleanup() {
-    adb emu kill >/dev/null 2>&1 || true
-    wait "${emulator_pid}" >/dev/null 2>&1 || true
+    if kill -0 "$emulator_pid" 2>/dev/null; then
+        timeout 10 adb emu kill >/dev/null 2>&1 || true
+        for _ in {1..10}; do
+            kill -0 "$emulator_pid" 2>/dev/null || break
+            sleep 1
+        done
+        kill -KILL "$emulator_pid" 2>/dev/null || true
+    fi
+    wait "$emulator_pid" 2>/dev/null || true
 }
 trap cleanup EXIT
 
-adb wait-for-device
-
+# Bound discovery too. A failed emulator launch used to leave wait-for-device
+# hanging before the boot deadline even started.
 deadline=$((SECONDS + 180))
-while [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != "1" ]]; do
+while [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != "1" ]]; do
+    if ! kill -0 "$emulator_pid" 2>/dev/null; then
+        end_section
+        echo "Emulator exited before boot completed" >&2
+        exit 1
+    fi
     if (( SECONDS > deadline )); then
         end_section
         echo "Timed out waiting for emulator boot" >&2
-        adb devices -l >&2 || true
+        timeout 5 adb devices -l >&2 || true
         exit 1
     fi
     sleep 2

@@ -1,0 +1,11 @@
+# The two toolchain images need only these inputs. Never send local SDKs,
+# app data, test recordings, Git history or dependency caches to BuildKit.
+**
+!Makefile
+!android/gradlew
+!android/build.gradle.kts
+!android/gradle.properties
+!android/gradle/
+!android/gradle/**
+!scripts/docker-build-apt-get.sh
+!scripts/run-android-integration-test-docker.sh

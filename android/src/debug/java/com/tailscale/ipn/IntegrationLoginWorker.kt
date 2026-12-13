@@ -3,6 +3,7 @@
 
 package com.tailscale.ipn
 
+import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -102,7 +103,38 @@ class IntegrationLoginReceiver : BroadcastReceiver() {
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .addTag(IntegrationLoginWorker.WORK_NAME)
             .build()
-    WorkManager.getInstance(context)
-        .enqueueUniqueWork(IntegrationLoginWorker.WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+    // Keep the receiver alive until the enqueue transaction commits. The shell
+    // can then distinguish a dropped broadcast from a login that failed later.
+    val ordered = isOrderedBroadcast
+    val pending = goAsync()
+    try {
+      val queued =
+          WorkManager.getInstance(context)
+              .enqueueUniqueWork(
+                  IntegrationLoginWorker.WORK_NAME,
+                  ExistingWorkPolicy.REPLACE,
+                  request,
+              )
+              .result
+      queued.addListener(
+          {
+            try {
+              queued.get()
+              if (ordered) pending.resultCode = Activity.RESULT_OK
+            } catch (e: Exception) {
+              TSLog.e(
+                  IntegrationLoginWorker.TAG,
+                  "Could not enqueue integration login: ${e.javaClass.simpleName}",
+              )
+            } finally {
+              pending.finish()
+            }
+          },
+          { it.run() },
+      )
+    } catch (e: Exception) {
+      pending.finish()
+      throw e
+    }
   }
 }

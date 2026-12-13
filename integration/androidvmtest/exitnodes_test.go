@@ -39,6 +39,7 @@ func exitNodeLANAccess(t *testing.T, e *androidEnv) {
 	e.waitForProbeBody(t, lanURL, lanBody)
 	useExitNode(t, e)
 	e.waitForExitNodeTraffic(t)
+	e.waitForProbeBody(t, e.controlURL+"/waymesh-ready", "ready")
 	before := hits.Load()
 	// An exit node never routes private ranges, so with LAN access off the request goes nowhere.
 	if got := e.probe(t, lanURL); !strings.Contains(got, "exit=1\nGET "+lanURL+": ") || hits.Load() != before {
@@ -48,6 +49,7 @@ func exitNodeLANAccess(t *testing.T, e *androidEnv) {
 	e.waitForProbeBody(t, lanURL, lanBody)
 	toggleLANAccess(t, e, false)
 	stopUsingExitNode(t, e)
+	e.waitForProbeBody(t, lanURL, lanBody)
 }
 
 func (e *androidEnv) waitForExitNodeTraffic(t *testing.T) {
