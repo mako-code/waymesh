@@ -24,7 +24,7 @@ mockito-kotlin = "6.4.0"
 agp = "9.5.3"
 # Keep the existing source style until a dedicated formatter migration.
 #noinspection NewerVersionAvailable
-ktfmt = "0.27.0"
+ktfmt = "0.28.0"
 
 [libraries]
 play-services-location = { module = "com.google.android.gms:play-services-location", version = "21.4.0" }
