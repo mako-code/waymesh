@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -196,6 +197,7 @@ func pollUIFor(t *testing.T, adb adbRunner, what string, timeout time.Duration, 
 	deadline := time.Now().Add(timeout)
 	var last uiScreen
 	var lastErr error
+	var systemUIDialogs int
 	for time.Now().Before(deadline) {
 		s, err := dumpUI(adb)
 		if err != nil {
@@ -206,8 +208,21 @@ func pollUIFor(t *testing.T, adb adbRunner, what string, timeout time.Duration, 
 				if strings.HasPrefix(title, appString(t, strAppName)+" ") {
 					t.Fatalf("Android shows %q", title)
 				}
-				t.Logf("tapping Wait on %q", title)
-				tap(t, adb, wait)
+				action := wait
+				if title == systemUIANR && os.Getenv("GITHUB_ACTIONS") == "true" {
+					systemUIDialogs++
+					if systemUIDialogs > 2 {
+						logUIDiagnostics(t, adb, s, lastErr)
+						t.Fatalf("System UI remained unresponsive while waiting for %s", what)
+					}
+					if systemUIDialogs == 2 {
+						if closeButton, ok := systemUICloseButton(s); ok && isTestEmulator(t, adb) {
+							action = closeButton
+						}
+					}
+				}
+				t.Logf("tapping %q on %q", action.Text, title)
+				tap(t, adb, action)
 			} else if step(s) {
 				return s
 			}
@@ -223,6 +238,31 @@ func notResponding(s uiScreen) (title string, wait uiNode, ok bool) {
 	wait, ok = s.find(withResourceIDSuffix(":id/aerr_wait"))
 	alert, _ := s.find(withResourceIDSuffix(":id/alertTitle"))
 	return alert.Text, wait, ok
+}
+
+const systemUIANR = "System UI isn't responding"
+
+func isTestEmulator(t *testing.T, adb adbRunner) bool {
+	t.Helper()
+	for _, prop := range []string{"ro.boot.qemu", "ro.kernel.qemu"} {
+		if strings.TrimSpace(adb.shellOutput(t, "getprop", prop)) == "1" {
+			return true
+		}
+	}
+	return false
+}
+
+// Wait can bring the same dialog back every five seconds, stealing taps
+// throughout onboarding. Only the system-owned ANR dialog for System UI
+// may offer a restart on a disposable CI emulator. Never resubmit app actions.
+func systemUICloseButton(s uiScreen) (uiNode, bool) {
+	title, _, ok := notResponding(s)
+	if !ok || title != systemUIANR || s.pkg() != "android" {
+		return uiNode{}, false
+	}
+	return s.find(func(n uiNode) bool {
+		return n.ResourceID == "android:id/aerr_close" && n.Enabled && n.Clickable
+	})
 }
 
 func waitForNode(t *testing.T, adb adbRunner, what string, match func(uiNode) bool) uiNode {
@@ -448,5 +488,30 @@ func TestNotResponding(t *testing.T) {
 	}
 	if _, _, ok := notResponding(normal); ok {
 		t.Errorf("notResponding found a dialog on a normal screen")
+	}
+}
+
+func TestSystemUICloseButton(t *testing.T) {
+	s := uiScreen{nodes: []uiNode{
+		{Package: "android", ResourceID: "android:id/alertTitle", Text: "System UI isn't responding"},
+		{ResourceID: "android:id/aerr_close", Enabled: true, Clickable: true},
+		{ResourceID: "android:id/aerr_wait", Enabled: true, Clickable: true},
+	}}
+	if n, ok := systemUICloseButton(s); !ok || n.ResourceID != "android:id/aerr_close" {
+		t.Fatal("expected system dialog close action")
+	}
+	for name, change := range map[string]func([]uiNode){
+		"Waymesh ANR":   func(n []uiNode) { n[0].Text = "Waymesh isn't responding" },
+		"other process": func(n []uiNode) { n[0].Text = "Pixel Launcher isn't responding" },
+		"app window":    func(n []uiNode) { n[0].Package = androidPackage },
+		"no Wait":       func(n []uiNode) { n[2].ResourceID = "" },
+		"disabled":      func(n []uiNode) { n[1].Enabled = false },
+		"wrong action":  func(n []uiNode) { n[1].ResourceID = "android:id/button1" },
+	} {
+		nodes := slices.Clone(s.nodes)
+		change(nodes)
+		if _, ok := systemUICloseButton(uiScreen{nodes: nodes}); ok {
+			t.Errorf("unexpected close action for %s", name)
+		}
 	}
 }
