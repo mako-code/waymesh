@@ -14,6 +14,11 @@ on:
   pull_request:
     # all PRs on all branches
 
+# Retire superseded PR runs without cancelling release verification.
+concurrency:
+  group: android-build-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -38,8 +43,9 @@ jobs:
       - name: Run Go tests, formatting, unit tests, lint and both Android builds
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE:/build/tailscale-android" \
-            waymesh-ci make clean go-test waymesh-release tailscale-debug
+            waymesh-ci make clean go-test waymesh-release EXTRA_GRADLE_TASKS=assembleDebug
 
       - name: Verify the universal release and its source revision
         run: |
+          python3 scripts/check-app-ids.py
           python3 scripts/check-release-apk.py android/build/outputs/apk/release/android-release-unsigned.apk --revision "$(git rev-parse HEAD)"

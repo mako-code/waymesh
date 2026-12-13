@@ -20,9 +20,9 @@ import java.util.Objects;
  */
 public class IPNReceiver extends BroadcastReceiver {
 
-    public static final String INTENT_CONNECT_VPN = "app.waymesh.android.CONNECT_VPN";
-    public static final String INTENT_DISCONNECT_VPN = "app.waymesh.android.DISCONNECT_VPN";
-    private static final String INTENT_USE_EXIT_NODE = "app.waymesh.android.USE_EXIT_NODE";
+    public static final String INTENT_CONNECT_VPN = BuildConfig.APPLICATION_ID + ".CONNECT_VPN";
+    public static final String INTENT_DISCONNECT_VPN = BuildConfig.APPLICATION_ID + ".DISCONNECT_VPN";
+    private static final String INTENT_USE_EXIT_NODE = BuildConfig.APPLICATION_ID + ".USE_EXIT_NODE";
 
     // Unique work names prevent connect/disconnect flapping from enqueuing a long backlog.
     static final String LOCAL_ACTION = "waymesh.localAction";

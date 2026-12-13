@@ -172,16 +172,37 @@ func waitForDNSSettings(t *testing.T, e *androidEnv, what string, matches ...fun
 	t.Helper()
 	openSettings(t, e)
 	tap(t, e.adb, waitForAppNode(t, e, "the DNS settings row", withText(appString(t, strDNSSettings))))
+	// The switch and resolver can be several viewports apart. Verify the
+	// labelled switch before scrolling it out of the accessibility tree.
 	useTSDNS := appString(t, strUseTSDNS)
-	pollUI(t, e.adb, "DNS settings showing "+what+" with Use Tailscale DNS on", func(s uiScreen) bool {
-		if s.pkg() != androidPackage {
-			dismissForeignApp(t, e, s.pkg())
+	waitForAppNode(t, e, "Use Tailscale DNS on", checkedDNSRow(useTSDNS))
+	title := withText(appString(t, strDNSSettings))
+	pollUI(t, e.adb, "DNS settings showing "+what, func(s uiScreen) bool {
+		if s.pkg() != androidPackage || !s.has(title) {
 			return false
 		}
-		found := s.has(withText(useTSDNS)) && s.has(isCheckedSwitch)
 		for _, match := range matches {
-			found = found && s.has(match)
+			if !s.has(match) {
+				swipeUp(t, e.adb)
+				return false
+			}
 		}
-		return found
+		return true
 	})
+}
+
+func checkedDNSRow(label string) func(uiNode) bool {
+	return func(n uiNode) bool { return isCheckedSwitch(n) && n.holds(withText(label)) }
+}
+
+func TestCheckedDNSRow(t *testing.T) {
+	match := checkedDNSRow("Use Tailscale DNS")
+	row := uiNode{Checkable: true, Checked: true, Children: []uiNode{{Text: "Use Tailscale DNS"}}}
+	if !match(row) || match(uiNode{Checkable: true, Checked: true, Text: "Other"}) {
+		t.Fatal("only the labelled DNS switch should match")
+	}
+	row.Checked = false
+	if match(row) {
+		t.Fatal("accepted a disabled DNS setting")
+	}
 }
