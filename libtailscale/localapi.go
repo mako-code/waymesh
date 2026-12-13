@@ -13,11 +13,13 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/textproto"
 	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"tailscale.com/ipn"
@@ -146,6 +148,21 @@ func (app *App) callLocalAPI(timeoutMillis int, method, endpoint string, header 
 		defer body.Close()
 	}
 
+	// Logout forwards this context to the control-plane registration request.
+	// Keep only the last milestone, never URLs, account IDs or request data.
+	var logoutStage atomic.Value
+	if method == http.MethodPost && endpoint == "/localapi/v0/logout" {
+		logoutStage.Store("no control connection observed")
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			GotConn: func(httptrace.GotConnInfo) { logoutStage.Store("control connection acquired") },
+			WroteRequest: func(info httptrace.WroteRequestInfo) {
+				if info.Err == nil {
+					logoutStage.Store("control request written")
+				}
+			},
+			GotFirstResponseByte: func() { logoutStage.Store("control response started") },
+		})
+	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	maps.Copy(req.Header, header)
 	if err != nil {
@@ -181,6 +198,9 @@ func (app *App) callLocalAPI(timeoutMillis int, method, endpoint string, header 
 	case <-resp.startWritingBody:
 		return resp, nil
 	case <-ctx.Done():
+		if stage := logoutStage.Load(); stage != nil {
+			return nil, fmt.Errorf("timeout for %s (%s)", endpoint, stage)
+		}
 		return nil, fmt.Errorf("timeout for %s", endpoint)
 	}
 }
