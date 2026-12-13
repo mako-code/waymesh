@@ -114,3 +114,18 @@ The script reports additional frames, frames Android marked janky, cumulative pr
 - `nix develop` provides the Nix toolchain with an SDK under `./android-sdk`. Install the SDK components before the first build.
 - `make android-smoke-test` and `make android-integration-test` run the Docker emulator suites. The CI smoke workflow builds a minified x86-64 APK from the checkout with a disposable key. Use a disposable emulator for these suites because they reset the app. The current [verification report](verification.md) distinguishes manual tests from these suites.
 - `cd android && ./gradlew lintDebug` runs full lint for the debug variant.
+
+## CI coverage and caching
+
+Android CI builds both variants once. The required build runs the Go tests, Kotlin formatting, JVM tests, release lint, package identity checks and universal APK verification for every PR. Two emulator jobs can reuse that build in parallel. The one-day test artifacts use disposable signatures. Install public builds from GitHub Releases.
+
+| Change | Emulator coverage |
+| --- | --- |
+| Documentation only | No emulator |
+| Selected artwork, themes and repository maintenance | Startup, VPN consent, custom sign-in, notifications, peer traffic and light/dark mode |
+| Networking, app logic, dependencies, tests, build files or unknown paths | Full smoke and integration suites |
+| Push to main, a release branch or a v-prefixed tag, or manual run on current source | Full smoke and integration suites |
+
+The [selector](../scripts/ci-scope.py) uses the PR merge commit's first parent. A missing comparison falls back to full coverage. Run `python3 scripts/test_ci_scope.py` when changing the rules. For a short local Docker run use `make android-smoke-test SMOKE_SCOPE=quick`. Omit the option for full coverage.
+
+Only pushes to main save shared Gradle, Go and Docker layer caches. Pull requests restore these caches and always build APKs from their own revision. Cache misses use the same build commands. To compare performance, record cache hits and compare the time from workflow start to the last job finishing for the same coverage level. The first run after changing the toolchain can be slower.

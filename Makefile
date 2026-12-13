@@ -427,6 +427,11 @@ docker-waymesh-smoke: docker-build-image docker-android-dir
 
 waymesh-smoke: gradle-dependencies
 	(cd android && ./gradlew assembleRelease)
+	$(MAKE) sign-smoke
+
+# CI reuses the already verified release build, with a disposable signing key.
+.PHONY: sign-smoke
+sign-smoke:
 	@set -e; temp=$$(mktemp -d); trap 'rm -rf "$$temp"' EXIT; \
 		keytool -genkeypair -storetype PKCS12 -keystore "$$temp/test.p12" -storepass android \
 			-alias smoke -dname 'CN=Waymesh CI' -keyalg RSA -keysize 2048 -validity 2; \
@@ -468,7 +473,7 @@ android-smoke-test-run: docker-build-android-integration-image docker-android-in
 	# The wrapper caps automatic retries at five minutes. This stateful suite
 	# takes longer even on success. Preserve the first failure and recording;
 	# rerun the full job on a fresh emulator with the normal 30-minute limit.
-	$(call run-androidvmtest,-run '^TestAndroidSmoke$$',--env TS_TESTWRAPPER_MAX_RETRY_TIME=0s)
+	$(call run-androidvmtest,-run '^TestAndroidSmoke$$' $(if $(filter quick,$(SMOKE_SCOPE)),-android.quick),--env TS_TESTWRAPPER_MAX_RETRY_TIME=0s)
 
 .PHONY: docker-remove-build-image
 docker-remove-build-image: ## Removes the current docker build image
