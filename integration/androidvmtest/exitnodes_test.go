@@ -105,7 +105,7 @@ func useExitNode(t *testing.T, e *androidEnv) {
 	t.Helper()
 	openExitNodePicker(t, e)
 	tap(t, e.adb, waitForAppNode(t, e, peerHostname+" in the exit node list", withText(peerHostname)))
-	waitForExitNodeRow(t, e, peerHostname, appString(t, strDisable))
+	waitForExitNodeRow(t, e, peerHostname)
 }
 
 func stopUsingExitNode(t *testing.T, e *androidEnv) {

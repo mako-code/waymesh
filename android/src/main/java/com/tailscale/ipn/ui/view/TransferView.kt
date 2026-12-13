@@ -69,8 +69,16 @@ fun TransferView(vm: MainViewModel, back: () -> Unit) {
   SettingsPage(R.string.wm_taildrop, back) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
       NetworkHero(R.drawable.wm_send)
-      SendFilesButton(modifier = Modifier.fillMaxWidth(), enabled = active)
-      if (!active) Text(stringResource(R.string.connect_to_vpn), Modifier.padding(12.dp))
+      if (active) SendFilesButton(modifier = Modifier.fillMaxWidth(), enabled = true)
+      else
+          Panel {
+            Hint(stringResource(R.string.connect_to_vpn))
+            SendFilesButton(
+                modifier =
+                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                enabled = false,
+            )
+          }
       if (!outgoing.isNullOrEmpty()) {
         SectionLabel(R.string.taildrop_file_transfers)
         Panel {

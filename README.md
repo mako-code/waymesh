@@ -1,15 +1,18 @@
-![Waymesh. Your devices, one network.](docs/images/waymesh.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/waymesh.png">
+  <img src="docs/images/network.svg" width="100%" alt="Waymesh. Your devices, one network.">
+</picture>
 
 # Waymesh for Android
 
 Find your home server, ping your laptop or switch to a travel route from your phone. Waymesh is an independent Android client for your existing [Tailscale](https://tailscale.com/) network.
 
-[![Download Waymesh 1.0.0 APK](https://img.shields.io/badge/Download_APK-1.0.0-00694F?style=for-the-badge)](https://github.com/mako-code/waymesh/releases/download/v1.0.0/Waymesh-1.0.0.apk)
+[![Download Waymesh 1.0.1 APK](https://img.shields.io/badge/Download_APK-1.0.1-00694F?style=for-the-badge)](https://github.com/mako-code/waymesh/releases/download/v1.0.1/Waymesh-1.0.1.apk)
 [![Android 8 or later](https://img.shields.io/badge/Android-8%2B-073F37?style=for-the-badge)](#install-and-update)
 [![License BSD 3 Clause](https://img.shields.io/badge/License-BSD--3--Clause-073F37?style=for-the-badge)](LICENSE)
 [![GitHub release downloads](https://img.shields.io/github/downloads/mako-code/waymesh/total?label=Downloads&style=for-the-badge&color=073F37)](https://github.com/mako-code/waymesh/releases)
 
-[Watch the 32-second tour](https://github.com/mako-code/waymesh/releases/download/v1.0.0/Waymesh-tour.mp4) · [Release notes and checksums](https://github.com/mako-code/waymesh/releases/latest) · [Help](docs/faq.md) · [Privacy](android/src/main/res/raw/waymesh_privacy.txt) · [Security](SECURITY.md)
+[Watch the 32-second tour](https://github.com/mako-code/waymesh/releases/download/v1.0.1/Waymesh-tour.mp4) · [Release notes and checksums](https://github.com/mako-code/waymesh/releases/latest) · [Help](docs/faq.md) · [Privacy](android/src/main/res/raw/waymesh_privacy.txt) · [Security](SECURITY.md)
 
 <p align="center">
   <img src="metadata/en-US/images/phoneScreenshots/1.png" width="31%" alt="Light home screen with device labels on a dotted globe">
@@ -34,7 +37,7 @@ Globe positions are illustrative. They do not reveal where your devices are.
 
 ## Install and update
 
-1. Download **Waymesh-1.0.0.apk** from [GitHub Releases](https://github.com/mako-code/waymesh/releases/latest). One APK covers ARM64, ARMv7, x86 and x86-64 on Android 8 or newer.
+1. Download **Waymesh-1.0.1.apk** from [GitHub Releases](https://github.com/mako-code/waymesh/releases/latest). One APK covers ARM64, ARMv7, x86 and x86-64 on Android 8 or newer.
 2. Compare the APK’s SHA-256 digest with the release’s **SHA256SUMS**. See [Verify the signer](SECURITY.md#verify-the-signer) for the production certificate.
 3. Open the APK and follow Android’s installer prompts. If you grant your browser or file manager permission to install apps, you can revoke it afterward.
 4. Choose **Get Started → Allow VPN access → Sign in with Tailscale**. Finish in the browser and return to Waymesh. For a different server or an auth key choose **Other sign-in options**.
@@ -45,19 +48,26 @@ The app ID is `app.waymesh.android`. You can keep the official client installed.
 
 ## Make it yours
 
-Choose a Material 3 Expressive palette, follow your Android device colors or try Alpine, Dune and Solstice. Under **Settings → Appearance**, adjust light and dark mode, motion and optional seasonal snowfall.
+Waymesh starts in **Alpine**. Open **Settings → Appearance** to change the palette, choose light or dark mode, or follow the system. **Solstice** adds cranberry, pine and gold with optional snowfall. **Device colors** follows your Android palette on Android 12 and newer.
 
 <p align="center">
-  <img src="docs/images/themes/Iris-light.png" width="31%" alt="Iris in light mode">
-  <img src="docs/images/themes/Dune-light.png" width="31%" alt="Dune in light mode">
+  <img src="docs/images/themes/Alpine-light.png" width="31%" alt="Alpine in light mode">
   <img src="docs/images/themes/Solstice-light.png" width="31%" alt="Solstice in light mode">
+  <img src="docs/images/themes/Device-light.png" width="31%" alt="Android device colors in light mode">
   <br>
-  <img src="docs/images/themes/Iris-dark.png" width="31%" alt="Iris in dark mode">
-  <img src="docs/images/themes/Dune-dark.png" width="31%" alt="Dune in dark mode">
+  <img src="docs/images/themes/Alpine-dark.png" width="31%" alt="Alpine in dark mode">
   <img src="docs/images/themes/Solstice-dark.png" width="31%" alt="Solstice in dark mode">
+  <img src="docs/images/themes/Device-dark.png" width="31%" alt="Android device colors in dark mode">
 </p>
 
 ## Connection controls
+
+<a href="https://github.com/mako-code/waymesh/releases/download/v1.0.1/Waymesh-tour.mp4">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="metadata/en-US/images/featureGraphic.png">
+    <img src="docs/images/controls.webp" width="100%" alt="Watch the product tour. Waymesh shows VPN status, applies a travel profile, connects on cellular and pauses for 15 minutes.">
+  </picture>
+</a>
 
 Open **Settings → Connection controls** to manage profiles, network rules and pauses. App selection applies across accounts. Network rules respond to changes while Waymesh runs. Android may hide a Wi-Fi name or delay a reconnect. Manual disconnect pauses both network rules and Places.
 

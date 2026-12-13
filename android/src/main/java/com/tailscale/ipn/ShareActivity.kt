@@ -89,7 +89,10 @@ class ShareActivity : ComponentActivity() {
                   )
                 }
             ) { innerPadding ->
-              Surface(modifier = Modifier.padding(innerPadding)) {
+              Surface(
+                  modifier = Modifier.padding(innerPadding),
+                  color = MaterialTheme.colorScheme.background,
+              ) {
                 TaildropView(dataSource, preferred.value)
               }
             }

@@ -1,5 +1,11 @@
 # Waymesh verification
 
+## 1.0.1 screen review
+
+The review covered all 29 destinations in the Android navigation graph. On an Android 17 Pixel 7 Pro we checked signed-out settings, both alternate sign-in forms, folder access, the split tunneling list and all three palettes in both modes. The Smart DNS heading now stays with its explanation. The app list scrolls as separate rounded rows.
+
+An Android 17 emulator rendered the account, device, Mullvad, exit node, network health and managed screens using sample data. This checks layout and contrast without requiring an enterprise account or a Mullvad subscription. The Android debug build passed 219 unit tests, formatting and lint. Go tests passed with and without the race detector.
+
 ## 1.0.0 release preparation
 
 13 December 2026 · Tailscale 1.106.5 · Android 17

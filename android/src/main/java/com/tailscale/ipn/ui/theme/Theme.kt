@@ -9,6 +9,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.LocalActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
@@ -16,6 +17,7 @@ import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.TopAppBarColors
 import androidx.compose.material3.TopAppBarDefaults
@@ -34,8 +36,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+
+private val WaymeshShapes =
+    Shapes(
+        extraSmall = RoundedCornerShape(14.dp),
+        small = RoundedCornerShape(16.dp),
+        medium = RoundedCornerShape(20.dp),
+    )
 
 internal fun ComponentActivity.configureWaymeshWindow() {
   enableEdgeToEdge(navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK))
@@ -85,7 +95,14 @@ fun AppTheme(useDarkTheme: Boolean? = null, content: @Composable() () -> Unit) {
   }
 
   CompositionLocalProvider(LocalAppearance provides preferences, LocalNight provides dark) {
-    BatteryAware { MaterialTheme(colorScheme = colors, typography = typography, content = content) }
+    BatteryAware {
+      MaterialTheme(
+          colorScheme = colors,
+          typography = typography,
+          shapes = WaymeshShapes,
+          content = content,
+      )
+    }
   }
 }
 
@@ -162,8 +179,8 @@ private val DarkColors =
         onPrimaryContainer = Color(0xFF8AD6B8),
         error = Color(0xFFEF5350), // red-400
         onError = Color(0xFFFFFFFF), // white
-        errorContainer = Color(0xFFfff6f4), // red-0
-        onErrorContainer = Color(0xFF940822), // red-600
+        errorContainer = Color(0xFF511E23),
+        onErrorContainer = Color(0xFFFFDAD9),
         surfaceDim = Color(0xFF1f1e1e), // gray-900
         surface = Color(0xFF202220),
         background = Color(0xFF171918),
@@ -196,10 +213,10 @@ val ColorScheme.onWarning: Color
   get() = Color(0xFFFFFFFF) // white
 
 val ColorScheme.warningContainer: Color
-  get() = Color(0xFFFFFAEE) // orange-0
+  @Composable get() = if (LocalNight.current) Color(0xFF49330F) else Color(0xFFFFEDCD)
 
 val ColorScheme.onWarningContainer: Color
-  get() = Color(0xFF7E1E22) // orange-600
+  @Composable get() = if (LocalNight.current) Color(0xFFFFDEA3) else Color(0xFF633909)
 
 val ColorScheme.success: Color
   get() = Color(0xFF0A825D) // green-400

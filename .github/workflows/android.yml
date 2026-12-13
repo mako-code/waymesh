@@ -1,6 +1,12 @@
 name: Android CI
 
 on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Optional release tag or commit to verify
+        required: false
+        type: string
   push:
     branches:
       - main
@@ -22,38 +28,18 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5.4.0
-        with:
-          go-version-file: "go.mod"
-      - name: Switch to Java 21
-        uses: actions/setup-java@3a4f6e1af504cf6a31855fa899c6aa5355ba6c12 # v4.7.0
-        with:
-          distribution: "temurin"
-          java-version: "21"
+          ref: ${{ inputs.revision || github.sha }}
 
-      - name: Install the pinned Android SDK and NDK
+      # Use the same SDK, NDK and JDK as the emulator jobs. The hosted SDK
+      # manager can skip the pinned NDK and still return a zero exit status.
+      - name: Build the Android toolchain
+        run: make docker-build-image DOCKER_IMAGE=waymesh-ci
+
+      - name: Run Go tests, formatting, unit tests, lint and both Android builds
         run: |
-          property() { sed -n "s/^$1=//p" android/gradle.properties; }
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$(property androidCompileSdkPackage)" \
-            "ndk;$(property androidNdkVersion)" "build-tools;$(property androidBuildToolsVersion)"
+          docker run --rm -v "$GITHUB_WORKSPACE:/build/tailscale-android" \
+            waymesh-ci make clean go-test waymesh-release tailscale-debug
 
-      # Clean should essentially be a no-op, but make sure that it works.
-      - name: Clean
-        run: make clean
-
-      - name: Format check (ktfmt)
-        run: make fmt-check
-
-      - name: Run Go tests
-        run: make go-test
-
-      - name: Build APKs
-        run: make tailscale-debug.apk
-
-      - name: Run tests
-        run: make test
-
-      - name: Verify the universal Waymesh release and full lint
+      - name: Verify the universal release and its source revision
         run: |
-          make waymesh-release
           python3 scripts/check-release-apk.py android/build/outputs/apk/release/android-release-unsigned.apk --revision "$(git rev-parse HEAD)"

@@ -191,13 +191,13 @@ private fun SearchResults(
   }
   LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
     if (resolved.isNotEmpty()) {
-      item("smart-title") {
-        SectionLabel(R.string.smart_dns)
-        if (resolved.size > 1) Hint(stringResource(R.string.smart_ambiguous))
-      }
       items(resolved, key = { "smart:" + it.StableID }) { peer ->
         val address = peer.rememberPrimaryAddress()
         SettingsGroup(spaced = true) {
+          if (peer == resolved.first()) {
+            com.tailscale.ipn.ui.util.Lists.MutedHeader(stringResource(R.string.smart_dns))
+            if (resolved.size > 1) Hint(stringResource(R.string.smart_ambiguous))
+          }
           Row(
               Modifier.fillMaxWidth()
                   .clickable { openDevice(peer.StableID) }
@@ -231,13 +231,15 @@ private fun SearchResults(
           if (exact.isEmpty()) group.nodes else group.nodes.filterNot { it.StableID in exact },
           key = { it.StableID },
       ) { peer ->
-        SearchResult(
-            name = peer.displayName,
-            owner = group.sectionTitle(),
-            address = peer.rememberPrimaryAddress(),
-            connected = peer.Online == true || peer.StableID == selfId,
-        ) {
-          openDevice(peer.StableID)
+        SettingsGroup(spaced = true) {
+          SearchResult(
+              name = peer.displayName,
+              owner = group.sectionTitle(),
+              address = peer.rememberPrimaryAddress(),
+              connected = peer.Online == true || peer.StableID == selfId,
+          ) {
+            openDevice(peer.StableID)
+          }
         }
       }
     }
@@ -257,7 +259,6 @@ private fun SearchResult(
   val colors = MaterialTheme.colorScheme
   Row(
       Modifier.fillMaxWidth()
-          .background(colors.surface)
           .clickable(onClick = onClick)
           .heightIn(min = if (address == null) 72.dp else 88.dp)
           .padding(horizontal = 16.dp, vertical = 8.dp),

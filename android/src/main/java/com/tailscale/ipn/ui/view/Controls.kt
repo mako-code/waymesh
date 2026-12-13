@@ -157,12 +157,14 @@ internal fun Controls(vm: MainViewModel, back: () -> Unit, health: () -> Unit, e
             item("routes:$key") { ProfilePanel(key, exits) }
         else
             item("unavailable") {
-              Hint(
-                  stringResource(
-                      if (MDMSettings.isMDMConfigured) R.string.tools_managed
-                      else R.string.tools_connect_profiles
-                  )
-              )
+              Panel {
+                Hint(
+                    stringResource(
+                        if (MDMSettings.isMDMConfigured) R.string.tools_managed
+                        else R.string.tools_connect_profiles
+                    )
+                )
+              }
             }
       }
       if (!MDMSettings.isMDMConfigured) item("external") { ExternalControlPanel() }

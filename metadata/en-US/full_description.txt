@@ -3,7 +3,7 @@ Waymesh is an independent Android client for Tailscale networks. Connect your ph
 • See connected devices on a dotted globe. Pins and search put frequently used devices within reach.
 • Copy an address, send a file with Taildrop or ping a peer to see latency and whether the connection is direct or relayed.
 • Choose an exit node, adjust DNS and decide which apps use the VPN.
-• Choose light, dark or system mode and six color palettes. Try Solstice for optional snowfall or match your device colors on Android 12 and newer. Animations settle on their own and can be turned off.
+• Choose light, dark or system mode. Start with Alpine green, try Solstice with optional snowfall or use device colors on Android 12 and newer. Animations settle on their own and can be turned off.
 
 Waymesh uses Android’s VPN service to connect to your network. Connecting can replace another active VPN.
 

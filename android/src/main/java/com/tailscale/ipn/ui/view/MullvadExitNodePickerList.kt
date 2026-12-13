@@ -31,7 +31,6 @@ import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.LoadingIndicator
 import com.tailscale.ipn.ui.util.flag
-import com.tailscale.ipn.ui.util.itemsWithDividers
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerNav
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModel
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModelFactory
@@ -100,15 +99,9 @@ private fun MullvadExitNodePickerListScreen(
       }
   ) { innerPadding ->
     LazyColumn(modifier = Modifier.padding(innerPadding)) {
-      itemsWithDividers(state.mullvadExitNodesSortedByCountry) { (countryCode, nodes) ->
+      settingsItems(state.mullvadExitNodesSortedByCountry) { (countryCode, nodes) ->
         val first = nodes.first()
 
-        // TODO(oxtoacart): the modifier on the ListItem occasionally causes a crash
-        // with java.lang.ClassCastException: androidx.compose.ui.ComposedModifier cannot be
-        // cast
-        // to androidx.compose.runtime.RecomposeScopeImpl
-        // Wrapping it in a Box eliminates this. It appears to be some kind of
-        // interaction between the LazyList and the modifier.
         Box {
           ListItem(
               modifier =

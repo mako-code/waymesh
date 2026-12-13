@@ -21,19 +21,18 @@ import androidx.lifecycle.compose.currentStateAsState
 import com.tailscale.ipn.R
 
 internal enum class Palette(@StringRes val title: Int) {
-  Device(R.string.wm_device_palette),
   Alpine(R.string.wm_alpine),
-  Dune(R.string.wm_dune),
   Solstice(R.string.wm_solstice),
-  Iris(R.string.wm_iris),
-  Lagoon(R.string.wm_lagoon),
-  Coral(R.string.wm_coral);
+  Device(R.string.wm_device_palette);
 
   companion object {
-    fun restored(name: String?, deviceColors: Boolean, supportsDevice: Boolean): Palette {
-      val fallback = if (deviceColors) Device else Alpine
-      val stored = entries.find { it.name == name } ?: fallback
-      return if (stored == Device && !supportsDevice) Alpine else stored
+    fun available(supportsDevice: Boolean) = entries.filter { it != Device || supportsDevice }
+
+    fun restored(name: String?, deviceColors: Boolean = false, supportsDevice: Boolean): Palette {
+      // Only a legacy switch explicitly set by the user can opt into device colors.
+      // A retired palette always migrates to Alpine, even if an old switch remains.
+      if (name == null && deviceColors && supportsDevice) return Device
+      return available(supportsDevice).find { it.name == name } ?: Alpine
     }
   }
 }
@@ -49,7 +48,7 @@ class Appearance(context: Context) {
       mutableStateOf(
           Palette.restored(
               prefs.getString("palette", null),
-              prefs.getBoolean("deviceColors", true),
+              prefs.getBoolean("deviceColors", false),
               Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
           )
       )

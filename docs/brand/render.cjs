@@ -146,6 +146,28 @@ function pair(stem, xml, width) {
   return data;
 }
 const dots = fs.readFileSync("docs/brand/globe.bin");
+const moving = input === "--readme";
+const motion = `
+<style>
+  .packet { stroke: #deff87; stroke-width: 9; stroke-dasharray: 4 120;
+    stroke-linecap: round; fill: none; stroke-dashoffset: 6; }
+  .pulse { fill: none; stroke: #b6ffda; opacity: 0; stroke-width: 3; }
+  @media (prefers-reduced-motion: no-preference) {
+    .packet { animation: travel 4s infinite ease-in-out; }
+    .pulse { animation: ripple 4s infinite ease-out; }
+  }
+  @keyframes travel {
+    0% { stroke-dashoffset: 6; }
+    56%, 100% { stroke-dashoffset: -106; }
+  }
+  @keyframes ripple {
+    0%, 45% { opacity: 0; transform: scale(1); }
+    54% { opacity: .8; }
+    86%, 100% { opacity: 0; transform: scale(2.7); }
+  }
+</style>`;
+const delay = (i) => `style="animation-delay:-${(i * 1.1 + 0.6).toFixed(1)}s"`;
+
 function globe(x, y, size) {
   let offset = 0,
     body = "";
@@ -161,7 +183,12 @@ function globe(x, y, size) {
       '<g fill="#b9f4d8" opacity="' +
       [0.24, 0.22, 0.2, 0.16, 0.52, 0.62, 0.72, 0.82][batch] +
       '">';
-    for (let i = 0; i < n; i++)
+    if (moving) {
+      let marks = "";
+      for (let i = 0; i < n; i++)
+        marks += `M${(read() / 32).toFixed(1)} ${(read() / 32).toFixed(1)}h.01`;
+      body += `<path d="${marks}" stroke="#b9f4d8" stroke-linecap="round" stroke-width="${(r * 2).toFixed(2)}"/>`;
+    } else for (let i = 0; i < n; i++)
       body +=
         '<circle cx="' +
         (read() / 32).toFixed(1) +
@@ -194,6 +221,12 @@ function globe(x, y, size) {
         '"/>',
     )
     .join("");
+  if (moving) {
+    routes.forEach((d, i) => {
+      body += `<path class="packet" pathLength="100" d="${d}" ${delay(i)}/>`;
+      body += group(...points[i], 1, `<circle class="pulse" r="20" ${delay(i)}/>`);
+    });
+  }
   for (const [a, b] of [...points, [498, 497]]) {
     const r = a === 498 ? 35 : 18;
     body += group(
@@ -218,7 +251,8 @@ function landscape(w, h, subtitle) {
   return svg(
     w,
     h,
-    backdrop(w, h) +
+    (moving ? motion : "") +
+      backdrop(w, h) +
       globe(0.555 * w, (h - w * 0.419) / 2, 0.419 * w) +
       name(0.061 * w, h * 0.5 - w * 0.07, w * 0.086) +
       text(
@@ -231,6 +265,10 @@ function landscape(w, h, subtitle) {
         -0.022,
       ),
   );
+}
+if (moving) {
+  save("docs/images/network.svg", landscape(1600, 536, "Your devices, one network."));
+  process.exit(0);
 }
 save(
   "docs/images/waymesh.png",
