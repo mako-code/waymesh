@@ -24,11 +24,13 @@ import (
 const browserPeerHostname = "tsnetbrowserpeer"
 
 func logInToCustomControlServer(t *testing.T, e *androidEnv) {
+	// Boot completion does not mean Android has a route to the host yet.
+	e.waitForProbeBody(t, e.controlURL+"/waymesh-ready", "ready")
 	addAccountWithCustomServer(t, e)
 	addAccountWithAuthKey(t, e)
+	waitForNodeCount(t, e.control, 2)
 	allowNotifications(t, e)
 	waitForConnected(t, e)
-	waitForNodeCount(t, e.control, 2)
 	e.checkPeerTraffic(t)
 	checkSettingsShowServer(t, e)
 }
@@ -91,7 +93,23 @@ func addAccountWithAuthKey(t *testing.T, e *androidEnv) {
 
 func allowNotifications(t *testing.T, e *androidEnv) {
 	t.Helper()
-	tap(t, e.adb, waitForAppNode(t, e, "the optional status switch", withText(appString(t, strLiveStatus))))
+	// The action is pinned below a scrollable panel. On a compact display
+	// the panel's last row may be absent from the accessibility tree.
+	done, status := appString(t, strSetupDone), appString(t, strLiveStatus)
+	waitForAppNode(t, e, "setup completion", withText(done))
+	var toggle uiNode
+	pollUI(t, e.adb, "the optional status switch", func(s uiScreen) bool {
+		if s.pkg() != androidPackage || !s.has(withText(done)) {
+			return false
+		}
+		if row, ok := s.row(withText(status)); ok && row.Enabled {
+			toggle = row
+			return true
+		}
+		swipeUp(t, e.adb)
+		return false
+	})
+	tap(t, e.adb, toggle)
 	tap(t, e.adb, waitForNode(t, e.adb, "the notifications permission dialog", withResourceIDSuffix(":id/permission_allow_button")))
 	tap(t, e.adb, waitForAppNode(t, e, "finish setup", withText(appString(t, strSetupDone))))
 }

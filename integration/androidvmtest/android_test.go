@@ -123,7 +123,13 @@ func newAndroidEnv(t *testing.T) *androidEnv {
 		AllNodesSameUser: true,
 		MagicDNSDomain:   magicDNSDomain,
 	}
-	controlServer := httptest.NewServer(control)
+	// Exercise the emulator-to-host route independently of VPN registration.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/waymesh-ready", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "ready")
+	})
+	mux.Handle("/", control)
+	controlServer := httptest.NewServer(mux)
 	t.Cleanup(controlServer.Close)
 
 	controlURL := rewriteHost(t, controlServer.URL, *emulatorHost)
