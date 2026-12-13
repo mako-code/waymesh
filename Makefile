@@ -426,7 +426,7 @@ docker-waymesh-smoke: docker-build-image docker-android-dir
 	@docker run --rm $(DOCKER_RUN_VOLS) $(DOCKER_IMAGE) make waymesh-smoke GOMOBILE_TARGET=android/amd64
 
 waymesh-smoke: gradle-dependencies
-	(cd android && ./gradlew assembleRelease)
+	(cd android && ./gradlew --max-workers=4 assembleRelease $(EXTRA_GRADLE_TASKS))
 	$(MAKE) sign-smoke
 
 # CI reuses the already verified release build, with a disposable signing key.

@@ -24,9 +24,9 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 5
     outputs:
       scope: ${{ steps.plan.outputs.scope }}
       revision: ${{ steps.plan.outputs.revision }}
@@ -63,8 +63,26 @@ jobs:
           echo "suites=$suites" >> "$GITHUB_OUTPUT"
           echo "Android coverage: $scope" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Restore Gradle dependencies and Go compilation cache
-        if: steps.plan.outputs.scope != 'historical'
+  build:
+    needs: plan
+    # Keep the protected check red if coverage selection itself fails.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Require a tested revision
+        if: needs.plan.result != 'success'
+        run: exit 1
+      - &checkout
+        name: Check out the tested revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.revision }}
+
+      - &restore-deps
+        name: Restore Gradle dependencies and Go compilation cache
+        if: needs.plan.outputs.scope != 'historical'
         id: deps
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
@@ -77,22 +95,23 @@ jobs:
           key: android-v1-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'go.toolchain.rev', 'android/gradle/**', 'android/*.gradle.kts', 'docker/DockerFile.amd64-build') }}
           restore-keys: android-v1-${{ runner.arch }}-
 
-      - name: Build Android toolchain
-        if: steps.plan.outputs.scope != 'historical'
+      - &toolchain
+        name: Build Android toolchain
+        if: needs.plan.outputs.scope != 'historical'
         uses: ./.github/actions/android-image
         with:
           file: docker/DockerFile.amd64-build
           tag: waymesh-ci
 
       - name: Verify earlier release source
-        if: steps.plan.outputs.scope == 'historical'
+        if: needs.plan.outputs.scope == 'historical'
         run: |
           make docker-build-image DOCKER_IMAGE=waymesh-ci
           docker run --rm -v "$GITHUB_WORKSPACE:/build/tailscale-android" \
             waymesh-ci make clean go-test waymesh-release tailscale-debug
 
       - name: Run Go tests, formatting, unit tests, lint and both Android builds
-        if: steps.plan.outputs.scope != 'historical'
+        if: needs.plan.outputs.scope != 'historical'
         run: |
           mkdir -p .gradle-docker .cache-docker
           docker run --rm -v "$GITHUB_WORKSPACE:/build/tailscale-android" \
@@ -106,27 +125,6 @@ jobs:
       - name: Verify universal APK and source revision
         run: python3 scripts/check-release-apk.py android/build/outputs/apk/release/android-release-unsigned.apk --revision "$(git rev-parse HEAD)"
 
-      - name: Prepare disposable emulator APKs
-        if: steps.plan.outputs.suites != '[]'
-        run: |
-          docker run --rm -v "$GITHUB_WORKSPACE:/build/tailscale-android" waymesh-ci make sign-smoke
-          mkdir emulator-apks
-          cp waymesh-smoke.apk emulator-apks/
-          if [[ "${{ steps.plan.outputs.scope }}" == full ]]; then
-            cp android/build/outputs/apk/debug/android-debug.apk emulator-apks/tailscale-debug.apk
-          fi
-
-      - name: Share this run's test APKs
-        if: steps.plan.outputs.suites != '[]'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: emulator-apks
-          path: emulator-apks/*.apk
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-          overwrite: true
-
       - name: Save dependencies from main only
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -139,23 +137,54 @@ jobs:
             .cache-docker/go-build
           key: ${{ steps.deps.outputs.cache-primary-key }}
 
+  # Do not gate emulator startup on lint or compilation of the other three ABIs.
+  emulator-apks:
+    needs: plan
+    if: needs.plan.outputs.suites != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *restore-deps
+      - *toolchain
+      - name: Prepare disposable emulator APKs
+        run: |
+          mkdir -p .gradle-docker .cache-docker
+          docker run --rm -v "$GITHUB_WORKSPACE:/build/tailscale-android" \
+            -v "$GITHUB_WORKSPACE/.gradle-docker:/build/.gradle" \
+            -v "$GITHUB_WORKSPACE/.cache-docker:/build/.cache" \
+            -e GRADLE_USER_HOME=/build/.gradle -e GOPATH=/build/.cache/go \
+            -e GOCACHE=/build/.cache/go-build \
+            waymesh-ci make waymesh-smoke GOMOBILE_TARGET=android/amd64 \
+              EXTRA_GRADLE_TASKS="--build-cache ${{ needs.plan.outputs.scope == 'full' && 'assembleDebug' || '' }}"
+          mkdir emulator-apks
+          cp waymesh-smoke.apk emulator-apks/
+          if [[ "${{ needs.plan.outputs.scope }}" == full ]]; then
+            cp android/build/outputs/apk/debug/android-debug.apk emulator-apks/tailscale-debug.apk
+          fi
+
+      - name: Share this run's test APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: emulator-apks
+          path: emulator-apks/*.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
   emulator:
-    needs: build
-    if: needs.build.outputs.suites != '[]'
+    needs: [plan, emulator-apks]
+    if: needs.plan.outputs.suites != '[]'
     name: ${{ matrix.suite }}
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(needs.build.outputs.suites) }}
+        suite: ${{ fromJSON(needs.plan.outputs.suites) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - name: Check out the tested revision
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-          ref: ${{ needs.build.outputs.revision }}
-
+      - *checkout
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -163,11 +192,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
 
-      - name: Build emulator image
-        uses: ./.github/actions/android-image
-        with:
-          file: docker/Dockerfile.android-integration
-          tag: waymesh-emulator
+      - name: Prepare hosted Android SDK
+        run: bash scripts/ci-emulator-sdk.sh
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -177,19 +203,26 @@ jobs:
         shell: bash
         env:
           TS_TESTWRAPPER_RESULTS_SUMMARY: "1"
-          SMOKE_SCOPE: ${{ needs.build.outputs.scope }}
+          SMOKE_SCOPE: ${{ needs.plan.outputs.scope }}
           SUITE: ${{ matrix.suite }}
+          TS_TESTWRAPPER_RESULTS_JSON: ${{ github.workspace }}/android-test-results.json
         run: |
-          args=(ANDROID_INTEGRATION_DOCKER_IMAGE=waymesh-emulator)
-          if [[ "$SUITE" == smoke-test ]]; then
-            args+=(DEBUG_APK=waymesh-smoke.apk)
-          fi
-          make "android-$SUITE-run" "${args[@]}" 2>&1 | tee "$SUITE-${GITHUB_RUN_ATTEMPT}.log"
-
-      - name: Make test artifacts readable
-        if: ${{ always() }}
-        continue-on-error: true
-        run: test ! -d integration-artifacts || sudo chmod -R a+rX integration-artifacts
+          mkdir -p integration-artifacts
+          args=(-artifacts "-outputdir=$PWD/integration-artifacts")
+          case "$SUITE" in
+            smoke-test)
+              apk=waymesh-smoke.apk
+              export TS_TESTWRAPPER_MAX_RETRY_TIME=0s
+              args+=(-run '^TestAndroidSmoke$')
+              if [[ "$SMOKE_SCOPE" == quick ]]; then args+=(-android.quick); fi
+              ;;
+            integration-test)
+              apk=tailscale-debug.apk
+              args+=(-run '^TestAndroid' -skip '^TestAndroidSmoke$')
+              ;;
+            *) exit 1 ;;
+          esac
+          bash scripts/run-android-integration-test-docker.sh "$PWD/$apk" "${args[@]}" 2>&1 | tee "$SUITE-${GITHUB_RUN_ATTEMPT}.log"
 
       - name: Upload test artifacts
         id: artifacts

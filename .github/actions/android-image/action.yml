@@ -1,5 +1,5 @@
 name: Android toolchain image
-description: Restore Docker layers for the pinned SDK or emulator and load the image for Make.
+description: Restore Docker layers for the pinned Android build SDK and load the image for Make.
 inputs:
   file:
     description: Dockerfile path
@@ -21,4 +21,4 @@ runs:
         load: true
         cache-from: type=gha,scope=${{ inputs.tag }}
         # Avoid filling the shared quota with copies for every PR.
-        cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && format('type=gha,mode=min,scope={0},ignore-error=true', inputs.tag) || '' }}
+        cache-to: ${{ github.job == 'build' && github.event_name == 'push' && github.ref == 'refs/heads/main' && format('type=gha,mode=min,scope={0},ignore-error=true', inputs.tag) || '' }}

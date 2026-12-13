@@ -117,7 +117,9 @@ The script reports additional frames, frames Android marked janky, cumulative pr
 
 ## CI coverage and caching
 
-Android CI builds both variants once. The required build runs the Go tests, Kotlin formatting, JVM tests, release lint, package identity checks and universal APK verification for every PR. Two emulator jobs can reuse that build in parallel. The one-day test artifacts use disposable signatures. Install public builds from GitHub Releases.
+The required build runs Go tests, Kotlin formatting, JVM tests, release lint, package identity checks and universal APK verification for every PR. In parallel, a separate job builds just the x86-64 engine for the emulator suites from the same commit. Smoke tests use the minified release variant. Full runs also build the debug variant for integration tests. These one-day artifacts use disposable signatures. Install public builds from GitHub Releases.
+
+Each suite starts a fresh Android 13 emulator on a hosted Linux runner. [SDK setup](../scripts/ci-emulator-sdk.sh) uses the runner’s Android SDK directly and verifies the required files. Keep the probe tools and system image aligned with the [local Docker environment](../docker/Dockerfile.android-integration).
 
 | Change | Emulator coverage |
 | --- | --- |
