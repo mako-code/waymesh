@@ -183,11 +183,14 @@ func newAndroidEnv(t *testing.T) *androidEnv {
 
 func (e *androidEnv) loginWithDebugBroadcast(t *testing.T) {
 	t.Helper()
-	e.adb.shell(t, "appops", "set", androidPackage, "ACTIVATE_VPN", "allow")
 	e.adb.shell(t, "am", "force-stop", androidPackage)
 	e.adb.shell(t, "pm", "clear", androidPackage)
+	// Clear data before granting VPN access. Boot completion alone does not
+	// guarantee that the emulator can reach the test server.
+	e.adb.shell(t, "appops", "set", androidPackage, "ACTIVATE_VPN", "allow")
+	e.waitForProbeBody(t, e.controlURL+"/waymesh-ready", "ready")
 
-	e.adb.shell(t,
+	out := e.adb.shellOutput(t,
 		"am", "broadcast",
 		"-a", loginAction,
 		"-n", androidPackage+"/com.tailscale.ipn.IntegrationLoginReceiver",
@@ -196,6 +199,9 @@ func (e *androidEnv) loginWithDebugBroadcast(t *testing.T) {
 		"--es", "auth_key", authKey,
 	)
 
+	if !strings.Contains(out, "Broadcast completed: result=-1") {
+		t.Fatalf("debug login worker was not acknowledged: %s", out)
+	}
 	waitForNodeCount(t, e.control, 2)
 }
 
