@@ -29,6 +29,12 @@ class SmartDnsTest {
       resolveDeviceNames(listOf(PeerSet(1L, null, nodes.toList())), q)
 
   @Test
+  fun acceptsBothPortBoundaries() {
+    assertEquals(listOf(peer), lookup("nas:1", peer))
+    assertEquals(listOf(peer), lookup("nas.my.test:65535", peer, other))
+  }
+
+  @Test
   fun shortFullyQualifiedAndPorts() {
     for (q in
         listOf("NAS", "nas.my.test.", " NAS.My.test ", "nas:443", "nas.my.test:8080")) assertEquals(
@@ -40,6 +46,7 @@ class SmartDnsTest {
 
   @Test
   fun ambiguousShortNameKeepsEveryDistinctPeer() {
+    assertEquals(listOf(peer, other), lookup("nas:443", peer, other, peer))
     assertEquals(listOf(peer, other), lookup("nas", peer, other, peer))
     assertEquals(listOf(other), lookup("nas.shared.test", peer, other))
   }

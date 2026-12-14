@@ -1,5 +1,15 @@
 # Waymesh verification
 
+## Large text in Settings and Appearance
+
+Manual procedure, not yet run. Use a disposable Android emulator with Waymesh signed out. No VPN connection is needed.
+
+1. In Android Settings, search for **Font size**. Record the Android version and original slider position. Move the slider to its largest setting and leave display size unchanged.
+2. Open Waymesh and tap the settings gear. Scroll from the first row to the last. Check that long labels and descriptions wrap without clipping or overlapping icons, values or arrows. Confirm the last row clears the navigation bar.
+3. Open **Appearance**. Check that every palette name is readable. Select **Solstice** to reveal **Snowfall**. Turn on **Animate connections**, then toggle **Snowfall**. Verify that both switches are reachable, respond to taps and stay clear of their labels and descriptions.
+4. Scroll back to the top, then return to Settings. Verify that the back button and title remain visible and that you can reopen Appearance.
+5. Restore the original palette, motion and snowfall choices and the Android font slider position, even if a check fails. Record the Android version, tested font size, result and any clipped or unreachable controls. Keep personal data out of screenshots.
+
 ## 1.0.1 screen review
 
 The review covered all 29 destinations in the Android navigation graph. On an Android 17 Pixel 7 Pro we checked signed-out settings, both alternate sign-in forms, folder access, the split tunneling list and all three palettes in both modes. The Smart DNS heading now stays with its explanation. The app list scrolls as separate rounded rows.
