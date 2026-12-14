@@ -24,6 +24,12 @@ Your administrator needs to authorize this device. Waymesh waits before routing 
 
 With a named Android Private DNS provider and a normal split connection, search in Waymesh for the short name or full MagicDNS name. This looks up visible devices locally. Copy the IP for apps that cannot resolve the name. An exit node or a managed policy can change DNS behavior.
 
+## How do I use the home screen widget?
+
+Touch and hold an empty spot on your home screen, choose **Widgets**, then find **Waymesh** and drag the widget into place.
+
+Tap the name or status to open Waymesh. Tap **Connect** to start the VPN or resume a pause. If you're signed out or Android still needs VPN permission, Waymesh opens so you can finish setup. Tap **Disconnect** to stop the VPN. If your administrator requires the VPN to stay on, the button says **Open** instead.
+
 ## How do I keep the VPN off?
 
 Disconnect using the Home switch. During a timed pause choose **Stay disconnected**. This suspends network rules and Places across accounts. Connect manually to re-enable them or use **Settings → Connection controls → Resume rules** to wait for the next event. Android can delay scheduled resumes.
