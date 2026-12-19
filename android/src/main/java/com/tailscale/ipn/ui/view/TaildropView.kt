@@ -331,7 +331,6 @@ private fun IconForTransfer(
     transfers: List<Ipn.OutgoingFile>,
     getType: (Uri) -> String?,
 ) {
-  // (jonathan) TODO: Thumbnails?
   when (transfers.size) {
     0 ->
         Icon(
