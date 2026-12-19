@@ -22,7 +22,6 @@ uiautomator = "2.4.1"
 mockito-core = "5.25.0"
 mockito-kotlin = "6.4.0"
 agp = "9.5.3"
-# Keep the existing source style until a dedicated formatter migration.
 #noinspection NewerVersionAvailable
 ktfmt = "0.28.0"
 
