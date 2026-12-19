@@ -31,6 +31,36 @@ internal fun currentRoute(name: String, prefs: Ipn.Prefs): RoutePreset {
   )
 }
 
+// Writes the exit node and DNS, then the app selection, and restores the previous
+// settings when a step fails. Never restores over a different account. Returns a
+// tools_* message; on tools_applied the caller restarts the VPN if packages changed.
+internal suspend fun applyRoute(
+    old: RoutePreset,
+    next: RoutePreset,
+    prefs: Ipn.Prefs,
+    ready: () -> Boolean,
+    sameAccount: suspend () -> Boolean,
+    write: suspend (RoutePreset) -> Boolean,
+    read: suspend () -> Ipn.Prefs?,
+    savePackages: ((RoutePreset) -> Boolean)?,
+): Int {
+  val fail = R.string.tools_route_failed
+  if (!next.matches(prefs) && !write(next)) {
+    // Re-read after an ambiguous response.
+    if (ready() && sameAccount()) {
+      val observed = read() ?: return R.string.tools_review
+      if (!old.matches(observed) && (!next.matches(observed) || !write(old)))
+          return R.string.tools_review
+    }
+    return fail
+  }
+  if (!ready() || !sameAccount()) return R.string.tools_review
+  if (savePackages != null && !runCatching { savePackages(next) }.getOrDefault(false)) {
+    return if (savePackages(old) && sameAccount() && write(old)) fail else R.string.tools_review
+  }
+  return R.string.tools_applied
+}
+
 internal object RoutingProfiles {
 
   val busy = MutableStateFlow(false)
@@ -103,30 +133,23 @@ internal object RoutingProfiles {
               .getOrNull()
               ?.let { p.matches(it) } == true
         }
-        if (!next.matches(prefs) && !write(next)) {
-          // Re-read after an ambiguous response. Never restore over a different account.
-          if (ready() && activeAccount() == owner) {
-            val observed = awaitSingleCallback(client::prefs).getOrNull()
-            if (observed == null) return@coroutineScope R.string.tools_review
-            if (!old.matches(observed) && (!next.matches(observed) || !write(old)))
-                return@coroutineScope R.string.tools_review
-          }
-          return@coroutineScope fail
+        val packages =
+            profile != null && (old.packages != next.packages || old.include != next.include)
+        val result =
+            applyRoute(
+                old,
+                next,
+                prefs,
+                ::ready,
+                { activeAccount() == owner },
+                ::write,
+                { awaitSingleCallback(client::prefs).getOrNull() },
+                if (packages) { p -> app.saveProfilePackages(p.packages, p.include) } else null,
+            )
+        if (result == R.string.tools_applied) {
+          if (packages) app.restartVPN()
+          Everyday.log(Event.ROUTE)
         }
-        if (!ready() || activeAccount() != owner) return@coroutineScope R.string.tools_review
-        if (profile != null && (old.packages != next.packages || old.include != next.include)) {
-          val saved = runCatching {
-            app.saveProfilePackages(next.packages, next.include)
-          }
-              .getOrDefault(false)
-          if (!saved) {
-            val restored = app.saveProfilePackages(old.packages, old.include)
-            return@coroutineScope if (restored && activeAccount() == owner && write(old)) fail
-            else R.string.tools_review
-          }
-          app.restartVPN()
-        }
-        Everyday.log(Event.ROUTE)
-        R.string.tools_applied
+        result
       }
 }
