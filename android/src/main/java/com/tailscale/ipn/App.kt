@@ -446,7 +446,7 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
                 index = nif.index,
                 mtu = nif.mtu,
                 up = nif.isUp,
-                broadcast = nif.supportsMulticast(),
+                broadcast = nif.interfaceAddresses.any { it.broadcast != null },
                 loopback = nif.isLoopback,
                 pointToPoint = nif.isPointToPoint,
                 multicast = nif.supportsMulticast(),
