@@ -374,6 +374,8 @@
     <string name="open_kb_article">Open KB Article</string>
     <string name="delete_route">Delete route</string>
     <string name="edit_route">Edit route</string>
+    <string name="route_already_exists">This route is already advertised.</string>
+    <string name="route_not_saved">Could not save this route yet. Try again.</string>
     <string name="enter_valid_route">Enter an IPv4 or IPv6 route in CIDR format.</string>
     <string name="advertised_routes">Advertised routes</string>
     <string name="add_new_route">Add route</string>
