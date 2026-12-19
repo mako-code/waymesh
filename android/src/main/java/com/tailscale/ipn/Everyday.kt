@@ -236,7 +236,7 @@ internal object Everyday {
   }
 
   fun start(application: App) {
-
+    com.tailscale.ipn.places.Places.monitor(application)
     val scope = application.applicationScope
     scope.launch {
       var prior = false

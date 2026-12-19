@@ -9,12 +9,16 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.core.location.LocationManagerCompat
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.location.Geofence
@@ -327,6 +331,33 @@ internal class Places(private val context: Context) {
 
   companion object {
     const val EVENT = "app.waymesh.android.PLACE_EVENT"
+
+    // Play services drops fences on force stop, on a data clear and while location
+    // is off (GEOFENCE_NOT_AVAILABLE). None of these reach a manifest receiver, so
+    // re-register when the process starts and when location returns while it runs.
+    // Rule edits happen on the main thread.
+    fun monitor(context: Context) {
+      val app = context.applicationContext
+      Handler(Looper.getMainLooper()).post {
+        val store = Places(app)
+        if (store.places.any { it.enabled }) store.restore {}
+        ContextCompat.registerReceiver(
+            app,
+            object : BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent) {
+                val current = Places(app)
+                val on =
+                    app.getSystemService(LocationManager::class.java)?.let {
+                      LocationManagerCompat.isLocationEnabled(it)
+                    } == true
+                if (on && current.failed) current.restore {}
+              }
+            },
+            IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+      }
+    }
   }
 }
 
