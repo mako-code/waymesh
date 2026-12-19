@@ -4,7 +4,6 @@
 package libtailscale
 
 import (
-	"context"
 	"log"
 	"net/http"
 	"path/filepath"
@@ -63,8 +62,7 @@ func newApp(dataDir, directFileRoot string, hardwareAttestationPref bool, appCtx
 			}
 		}()
 
-		ctx := context.Background()
-		if err := a.runBackend(ctx, hwAttestEnabled); err != nil {
+		if err := a.runBackend(hwAttestEnabled); err != nil {
 			fatalErr(err)
 		}
 	}()

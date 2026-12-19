@@ -130,7 +130,9 @@ func (b *backend) applyAndroidNetworkChange(change networkState) {
 
 type settingsFunc func(*router.Config, *dns.OSConfig) error
 
-func (a *App) runBackend(ctx context.Context, hardwareAttestation bool) error {
+// runBackend starts the backend and runs its event loop for the life of the
+// process. It returns only if the backend cannot be created.
+func (a *App) runBackend(hardwareAttestation bool) error {
 	paths.AppSharedDir.Store(a.dataDir)
 	hostinfo.SetOSVersion(a.osVersion())
 	hostinfo.SetPackage(a.appCtx.GetInstallSource())
@@ -165,7 +167,6 @@ func (a *App) runBackend(ctx context.Context, hardwareAttestation bool) error {
 	if hardwareAttestation {
 		a.backend.SetHardwareAttested()
 	}
-	defer b.CloseTUNs()
 
 	hc := localapi.HandlerConfig{
 		Actor:    ipnauth.Self,
@@ -195,28 +196,23 @@ func (a *App) runBackend(ctx context.Context, hardwareAttestation bool) error {
 
 	dnsRefresh := make(chan struct{}, 1)
 	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-dnsRefresh:
-				if err := b.sys.DNSManager.Get().RecompileDNSConfig(); err != nil {
-					if !errors.Is(err, dns.ErrNoDNSConfig) {
-						log.Printf("RecompileDNSConfig after Android network change: %v", err)
-					}
-					continue
+		for range dnsRefresh {
+			if err := b.sys.DNSManager.Get().RecompileDNSConfig(); err != nil {
+				if !errors.Is(err, dns.ErrNoDNSConfig) {
+					log.Printf("RecompileDNSConfig after Android network change: %v", err)
 				}
-				// SetDNS only caches the VPN DNS configuration. Flush it to the
-				// VPN builder, as the engine does after a major link change.
-				if err := b.vpnFacade.ReconfigureVPN(); err != nil {
-					log.Printf("ReconfigureVPN after Android DNS change: %v", err)
-				}
+				continue
+			}
+			// SetDNS only caches the VPN DNS configuration. Flush it to the
+			// VPN builder, as the engine does after a major link change.
+			if err := b.vpnFacade.ReconfigureVPN(); err != nil {
+				log.Printf("ReconfigureVPN after Android DNS change: %v", err)
 			}
 		}
 	}()
 
 	stateCh := make(chan ipn.State)
-	go b.backend.WatchNotifications(ctx, ipn.NotifyInitialPrefs|ipn.NotifyInitialState|ipn.NotifyNoNetMap, func() {}, func(notify *ipn.Notify) bool {
+	go b.backend.WatchNotifications(context.Background(), ipn.NotifyInitialPrefs|ipn.NotifyInitialState|ipn.NotifyNoNetMap, func() {}, func(notify *ipn.Notify) bool {
 		if notify.State != nil {
 			stateCh <- *notify.State
 		}
