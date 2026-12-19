@@ -181,7 +181,7 @@ class Client(
         parts.add(part)
       }
     } catch (e: Exception) {
-      parts.forEach { it.body.close() }
+      FileParts(parts).close()
       TSLog.e(TAG, "Error creating file upload body: $e")
       responseHandler(Result.failure(e))
       return
@@ -390,6 +390,9 @@ private class Request<T>(
         val reason = status?.let { "HTTP $it" } ?: e.toString()
         TSLog.e(TAG, "Local API $method ${fullPath.substringBefore('?')} failed: $reason")
         scope.launch { responseHandler(Result.failure(e)) }
+      } finally {
+        // Go reads each part to EOF but never closes it.
+        parts?.close()
       }
     }
   }
@@ -403,4 +406,6 @@ class FileParts(private val parts: List<FilePart>) : libtailscale.FileParts {
   override fun len(): Int {
     return parts.size
   }
+
+  fun close() = parts.forEach { runCatching { it.body.close() } }
 }
