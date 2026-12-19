@@ -271,11 +271,13 @@ androidpath:
 update-oss: ## Refresh the Tailscale engine and matching toolchain from the stable track
 	@set -e; \
 		version=$$(./tool/go list -m -f '{{.Version}}' tailscale.com@latest); \
-		echo "$$version" | grep -Eq '^v[0-9]+[.][0-9]*[02468][.][0-9]+$$' || exit 1; \
+		echo "$$version" | grep -Eq '^v[0-9]+[.][0-9]*[02468][.][0-9]+$$' || \
+			{ echo "Latest tailscale.com $$version is not a stable (even minor) release" >&2; exit 1; }; \
 		echo "Updating tailscale.com to $$version"; \
 		dir=$$(./tool/go mod download -json "tailscale.com@$$version" | \
 			python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])'); \
-		grep -Eq '^[0-9a-f]{40}$$' "$$dir/go.toolchain.rev"; \
+		grep -Eq '^[0-9a-f]{40}$$' "$$dir/go.toolchain.rev" || \
+			{ echo "tailscale.com $$version has no usable go.toolchain.rev" >&2; exit 1; }; \
 		./tool/go get "tailscale.com@$$version"; \
 		cmp -s "$$dir/go.toolchain.rev" go.toolchain.rev || cp "$$dir/go.toolchain.rev" go.toolchain.rev
 	./tool/go mod tidy
