@@ -308,9 +308,12 @@ internal class Places(private val context: Context) {
     // start the Go engine, register network monitors or start a service.
     val shouldConnect = action == PlaceAction.CONNECT
     if (app.hasActiveVpn() == shouldConnect) return
-    if (!app.isAbleToStartVPN() || VpnService.prepare(context) != null) return
     if (com.tailscale.ipn.Everyday.paused() || (shouldConnect && com.tailscale.ipn.Everyday.held()))
         return
+    if (!app.isAbleToStartVPN() || VpnService.prepare(context) != null) {
+      com.tailscale.ipn.Everyday.blocked()
+      return
+    }
     com.tailscale.ipn.Everyday.log(
         if (shouldConnect) com.tailscale.ipn.Event.PLACE_CONNECT
         else com.tailscale.ipn.Event.PLACE_STOP,

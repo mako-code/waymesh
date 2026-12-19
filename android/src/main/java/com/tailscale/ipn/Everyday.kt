@@ -318,11 +318,15 @@ internal object Everyday {
     return requestConnection(application, Event.RESUME, expected)
   }
 
+  fun blocked() {
+    lastRule.value = Event.BLOCKED
+    log(Event.BLOCKED)
+  }
+
   private fun requestConnection(application: App, event: Event, expected: Long = 0): Boolean {
     if (!allowAutomaticStart(held(), deadline(), expected)) return false
     if (!application.isAbleToStartVPN() || VpnService.prepare(application) != null) {
-      lastRule.value = Event.BLOCKED
-      log(Event.BLOCKED)
+      blocked()
       return false
     }
     lastRule.value = event
