@@ -273,7 +273,6 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
             else KeyExpiryNotificationScheduler.schedule(this@App, expiry, notice)
           }
     }
-    TSLog.init(this)
     FeatureFlags.initialize(mapOf("enable_new_search" to true))
   }
 
