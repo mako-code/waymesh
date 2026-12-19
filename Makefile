@@ -48,8 +48,6 @@ endif
 ANDROID_BUILD_TOOLS_VERSION := $(shell grep '^androidBuildToolsVersion=' android/gradle.properties | cut -d'=' -f2)
 
 DEBUG_APK := tailscale-debug.apk
-RELEASE_AAB := tailscale-release.aab
-RELEASE_TV_AAB := tailscale-tv-release.aab
 
 # Use the same version counter in Gradle, CI and manual builds.
 VERSION_CODE_BASE ?= $(shell grep '^waymeshVersionCode=' android/gradle.properties | cut -d= -f2)
@@ -162,27 +160,12 @@ $(DEBUG_APK): libtailscale debug-symbols version gradle-dependencies build-unstr
 	(cd android && ./gradlew test assembleDebug)
 	install -C android/build/outputs/apk/debug/android-debug.apk $@
 
-# Keep the optional TV bundle available without sharing keys with Gradle or Docker.
-.PHONY: release release-tv
+.PHONY: release
 release: waymesh-release
-release-tv: $(RELEASE_TV_AAB)
 
 # gradle-dependencies groups together the android sources and libtailscale needed to assemble tests/debug/release builds.
 .PHONY: gradle-dependencies
 gradle-dependencies: $(shell find android -type f -not -path "android/build/*" -not -path "android/libs/*" -not -path '*/.*') $(LIBTAILSCALE_AAR) tailscale.version
-
-$(RELEASE_AAB): version gradle-dependencies
-	@echo "Building release AAB"
-	(cd android && ./gradlew test bundleRelease -PVERSION_CODE_BASE=$(VERSION_CODE_BASE))
-	install -C ./android/build/outputs/bundle/release/android-release.aab $@
-
-# PLATFORM=tv signals to Gradle that we should build for AndroidTV. Gradle
-# reserves the last digit of VERSION_CODE_BASE for the platform, so phone/tablet
-# builds use ...0 and TV builds use ...1.
-$(RELEASE_TV_AAB): version gradle-dependencies
-	@echo "Building TV release AAB"
-	(cd android && ./gradlew test bundleRelease -PVERSION_CODE_BASE=$(VERSION_CODE_BASE) -PPLATFORM=tv)
-	install -C ./android/build/outputs/bundle/release/android-release.aab $@
 
 tailscale-test.apk: version gradle-dependencies
 	(cd android && ./gradlew assembleDebugAndroidTest)
@@ -493,7 +476,7 @@ docker-remove-shell-image: ## Removes all docker shell image
 .PHONY: clean
 clean: ## Remove build artifacts. Does not purge docker build envs. Use dockerRemoveEnv for that.
 	@echo "Cleaning up old build artifacts"
-	-rm -rf android/build $(DEBUG_APK) $(RELEASE_AAB) $(RELEASE_TV_AAB) $(LIBTAILSCALE_AAR) android/libs *.apk *.aab
+	-rm -rf android/build $(DEBUG_APK) $(LIBTAILSCALE_AAR) android/libs *.apk *.aab
 	@echo "Cleaning cached toolchain"
 	-rm -rf $(HOME)/.cache/tailscale-go{,.extracted}
 	-pkill -f gradle
