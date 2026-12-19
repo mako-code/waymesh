@@ -189,6 +189,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
           requestTunnel(restore = true)
           START_STICKY
         } else {
+          stopSelfResult(startId)
           START_NOT_STICKY
         }
       }
