@@ -8,7 +8,7 @@
 # will force a rebuild of the docker image.  If there is an existing image
 # with this name, it will be used.
 #
-# The convention here is tailscale-android-build-amd64-<date>
+# The convention here is waymesh-android-build-amd64-<date>-<n>
 DOCKER_IMAGE := waymesh-android-build-amd64-20261213-1
 
 # The integration test image contains the Android emulator, system image, SDK,
@@ -462,19 +462,12 @@ android-smoke-test-run: docker-build-android-integration-image docker-android-in
 docker-remove-build-image: ## Removes the current docker build image
 	docker rmi --force $(DOCKER_IMAGE)
 
-.PHONY: docker-all ## Makes a fresh docker environment, builds docker and cleans up. For CI.
-docker-all: docker-build-image docker-run-build $(DOCKER_IMAGE)
-
 .PHONY: docker-shell
 docker-shell: docker-build-image docker-android-dir ## Builds a docker image with the android build env and opens a shell
 	docker run --rm $(DOCKER_RUN_VOLS) -it $(DOCKER_IMAGE) /bin/bash
 
-.PHONY: docker-remove-shell-image
-docker-remove-shell-image: ## Removes all docker shell image
-	@echo "docker-remove-shell-image retained for backward compatibility, but is a no-op; docker-shell now uses build image"
-
 .PHONY: clean
-clean: ## Remove build artifacts. Does not purge docker build envs. Use dockerRemoveEnv for that.
+clean: ## Remove build artifacts. Does not purge docker build envs. Use docker-remove-build-image for that.
 	@echo "Cleaning up old build artifacts"
 	-rm -rf android/build $(DEBUG_APK) $(LIBTAILSCALE_AAR) android/libs *.apk *.aab
 	@echo "Cleaning cached toolchain"
