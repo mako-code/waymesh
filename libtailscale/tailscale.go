@@ -35,6 +35,7 @@ func newApp(dataDir, directFileRoot string, hardwareAttestationPref bool, appCtx
 		directFileRoot: directFileRoot,
 		dataDir:        dataDir,
 		appCtx:         appCtx,
+		fileOps:        newAndroidFileOps(nil),
 	}
 	a.ready.Add(2)
 
