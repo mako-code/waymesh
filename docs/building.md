@@ -72,7 +72,7 @@ Check the certificate SHA-256 against the independently recorded signing identit
 
 Use the Waymesh version for the tag, for example `v1.0.0`. Keep the Tailscale module and Java package names intact for upstream compatibility. The optional `--revision` check compares the clean Git SHA in every engine with the supplied commit. Before creating a release, check the source tree is clean, verify the signing certificate, then repeat the checks on the signed APK.
 
-Prepare the signed APK, SHA256SUMS, LICENSE, PATENTS, PRIVACY.txt, THIRD-PARTY-NOTICES.txt and any linked tour alongside the release notes. Generate checksums after signing. Keep keys, debug copies, symbol archives and raw device logs out of the public assets. Confirm links in the README and test that the previous official APK upgrades in place. GitHub Actions uses only unsigned builds and disposable test keys.
+Prepare the signed APK, SHA256SUMS, LICENSE, PATENTS, PRIVACY.txt, THIRD-PARTY-NOTICES.txt and any linked tour alongside the release notes. PRIVACY.txt is a copy of [waymesh_privacy.txt](../android/src/main/res/raw/waymesh_privacy.txt). No target generates THIRD-PARTY-NOTICES.txt. Update the previous release's file from the Go modules that `./tool/go version -m` lists for `libgojni.so` in the engine archive, the output of `./gradlew dependencies --configuration releaseRuntimeClasspath` in `android/`, and their license texts. Generate checksums after signing. Keep keys, debug copies, symbol archives and raw device logs out of the public assets. Confirm links in the README and test that the previous official APK upgrades in place. GitHub Actions uses only unsigned builds and disposable test keys.
 
 ## Profiled release installs
 
