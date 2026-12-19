@@ -301,9 +301,9 @@ internal fun WaymeshHome(
   val colors = MaterialTheme.colorScheme
   val self by vm.selfNode.collectAsStateWithLifecycle()
   val selfId = self?.StableID
-  var onlineOnly by rememberSaveable(selfId) { mutableStateOf(false) }
-  var order by rememberSaveable(selfId) { mutableStateOf(DeviceOrder.Default) }
-  var query by rememberSaveable(selfId) { mutableStateOf<String?>(null) }
+  var onlineOnly by rememberSaveable { mutableStateOf(false) }
+  var order by rememberSaveable { mutableStateOf(DeviceOrder.Default) }
+  var query by rememberSaveable { mutableStateOf<String?>(null) }
   val list = rememberLazyListState()
   val focus = LocalFocusManager.current
   // Keep the globe and connection card in the same list. Anchor changes
@@ -356,7 +356,20 @@ internal fun WaymeshHome(
       }
     }
   }
-  val selected = rememberSaveable(selfId) { mutableStateOf<String?>(null) }
+  val selected = rememberSaveable { mutableStateOf<String?>(null) }
+  // selfId is null for a moment after process death. Reset only on a switch between two
+  // accounts, so the restored search, sort and filter survive that gap.
+  var account by rememberSaveable { mutableStateOf(selfId) }
+  LaunchedEffect(selfId) {
+    if (selfId == null) return@LaunchedEffect
+    if (account != null && account != selfId) {
+      onlineOnly = false
+      order = DeviceOrder.Default
+      query = null
+      selected.value = null
+    }
+    account = selfId
+  }
   // Focus changes only affect the globe and the two rows trading focus. Keep
   // this state read out of the parent and the lazy list's interval builder.
   val selection =
