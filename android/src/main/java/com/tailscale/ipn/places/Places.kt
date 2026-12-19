@@ -10,7 +10,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.location.Location
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
@@ -24,6 +23,11 @@ import com.google.android.gms.location.GeofencingRequest
 import com.google.android.gms.location.LocationServices
 import com.tailscale.ipn.IPNService
 import com.tailscale.ipn.UninitializedApp
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -54,11 +58,18 @@ internal data class Place(
         else -> departure
       }
 
-  fun overlaps(other: Place): Boolean {
-    val distance = FloatArray(1)
-    Location.distanceBetween(lat, lon, other.lat, other.lon, distance)
-    return distance[0] <= radius + other.radius
-  }
+  fun overlaps(other: Place) =
+      metresBetween(lat, lon, other.lat, other.lon) <= radius + other.radius
+}
+
+// Haversine on a spherical Earth. Its error (under 0.5%) is a few metres at place radii.
+internal fun metresBetween(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+  val dLat = Math.toRadians(lat2 - lat1)
+  val dLon = Math.toRadians(lon2 - lon1)
+  val a =
+      sin(dLat / 2).pow(2) +
+          cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2)
+  return 2 * 6_371_008.8 * asin(sqrt(a.coerceAtMost(1.0)))
 }
 
 // A Google Play services callback may arrive after the editor has been recreated,
