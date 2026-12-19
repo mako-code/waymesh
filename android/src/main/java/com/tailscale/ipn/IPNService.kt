@@ -157,7 +157,13 @@ open class IPNService : VpnService(), libtailscale.IPNService {
                     intent.getLongExtra(AUTO_DEADLINE, -1),
                 )
         ) {
-          if (!tunnelRequested && loginTimeout == null) stopSelfResult(startId)
+          if (!tunnelRequested && loginTimeout == null) {
+            // This start came through startForegroundService(). Stopping before entering the
+            // foreground crashes the process.
+            showForegroundNotification()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelfResult(startId)
+          }
           return if (tunnelRequested) START_STICKY else START_NOT_STICKY
         }
         showForegroundNotification()
