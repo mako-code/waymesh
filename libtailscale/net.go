@@ -276,7 +276,7 @@ func (b *backend) getDNSBaseConfig() (ret dns.OSConfig, _ error) {
 			ret.Nameservers = append(ret.Nameservers, googleDNSServers...)
 		}
 	}()
-	baseConfig := b.getPlatformDNSConfig()
+	baseConfig := b.androidNetwork.dnsConfig()
 	lines := strings.Split(baseConfig, "\n")
 	if len(lines) == 0 {
 		return dns.OSConfig{}, nil
@@ -303,12 +303,6 @@ func (b *backend) getDNSBaseConfig() (ret dns.OSConfig, _ error) {
 	}
 
 	return config, nil
-}
-
-func (b *backend) getPlatformDNSConfig() string {
-	b.androidNetworkMu.RLock()
-	defer b.androidNetworkMu.RUnlock()
-	return b.androidNetwork.dnsConfig
 }
 
 func (b *backend) setCfg(rcfg *router.Config, dcfg *dns.OSConfig) error {

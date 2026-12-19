@@ -118,19 +118,11 @@ type backend struct {
 
 	// androidNetwork is the last network snapshot applied by runBackend. DNS
 	// recompilation reads its DNS config rather than Kotlin's newer queued state.
-	androidNetworkMu sync.RWMutex
-	androidNetwork   networkState
+	androidNetwork appliedNetwork
 }
 
 func (b *backend) applyAndroidNetworkChange(change networkState) {
-	b.androidNetworkMu.Lock()
-	if change.networkHandle == 0 {
-		// Keep the last DNS servers while offline; the new network will replace
-		// them when its LinkProperties arrive.
-		change.dnsConfig = b.androidNetwork.dnsConfig
-	}
-	b.androidNetwork = change
-	b.androidNetworkMu.Unlock()
+	b.androidNetwork.apply(change)
 
 	netmon.UpdateLastKnownDefaultGateway(change.gateway)
 	b.NetworkChanged(change.ifname)
