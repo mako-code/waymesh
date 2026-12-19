@@ -10,7 +10,6 @@ import (
 	"net/netip"
 	"runtime/debug"
 	"strings"
-	"syscall"
 
 	"github.com/tailscale/tailscale-android/libtailscale/ifaceparse"
 	rangescalc "github.com/tailscale/tailscale-android/libtailscale/ranges_calc"
@@ -32,11 +31,9 @@ var errVPNNotPrepared = errors.New("VPN service not prepared or was revoked")
 //	https://github.com/tailscale/tailscale/issues/2180
 var errMultipleUsers = errors.New("VPN cannot be created on this device due to an Android bug with multiple users")
 
-// VpnService contains the IPNService class from Android, the file descriptor, and whether the descriptor has been detached.
+// VpnService contains the IPNService class from Android.
 type VpnService struct {
-	service    IPNService
-	fd         int32
-	fdDetached bool
+	service IPNService
 }
 
 var vpnService = &VpnService{}
@@ -79,13 +76,6 @@ var googleDNSServers = []netip.Addr{
 func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) error {
 	b.logger.Logf("updateTUN: changed")
 	defer b.logger.Logf("updateTUN: finished")
-
-	if len(rcfg.LocalAddrs) == 0 {
-		b.logger.Logf("updateTUN: closing old TUNs")
-		b.CloseTUNs()
-		b.logger.Logf("updateTUN: closed old TUNs")
-		return nil
-	}
 
 	builder := vpnService.service.NewBuilder()
 	b.logger.Logf("updateTUN: got new builder")
@@ -198,20 +188,15 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) error {
 		return errVPNNotPrepared
 	}
 
-	// detachFd.
 	tunFD, err := parcelFD.Detach()
-	vpnService.fdDetached = true
-	vpnService.fd = tunFD
-
 	if err != nil {
 		return fmt.Errorf("detachFd: %v", err)
 	}
 	b.logger.Logf("updateTUN: detached FD")
 
-	// Create TUN device.
+	// The TUN device owns tunFD from here and closes it on failure.
 	tunDev, _, err := tun.CreateUnmonitoredTUNFromFD(int(tunFD))
 	if err != nil {
-		closeFileDescriptor()
 		return err
 	}
 	b.logger.Logf("updateTUN: created TUN device")
@@ -222,16 +207,6 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) error {
 	b.lastCfg = rcfg
 	b.lastDNSCfg = dcfg
 	vpnService.service.UpdateVpnStatus(true)
-	return nil
-}
-
-func closeFileDescriptor() error {
-	if vpnService.fd != -1 && vpnService.fdDetached {
-		err := syscall.Close(int(vpnService.fd))
-		vpnService.fd = -1
-		vpnService.fdDetached = false
-		return fmt.Errorf("error closing file descriptor: %w", err)
-	}
 	return nil
 }
 
@@ -276,7 +251,7 @@ func (b *backend) getDNSBaseConfig() (ret dns.OSConfig, _ error) {
 			ret.Nameservers = append(ret.Nameservers, googleDNSServers...)
 		}
 	}()
-	baseConfig := b.getPlatformDNSConfig()
+	baseConfig := b.androidNetwork.dnsConfig()
 	lines := strings.Split(baseConfig, "\n")
 	if len(lines) == 0 {
 		return dns.OSConfig{}, nil
@@ -303,12 +278,6 @@ func (b *backend) getDNSBaseConfig() (ret dns.OSConfig, _ error) {
 	}
 
 	return config, nil
-}
-
-func (b *backend) getPlatformDNSConfig() string {
-	b.androidNetworkMu.RLock()
-	defer b.androidNetworkMu.RUnlock()
-	return b.androidNetwork.dnsConfig
 }
 
 func (b *backend) setCfg(rcfg *router.Config, dcfg *dns.OSConfig) error {
