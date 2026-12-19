@@ -69,7 +69,6 @@ android {
     compose = true
   }
 
-  flavorDimensions += "version"
   namespace = "com.tailscale.ipn"
 
   buildTypes {
