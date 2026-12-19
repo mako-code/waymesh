@@ -1,10 +1,10 @@
-Waymesh for Android • 13 December 2026
+Waymesh for Android • 19 December 2026
 
 Connection and sign-in
 
-Waymesh is an independent client. It uses Android’s VPN service to send traffic for configured routes through your private network. An exit node can carry your internet traffic. Its operator and the DNS resolver you use may see destinations and other network information.
+Waymesh is an independent client. It uses Android’s VPN service to send traffic for configured routes through your private network. An exit node can carry your internet traffic. Its operator and the DNS resolver you use may see destinations and other network information. If Waymesh cannot read Android’s DNS servers, it uses Google Public DNS instead.
 
-Your browser and identity provider handle sign-in. Tailscale or your chosen control server receives device and account information, public keys, network endpoints and connection state. It supplies your network configuration and device list. Direct and relayed connections use the Tailscale engine. Your provider and network administrator set their own access and retention policies.
+Your browser and identity provider handle sign-in. Waymesh loads account profile pictures directly from the address your control server supplies, usually your identity provider. Tailscale or your chosen control server receives device and account information, public keys, network endpoints and connection state. It supplies your network configuration and device list. Direct and relayed connections use the Tailscale engine. Your provider and network administrator set their own access and retention policies.
 
 Data on this device
 
@@ -16,7 +16,7 @@ Places uses precise background location through Google Play services to detect a
 
 Diagnostics
 
-Remote client logging sends diagnostic logs and metrics to Tailscale. It starts off on new unmanaged installations. Managed devices can require logging. You can review your choice in Settings. Generating a report ID and sharing it with support are separate actions. Do not post private network information or report IDs publicly.
+Remote client logging sends diagnostic logs and metrics to Tailscale. It starts off on new unmanaged installations. It is always on while any management policy applies to Waymesh. You can review your choice in Settings. Generating a report ID and sharing it with support are separate actions. Do not post private network information or report IDs publicly.
 
 Removal and contact
 
