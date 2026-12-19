@@ -178,16 +178,16 @@ tailscale-test.apk: version gradle-dependencies
 MKVERSION := ./tool/go run tailscale.com/cmd/mkversion
 
 # Branch commits update the branch ref without necessarily touching .git/HEAD.
-# Exported source archives can instead ship a matching tailscale.version.
+# tailscale.version is ignored by Git, so exported source archives never contain
+# it. Outside a Git checkout, a copy generated from the same commit is required.
 ifneq ($(wildcard .git),)
 .PHONY: refresh-version
 tailscale.version: refresh-version go.mod go.sum go.toolchain.rev
 	@set -e; temp=$$(mktemp ./tailscale.version.XXXXXX); trap 'rm -f "$$temp"' EXIT; \
 		$(MKVERSION) > "$$temp"; cmp -s "$$temp" "$@" || mv "$$temp" "$@"
 else
-# Archive extraction timestamps don't describe the Git revision. Use the exported stamps.
 tailscale.version:
-	@echo "Source archive is missing tailscale.version. Generate it in the source checkout." >&2; exit 1
+	@echo "tailscale.version is missing. Build from a Git checkout, or copy the file generated there for the same commit." >&2; exit 1
 endif
 
 .PHONY: version
