@@ -35,6 +35,8 @@ class LoginWithAuthKeyViewModel(
 ) : ViewModel() {
   private val _errorDialog = MutableStateFlow<ErrorDialogType?>(null)
   val errorDialog: StateFlow<ErrorDialogType?> = _errorDialog.asStateFlow()
+  private val _submitting = MutableStateFlow(false)
+  val submitting: StateFlow<Boolean> = _submitting.asStateFlow()
 
   // Sets the auth key and invokes the login flow
   fun setAuthKey(authKey: String, onSuccess: () -> Unit) {
@@ -43,7 +45,9 @@ class LoginWithAuthKeyViewModel(
       _errorDialog.value = ErrorDialogType.INVALID_AUTH_KEY
       return
     }
+    if (!_submitting.compareAndSet(false, true)) return
     loginActions.loginWithAuthKey(viewModelScope, authKey) {
+      _submitting.value = false
       it.onFailure { _errorDialog.value = ErrorDialogType.ADD_PROFILE_FAILED }
       it.onSuccess { onSuccess() }
     }
@@ -71,6 +75,8 @@ class LoginWithCustomControlURLViewModel(
 ) : ViewModel() {
   private val _errorDialog = MutableStateFlow<ErrorDialogType?>(null)
   val errorDialog: StateFlow<ErrorDialogType?> = _errorDialog.asStateFlow()
+  private val _submitting = MutableStateFlow(false)
+  val submitting: StateFlow<Boolean> = _submitting.asStateFlow()
 
   // Sets the custom control URL and invokes the login flow
   fun setControlURL(urlStr: String, onSuccess: () -> Unit) {
@@ -78,7 +84,9 @@ class LoginWithCustomControlURLViewModel(
       _errorDialog.value = ErrorDialogType.INVALID_CUSTOM_URL
       return
     }
+    if (!_submitting.compareAndSet(false, true)) return
     loginActions.loginWithCustomControlURL(viewModelScope, urlStr) {
+      _submitting.value = false
       it.onFailure { _errorDialog.value = ErrorDialogType.ADD_PROFILE_FAILED }
       it.onSuccess { onSuccess() }
     }
