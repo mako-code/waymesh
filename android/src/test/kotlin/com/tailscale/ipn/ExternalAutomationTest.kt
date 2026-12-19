@@ -3,16 +3,110 @@
 
 package com.tailscale.ipn
 
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.Bundle
+import com.tailscale.ipn.mdm.MDMSettings
+import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
 
 class ExternalAutomationTest {
+  private val context: Context = mock {
+    val prefs = MemoryPreferences()
+    on { getSharedPreferences(any(), any()) } doReturn prefs
+  }
+
+  private fun loadPolicy(restrictions: Bundle?) {
+    MDMSettings.loadFrom(lazy { MemoryPreferences() }, restrictions)
+  }
+
+  @After fun unmanaged() = loadPolicy(null)
+
   @Test
-  fun requiresConsentOnAnUnmanagedDevice() {
-    assertFalse(ExternalAutomation.permitted(false, false))
-    assertFalse(ExternalAutomation.permitted(false, true))
-    assertFalse(ExternalAutomation.permitted(true, true))
-    assertTrue(ExternalAutomation.permitted(true, false))
+  fun rejectsOtherAppsUntilTheUserOptsIn() {
+    loadPolicy(null)
+
+    assertFalse(ExternalAutomation.allowed(context))
+    ExternalAutomation.setAllowed(context, true)
+    assertTrue(ExternalAutomation.allowed(context))
+    ExternalAutomation.setAllowed(context, false)
+    assertFalse(ExternalAutomation.allowed(context))
+  }
+
+  @Test
+  fun managedDeviceRejectsOtherAppsEvenAfterOptIn() {
+    ExternalAutomation.setAllowed(context, true)
+
+    // A non-empty restrictions bundle means an MDM provider manages the device.
+    loadPolicy(mock<Bundle>())
+
+    assertFalse(ExternalAutomation.allowed(context))
+  }
+}
+
+private class MemoryPreferences : SharedPreferences {
+  private val values = mutableMapOf<String, Any?>()
+
+  override fun getAll(): Map<String, *> = values.toMap()
+
+  override fun getString(key: String, defValue: String?) = values[key] as String? ?: defValue
+
+  override fun getStringSet(key: String, defValues: Set<String>?): Set<String>? = defValues
+
+  override fun getInt(key: String, defValue: Int) = values[key] as Int? ?: defValue
+
+  override fun getLong(key: String, defValue: Long) = values[key] as Long? ?: defValue
+
+  override fun getFloat(key: String, defValue: Float) = values[key] as Float? ?: defValue
+
+  override fun getBoolean(key: String, defValue: Boolean) = values[key] as Boolean? ?: defValue
+
+  override fun contains(key: String) = key in values
+
+  override fun edit(): SharedPreferences.Editor = Editor()
+
+  override fun registerOnSharedPreferenceChangeListener(
+      listener: SharedPreferences.OnSharedPreferenceChangeListener,
+  ) {}
+
+  override fun unregisterOnSharedPreferenceChangeListener(
+      listener: SharedPreferences.OnSharedPreferenceChangeListener,
+  ) {}
+
+  private inner class Editor : SharedPreferences.Editor {
+    private val pending = mutableMapOf<String, Any?>()
+
+    override fun putString(key: String, value: String?) = apply { pending[key] = value }
+
+    override fun putStringSet(key: String, values: Set<String>?) = apply { pending[key] = values }
+
+    override fun putInt(key: String, value: Int) = apply { pending[key] = value }
+
+    override fun putLong(key: String, value: Long) = apply { pending[key] = value }
+
+    override fun putFloat(key: String, value: Float) = apply { pending[key] = value }
+
+    override fun putBoolean(key: String, value: Boolean) = apply { pending[key] = value }
+
+    override fun remove(key: String) = apply { pending[key] = null }
+
+    override fun clear() = apply { values.clear() }
+
+    override fun commit(): Boolean {
+      apply()
+      return true
+    }
+
+    override fun apply() {
+      pending.forEach { (key, value) ->
+        if (value == null) values.remove(key) else values[key] = value
+      }
+      pending.clear()
+    }
   }
 }

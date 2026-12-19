@@ -36,7 +36,7 @@ public class IPNReceiver extends BroadcastReceiver {
 
         final String action = intent.getAction();
         final boolean local = this instanceof NotificationActionReceiver;
-        if (!local && !ExternalAutomation.allowed(context)) return;
+        if (!local && !ExternalAutomation.admit(context)) return;
         final Data origin = new Data.Builder().putBoolean(LOCAL_ACTION, local).build();
         final WorkManager workManager = WorkManager.getInstance(context);
 

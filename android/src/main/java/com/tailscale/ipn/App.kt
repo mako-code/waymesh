@@ -118,6 +118,15 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     super.onCreate()
     appInstance = this
     setUnprotectedInstance(this)
+    // Exported automation entry points and workers gate on the managed state before anything
+    // calls App.get(). Resolve it before any component of this process runs.
+    MDMSettings.loadFrom(
+        lazy { getEncryptedPrefs() },
+        MDMSettings.resolveRestrictions(
+            this,
+            getSystemService(Context.RESTRICTIONS_SERVICE) as RestrictionsManager,
+        ),
+    )
     mdmChangeReceiver = MDMSettingsChangedReceiver()
     val filter = IntentFilter(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED)
     registerReceiver(mdmChangeReceiver, filter)
