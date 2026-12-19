@@ -272,7 +272,11 @@ internal class Places(private val context: Context) {
               if (it.isSuccessful) {
                 val current =
                     places.filter { place -> place.enabled }.map { place -> place.id }.toSet()
-                unregister(rules.map { place -> place.id }.filterNot { id -> id in current })
+                val ids = rules.map { place -> place.id }
+                unregister(ids.filterNot { id -> id in current })
+                // The timeout already reported failure. Every enabled rule is monitored now.
+                if (ids.containsAll(current) && context.hasPlacePermissions())
+                    prefs.edit { remove("failed") }
               }
               return@addOnCompleteListener
             }
