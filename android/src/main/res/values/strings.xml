@@ -46,6 +46,7 @@
     <string name="bug_report_instructions_prefix">For Tailscale service issues,&#160;</string>
     <string name="bug_report_instructions_linktext">contact Tailscale support&#160;</string>
     <string name="bug_report_instructions_suffix"> and include the identifier below.</string>
+    <string name="bug_report_logging_off">Remote client logging is off, so a report ID would point to no logs. Turn on Remote client logging in Settings, reproduce the problem, then generate an ID here.</string>
     <string name="bug_report_id_desc">Include the ID when contacting Tailscale about a network issue. Keep report IDs and network details out of public issues.</string>
 
     <!-- Strings for the settings screen -->
