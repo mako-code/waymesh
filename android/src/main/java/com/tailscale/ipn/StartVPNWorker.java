@@ -53,23 +53,18 @@ public final class StartVPNWorker extends Worker {
         // We aren't ready to start the VPN or don't have permission, open the Tailscale app.
         TSLog.e("StartVPNWorker", "Tailscale isn't ready to start the VPN, notify the user.");
 
-        // Send notification
-        NotificationManager notificationManager = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
         String channelId = "start_vpn_channel";
 
         // Use createNotificationChannel method from App.java
         app.createNotificationChannel(channelId, getApplicationContext().getString(R.string.vpn_start), getApplicationContext().getString(R.string.notifications_delivered_when_user_interaction_is_required_to_establish_the_vpn_tunnel), NotificationManager.IMPORTANCE_HIGH);
 
-        // Use prepareIntent if available.
-        Intent intent = app.getPackageManager().getLaunchIntentForPackage(app.getPackageName());
-        assert intent != null;
-        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Intent intent = new Intent(app, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         int pendingIntentFlags = PendingIntent.FLAG_ONE_SHOT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? PendingIntent.FLAG_IMMUTABLE : 0);
-        PendingIntent pendingIntent = PendingIntent.getActivity(app, 0, intent, pendingIntentFlags);
+        PendingIntent pendingIntent = PendingIntent.getActivity(app, UninitializedApp.START_FAILURE_NOTIFICATION_ID, intent, pendingIntentFlags);
 
         Notification notification = new Notification.Builder(app, channelId).setContentTitle(app.getString(R.string.title_connection_failed)).setContentText(app.getString(R.string.body_open_tailscale)).setSmallIcon(R.drawable.ic_notification).setContentIntent(pendingIntent).setAutoCancel(true).build();
 
-        notificationManager.notify(1, notification);
+        app.notifyStatus(notification, UninitializedApp.START_FAILURE_NOTIFICATION_ID);
 
         return Result.failure();
     }

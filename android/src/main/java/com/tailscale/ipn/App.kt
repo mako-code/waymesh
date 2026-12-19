@@ -605,6 +605,7 @@ open class UninitializedApp : Application() {
     const val TAG = "UninitializedApp"
     const val STATUS_NOTIFICATION_ID = 1
     const val STATUS_EXIT_NODE_FAILURE_NOTIFICATION_ID = 2
+    const val START_FAILURE_NOTIFICATION_ID = 4
     const val STATUS_CHANNEL_ID = "tailscale-status"
     const val LIVE_CHANNEL_ID = "waymesh-connected"
     // Key for shared preference that tracks whether or not we're able to start
