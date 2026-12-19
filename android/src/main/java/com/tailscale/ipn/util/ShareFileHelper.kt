@@ -47,16 +47,14 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
   private const val MAX_INLINE_SHARE_BYTES = 64 * 1024
 
   private var appContext: Context? = null
-  private var app: libtailscale.Application? = null
   // Both the readiness gate and every file op read this, so a transfer can't pass the gate and then
   // resolve against a different root.
   @Volatile private var savedUri: String? = null
   private var scope: CoroutineScope? = null
 
   @JvmStatic
-  fun init(context: Context, app: libtailscale.Application, uri: String, appScope: CoroutineScope) {
+  fun init(context: Context, uri: String, appScope: CoroutineScope) {
     appContext = context.applicationContext
-    this.app = app
     savedUri = uri
     scope = appScope
     Libtailscale.setShareFileHelper(this)
