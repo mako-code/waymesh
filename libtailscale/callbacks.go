@@ -3,10 +3,6 @@
 
 package libtailscale
 
-import (
-	"sync"
-)
-
 var (
 	// onVPNRequested receives global IPNService references when
 	// a VPN connection is requested.
@@ -16,9 +12,6 @@ var (
 	// onDisconnect receives global IPNService references when
 	// disconnecting.
 	onDisconnect = make(chan IPNService)
-
-	// onGoogleToken receives google ID tokens.
-	onGoogleToken = make(chan string)
 
 	// networkStates retains the most recent Android network update until the
 	// backend can process it. The channel is only a wake-up signal.
@@ -39,14 +32,4 @@ func OnAndroidNetworkChanged(ifname string, networkHandle int64, gateway, dnsCon
 		gateway:       gateway,
 		dnsConfig:     dnsConfig,
 	})
-}
-
-var android struct {
-	// mu protects all fields of this structure. However, once a
-	// non-nil jvm is returned from javaVM, all the other fields may
-	// be accessed unlocked.
-	mu sync.Mutex
-
-	// appCtx is the global Android App context.
-	appCtx AppContext
 }

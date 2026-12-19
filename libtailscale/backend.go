@@ -46,8 +46,7 @@ type App struct {
 	dataDir string
 
 	// passes along SAF file information for the taildrop manager
-	directFileRoot string
-	fileOps        *androidFileOps
+	fileOps *androidFileOps
 
 	// appCtx is a global reference to the com.tailscale.ipn.App instance.
 	appCtx AppContext
@@ -67,7 +66,7 @@ type App struct {
 	logger atomic.Pointer[logtail.Logger]
 }
 
-func start(dataDir, directFileRoot string, hwAttestationPref bool, appCtx AppContext) Application {
+func start(dataDir string, hwAttestationPref bool, appCtx AppContext) Application {
 	defer func() {
 		if p := recover(); p != nil {
 			log.Printf("panic in Start %s: %s", p, debug.Stack())
@@ -91,7 +90,7 @@ func start(dataDir, directFileRoot string, hwAttestationPref bool, appCtx AppCon
 		os.Setenv("HOME", dataDir)
 	}
 
-	return newApp(dataDir, directFileRoot, hwAttestationPref, appCtx)
+	return newApp(dataDir, hwAttestationPref, appCtx)
 }
 
 type backend struct {
@@ -215,7 +214,7 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 	// so never block the watcher and hand the loop only the latest state.
 	stateCh := make(chan ipn.State, 1)
 	go func() {
-		b.backend.WatchNotifications(context.Background(), ipn.NotifyInitialPrefs|ipn.NotifyInitialState|ipn.NotifyNoNetMap, func() {}, func(notify *ipn.Notify) bool {
+		b.backend.WatchNotifications(context.Background(), ipn.NotifyInitialState, func() {}, func(notify *ipn.Notify) bool {
 			if notify.State != nil {
 				sendLatest(stateCh, *notify.State)
 			}

@@ -29,12 +29,11 @@ const (
 	customLoginServerPrefKey = "customloginserver"
 )
 
-func newApp(dataDir, directFileRoot string, hardwareAttestationPref bool, appCtx AppContext) Application {
+func newApp(dataDir string, hardwareAttestationPref bool, appCtx AppContext) Application {
 	a := &App{
-		directFileRoot: directFileRoot,
-		dataDir:        dataDir,
-		appCtx:         appCtx,
-		fileOps:        newAndroidFileOps(nil),
+		dataDir: dataDir,
+		appCtx:  appCtx,
+		fileOps: newAndroidFileOps(nil),
 	}
 	a.ready.Add(2)
 
