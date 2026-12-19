@@ -44,8 +44,7 @@ class LoginActionsDataSourceImpl :
       authKey: String,
       completionHandler: (Result<Unit>) -> Unit,
   ) {
-    val prefs = Ipn.MaskedPrefs().apply { WantRunning = true }
-    login(scope, prefs, authKey, completionHandler)
+    login(scope, maskedPrefs = null, authKey, completionHandler)
   }
 
   override fun loginWithCustomControlURL(
@@ -72,42 +71,30 @@ class LoginActionsDataSourceImpl :
 
     val finalMaskedPrefs = maskedPrefs?.deepCopy() ?: Ipn.MaskedPrefs()
 
-    // Don't set WantRunning=true here. Setting it in editPrefs() triggers cc.Login(LoginDefault)
-    // in the Go backend on the existing control client; when the user taps "Log in," login() calls
-    // start(), which triggers resetControlClientLocked(), cancelling the existing control client
-    // and creating a new one. On a slow connection, the first control client's register is still
-    // in flight when it is canceled. Instead, set WantRunning=true on the Prefs returned by
-    // editPrefs() and pass
-    // it via start()'s UpdatePrefs, which resets the control client first.
+    // Don't set WantRunning=true in the masked prefs. Setting it in editPrefs() triggers
+    // cc.Login(LoginDefault) in the Go backend on the existing control client; start() then
+    // triggers resetControlClientLocked(), cancelling the existing control client and creating a
+    // new one. On a slow connection, the first control client's register is still in flight when
+    // it is canceled. editPrefsAndStart() sets WantRunning through start() instead, which resets
+    // the control client first.
     if (authKey != null) {
       finalMaskedPrefs.LoggedOut = false
     }
 
-    client.editPrefs(finalMaskedPrefs) { editResult ->
-      editResult
+    client.editPrefsAndStart(finalMaskedPrefs, authKey) { startResult ->
+      startResult
           .onFailure {
-            TSLog.e(tag, "editPrefs() failed: ${it.message}")
+            TSLog.e(tag, "Starting login failed: ${it.message}")
             completionHandler(Result.failure(it))
           }
-          .onSuccess { prefs ->
-            prefs.WantRunning = true
-            val options = Ipn.Options(UpdatePrefs = prefs, AuthKey = authKey)
-            client.start(options) { startResult ->
-              startResult
+          .onSuccess {
+            client.startLoginInteractive { loginResult ->
+              loginResult
                   .onFailure {
-                    TSLog.e(tag, "start() failed: ${it.message}")
+                    TSLog.e(tag, "startLoginInteractive() failed: ${it.message}")
                     completionHandler(Result.failure(it))
                   }
-                  .onSuccess {
-                    client.startLoginInteractive { loginResult ->
-                      loginResult
-                          .onFailure {
-                            TSLog.e(tag, "startLoginInteractive() failed: ${it.message}")
-                            completionHandler(Result.failure(it))
-                          }
-                          .onSuccess { completionHandler(Result.success(Unit)) }
-                    }
-                  }
+                  .onSuccess { completionHandler(Result.success(Unit)) }
             }
           }
     }

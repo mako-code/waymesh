@@ -25,6 +25,8 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.serializer
 import libtailscale.FilePart
@@ -67,9 +69,30 @@ class Client(
 ) {
   private val TAG = Client::class.simpleName
 
-  fun start(options: Ipn.Options, responseHandler: (Result<Unit>) -> Unit) {
-    val body = Json.encodeToString(options).toByteArray()
-    return post(Endpoint.START, body, responseHandler = responseHandler)
+  /**
+   * Applies [prefs], then restarts the backend with WantRunning set. Start replaces every pref
+   * except Persist, so this sends back the backend's own prefs JSON, which keeps the prefs the
+   * Kotlin model lacks.
+   */
+  fun editPrefsAndStart(
+      prefs: Ipn.MaskedPrefs,
+      authKey: String?,
+      responseHandler: (Result<Unit>) -> Unit,
+  ) {
+    val edit = Json.encodeToString(prefs).toByteArray()
+    patch<JsonObject>(Endpoint.PREFS, edit) { result ->
+      result
+          .onFailure { responseHandler(Result.failure(it)) }
+          .onSuccess { current ->
+            val running = JsonObject(current + ("WantRunning" to JsonPrimitive(true)))
+            val options = Ipn.Options(UpdatePrefs = running, AuthKey = authKey)
+            post(
+                Endpoint.START,
+                Json.encodeToString(options).toByteArray(),
+                responseHandler = responseHandler,
+            )
+          }
+    }
   }
 
   fun status(responseHandler: StatusResponseHandler) {

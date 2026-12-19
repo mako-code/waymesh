@@ -4,6 +4,7 @@
 package com.tailscale.ipn.ui.localapi
 
 import android.util.Log
+import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.IpnState
 import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.util.TSLog
@@ -11,15 +12,23 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.mockito.MockedStatic
 import org.mockito.Mockito
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 
@@ -94,6 +103,44 @@ class ClientTest {
     Client(this) { app }.ping(Tailcfg.Node(Addresses = addresses)) { response.complete(it) }
     withTimeout(5_000) { response.await() }
     path
+  }
+
+  @Test
+  fun loginStartKeepsPrefsTheAppDoesNotModel() = runBlocking {
+    val started = CompletableDeferred<JsonObject>()
+    val app = mock<libtailscale.Application>()
+    whenever(app.callLocalAPI(any(), any(), any(), anyOrNull())).thenAnswer {
+      val path = it.getArgument<String>(2)
+      val body = it.getArgument<libtailscale.InputStream?>(3)
+      val reply =
+          when (path) {
+            "/localapi/v0/prefs" ->
+                """{"ControlURL":"https://control.example","Hostname":"box","RunWebClient":true,"AdvertiseServices":["svc:web"],"WantRunning":false}"""
+            "/localapi/v0/start" -> {
+              val sent = generateSequence { body!!.read() }.reduce { a, b -> a + b }
+              started.complete(Json.parseToJsonElement(sent.decodeToString()).jsonObject)
+              ""
+            }
+            else -> error("unexpected $path")
+          }
+      mock<libtailscale.LocalAPIResponse> {
+        on { statusCode() } doReturn if (path.endsWith("start")) 204L else 200L
+        on { bodyBytes() } doReturn reply.toByteArray()
+      }
+    }
+    val response = CompletableDeferred<Result<Unit>>()
+
+    Client(this) { app }
+        .editPrefsAndStart(Ipn.MaskedPrefs(), "tskey-auth") { response.complete(it) }
+
+    assertTrue(withTimeout(5_000) { response.await() }.isSuccess)
+    val options = started.await()
+    assertEquals("tskey-auth", options["AuthKey"]?.jsonPrimitive?.content)
+    val prefs = options["UpdatePrefs"]!!.jsonObject
+    assertEquals("box", prefs["Hostname"]?.jsonPrimitive?.content)
+    assertEquals(true, prefs["RunWebClient"]?.jsonPrimitive?.boolean)
+    assertEquals("svc:web", prefs["AdvertiseServices"]?.jsonArray?.single()?.jsonPrimitive?.content)
+    assertEquals(true, prefs["WantRunning"]?.jsonPrimitive?.boolean)
   }
 
   @Test
