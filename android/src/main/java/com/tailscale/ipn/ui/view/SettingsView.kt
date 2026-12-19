@@ -61,7 +61,7 @@ fun SettingsView(
 ) {
   val handler = LocalUriHandler.current
   val context = androidx.compose.ui.platform.LocalContext.current
-  val failure = rememberWriteFailure()
+  val failure = rememberLaunchFailure()
   val toolbar = MaterialTheme.colorScheme.surface
   val colors =
       androidx.browser.customtabs.CustomTabColorSchemeParams.Builder()

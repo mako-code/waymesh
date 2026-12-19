@@ -71,6 +71,7 @@
     <string name="login_dns_issue">Android couldn’t resolve %1$s. Check your connection and any DNS filters, then try again.</string>
     <string name="login_start_failed">Couldn’t start login. Check your connection and try again.</string>
     <string name="login_timed_out">The login page took too long to open. Check your connection and try again.</string>
+    <string name="wm_launch_error">No app on this device can open this.</string>
     <string name="login_browser_unavailable">Couldn’t open the login page. Install or enable a browser in this Android profile and try again.</string>
     <string name="login_to_join_your_tailnet">Log in to join your tailnet and connect your devices.</string>
     <string name="give_permissions">Set up a VPN connection so you can start using Waymesh.</string>
