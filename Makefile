@@ -279,7 +279,8 @@ update-oss: ## Refresh the Tailscale engine and matching toolchain from the stab
 		grep -Eq '^[0-9a-f]{40}$$' "$$dir/go.toolchain.rev" || \
 			{ echo "tailscale.com $$version has no usable go.toolchain.rev" >&2; exit 1; }; \
 		./tool/go get "tailscale.com@$$version"; \
-		cmp -s "$$dir/go.toolchain.rev" go.toolchain.rev || cp "$$dir/go.toolchain.rev" go.toolchain.rev
+		cmp -s "$$dir/go.toolchain.rev" go.toolchain.rev || cp "$$dir/go.toolchain.rev" go.toolchain.rev; \
+		python3 scripts/update-toolchain-sums.py
 	./tool/go mod tidy
 
 # Get the commandline tools package, this provides (among other things) the sdkmanager binary.
