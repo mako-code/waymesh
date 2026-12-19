@@ -310,7 +310,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   private fun configIntent(): PendingIntent {
     return PendingIntent.getActivity(
         this,
-        0,
+        CONFIGURE_REQUEST_CODE,
         Intent(this, MainActivity::class.java),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
@@ -405,6 +405,8 @@ open class IPNService : VpnService(), libtailscale.IPNService {
     // Both JNI calls rendezvous with the same Go event loop. Keep them off
     // the UI thread and ordered across old and new Android service instances.
     private val nativeCommands = Dispatchers.IO.limitedParallelism(1)
+    // PendingIntent identity ignores Intent flags. Other MainActivity intents use their own codes.
+    private const val CONFIGURE_REQUEST_CODE = 5
     const val ACTION_PAUSE = "app.waymesh.android.PAUSE"
     const val AUTO_DEADLINE = "automaticDeadline"
     const val ACTION_START_VPN = "app.waymesh.android.START_VPN"

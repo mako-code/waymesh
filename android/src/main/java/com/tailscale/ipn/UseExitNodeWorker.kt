@@ -115,7 +115,7 @@ class UseExitNodeWorker(appContext: Context, workerParams: WorkerParameters) :
       val pendingIntent: PendingIntent =
           PendingIntent.getActivity(
               app,
-              1,
+              UninitializedApp.STATUS_EXIT_NODE_FAILURE_NOTIFICATION_ID,
               intent,
               PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
           )
