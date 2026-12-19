@@ -188,7 +188,7 @@ fun MainView(
                         ) {
                           Icon(
                               painterResource(id = it),
-                              contentDescription = null,
+                              contentDescription = stringResource(R.string.wm_health),
                               modifier = Modifier.size(16.dp),
                               tint = MaterialTheme.colorScheme.error,
                           )
@@ -475,7 +475,7 @@ private fun SettingsButton(action: () -> Unit) {
   IconButton(modifier = Modifier.size(24.dp), onClick = { action() }) {
     Icon(
         Icons.Outlined.Settings,
-        contentDescription = "Open settings",
+        contentDescription = stringResource(R.string.settings_title),
         tint = MaterialTheme.colorScheme.onSurfaceVariant,
     )
   }
@@ -568,7 +568,7 @@ fun ConnectView(
           Icon(
               modifier = Modifier.size(40.dp),
               imageVector = Icons.Outlined.Lock,
-              contentDescription = "Device requires authentication",
+              contentDescription = null,
           )
           Text(
               text = stringResource(id = R.string.machine_auth_required),
@@ -1038,7 +1038,7 @@ fun Search(
         // Leading Icon
         Icon(
             imageVector = Icons.Outlined.Search,
-            contentDescription = "Search",
+            contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 0.dp), // Optional start padding for alignment
         )

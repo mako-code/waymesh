@@ -249,7 +249,7 @@ private fun UserSwitcherScreen(
                       )
                     }
                     IconButton(onClick = { toggleHeaderMenu(!state.showHeaderMenu) }) {
-                      Icon(Icons.Default.MoreVert, "menu")
+                      Icon(Icons.Default.MoreVert, stringResource(R.string.more_options))
                     }
                   }
             },

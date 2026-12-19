@@ -221,7 +221,7 @@ private fun PeerDetailsScreen(
             IconButton(onClick = startPing) {
               Icon(
                   painter = painterResource(R.drawable.sensors_24),
-                  contentDescription = "Ping device",
+                  contentDescription = stringResource(R.string.ping),
               )
             }
 
