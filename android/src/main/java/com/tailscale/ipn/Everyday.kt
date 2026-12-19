@@ -151,10 +151,19 @@ internal object Everyday {
     changes.value = null
   }
 
-  fun config(key: String): ToolsConfig = runCatching {
-    json.decodeFromString<ToolsConfig>(prefs.getString("config:$key", null) ?: "{}")
-  }
-      .getOrDefault(ToolsConfig())
+  // Screens read these during composition on every revision. Decode each stored
+  // value once; the writers below replace the cached copy after saving. A reader
+  // that decoded before a write can only fill an empty slot, never replace it.
+  private val configs = java.util.concurrent.ConcurrentHashMap<String, ToolsConfig>()
+  private val events = java.util.concurrent.atomic.AtomicReference<List<HistoryItem>?>(null)
+
+  fun config(key: String): ToolsConfig =
+      configs[key]
+          ?: runCatching {
+                json.decodeFromString<ToolsConfig>(prefs.getString("config:$key", null) ?: "{}")
+              }
+              .getOrDefault(ToolsConfig())
+              .let { configs.putIfAbsent(key, it) ?: it }
 
   @Synchronized
   fun edit(key: String, change: (ToolsConfig) -> ToolsConfig) {
@@ -163,13 +172,17 @@ internal object Everyday {
       putString("config:$key", json.encodeToString(next))
       putBoolean("rules:$key", next.cellular || next.wifi)
     }
+    configs[key] = next
     revision.update { it + 1 }
   }
 
-  fun history() = runCatching {
-    json.decodeFromString<List<HistoryItem>>(prefs.getString("events", null) ?: "[]")
-  }
-      .getOrDefault(emptyList())
+  fun history(): List<HistoryItem> =
+      events.get()
+          ?: runCatching {
+                json.decodeFromString<List<HistoryItem>>(prefs.getString("events", null) ?: "[]")
+              }
+              .getOrDefault(emptyList())
+              .let { if (events.compareAndSet(null, it)) it else events.get() ?: it }
 
   fun logging() = prefs.getBoolean("history", false)
 
@@ -178,6 +191,7 @@ internal object Everyday {
     if (!logging()) return
     val items = addEvent(history(), HistoryItem(System.currentTimeMillis(), event))
     prefs.edit { putString("events", json.encodeToString(items)) }
+    events.set(items)
     revision.update { it + 1 }
   }
 
@@ -187,6 +201,7 @@ internal object Everyday {
       putBoolean("history", enabled)
       remove("events")
     }
+    events.set(emptyList())
     revision.update { it + 1 }
   }
 
