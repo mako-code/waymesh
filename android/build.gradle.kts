@@ -62,7 +62,12 @@ android {
     targetCompatibility = JavaVersion.VERSION_17
   }
 
-  lint { warningsAsErrors = true }
+  lint {
+    warningsAsErrors = true
+    // Dependabot proposes dependency updates. A new upstream release must not fail an
+    // unrelated build.
+    informational += "GradleDependency"
+  }
 
   buildFeatures {
     buildConfig = true
