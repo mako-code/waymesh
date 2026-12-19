@@ -51,7 +51,6 @@ import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
@@ -90,7 +89,6 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
 
   val dns = DnsConfig()
   private lateinit var connectivityManager: ConnectivityManager
-  private lateinit var mdmChangeReceiver: MDMSettingsChangedReceiver
   private lateinit var app: libtailscale.Application
   override val viewModelStore: ViewModelStore
     get() = appViewModelStore
@@ -127,9 +125,10 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
             getSystemService(Context.RESTRICTIONS_SERVICE) as RestrictionsManager,
         ),
     )
-    mdmChangeReceiver = MDMSettingsChangedReceiver()
-    val filter = IntentFilter(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED)
-    registerReceiver(mdmChangeReceiver, filter)
+    registerReceiver(
+        MDMSettingsChangedReceiver(),
+        IntentFilter(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
+    )
     createNotificationChannel(
         STATUS_CHANNEL_ID,
         getString(R.string.vpn_status),
@@ -162,15 +161,6 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     )
     // The widget is not redrawn while the process is dead, so it can still show a tunnel.
     WaymeshWidget.refresh(this)
-  }
-
-  override fun onTerminate() {
-    super.onTerminate()
-    Notifier.stop()
-    notificationManager.cancelAll()
-    applicationScope.cancel()
-    viewModelStore.clear()
-    unregisterReceiver(mdmChangeReceiver)
   }
 
   @Volatile private var isInitialized = false
@@ -515,11 +505,12 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     }
   }
 
-  private lateinit var keyStore: HardwareKeyStore
+  // Loading AndroidKeyStore is not free, and every attestation call needs it.
+  private val hardwareKeyStore by lazy { HardwareKeyStore() }
 
   private fun getKeyStore(): HardwareKeyStore {
     if (hardwareAttestationKeySupported()) {
-      return HardwareKeyStore()
+      return hardwareKeyStore
     } else {
       throw UnsupportedOperationException()
     }
