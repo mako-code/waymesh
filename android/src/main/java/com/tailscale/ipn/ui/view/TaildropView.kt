@@ -81,7 +81,7 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
           Text(stringResource(R.string.wm_share_error) + " " + stringResource(R.string.try_again))
         }
     else androidx.compose.material3.LinearProgressIndicator()
-    if (failed || (recent.isEmpty() && other.isEmpty())) return
+    return
   }
 
   // Automatically request focus when the composable is displayed
