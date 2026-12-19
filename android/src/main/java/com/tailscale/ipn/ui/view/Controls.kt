@@ -3,10 +3,13 @@
 
 package com.tailscale.ipn.ui.view
 
+import android.Manifest
 import android.content.Intent
 import android.net.TrafficStats
 import android.os.Build
 import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,10 +23,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailscale.ipn.*
 import com.tailscale.ipn.R
 import com.tailscale.ipn.mdm.MDMSettings
+import com.tailscale.ipn.places.hasPlacePermissions
+import com.tailscale.ipn.places.hasPreciseLocation
 import com.tailscale.ipn.ui.components.SettingsPage
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.notifier.Notifier
@@ -214,6 +220,20 @@ private fun NetworkRules(key: String) {
   val context = LocalContext.current
   val last by Everyday.lastRule.collectAsStateWithLifecycle()
   var setting by remember { mutableStateOf(false) }
+  // Network rules run in the background, where Android hides Wi-Fi names
+  // unless location is allowed all the time.
+  var canRead by remember { mutableStateOf(context.hasPlacePermissions()) }
+  var name by remember { mutableStateOf<String?>(null) }
+  LifecycleResumeEffect(setting) {
+    canRead = context.hasPlacePermissions()
+    if (setting) name = Everyday.currentWifi(context)
+    onPauseOrDispose {}
+  }
+  val permission =
+      rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        canRead = context.hasPlacePermissions()
+        name = Everyday.currentWifi(context)
+      }
   SectionLabel(R.string.tools_network)
   Panel {
     Hint(stringResource(R.string.tools_network_hint))
@@ -231,6 +251,8 @@ private fun NetworkRules(key: String) {
         )
       }
       Hint(stringResource(R.string.tools_wifi_hint))
+      if (config.exceptWifi.isNotBlank() && !canRead)
+          Hint(stringResource(R.string.tools_except_inactive))
     }
     last?.let { Hint(stringResource(R.string.tools_last, stringResource(eventText(it)))) }
   }
@@ -248,20 +270,38 @@ private fun NetworkRules(key: String) {
                 label = { Text(stringResource(R.string.tools_ssid)) },
             )
             Hint(stringResource(R.string.tools_wifi_hint))
-            val name = remember { Everyday.currentWifi(context) }
-            if (name != null) TextButton(onClick = { value = name }) { Text(name) }
-            else
+            name?.let { TextButton(onClick = { value = it }) { Text(it) } }
+            val precise = context.hasPreciseLocation()
+            if (!canRead)
                 TextButton(
                     onClick = {
-                      context.startActivity(
-                          Intent(
-                              android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                              ("package:" + context.packageName).toUri(),
-                          ),
-                      )
+                      when {
+                        !precise ->
+                            permission.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                ),
+                            )
+                        Build.VERSION.SDK_INT == 29 ->
+                            permission.launch(
+                                arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
+                            )
+                        else ->
+                            context.startActivity(
+                                Intent(
+                                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    ("package:" + context.packageName).toUri(),
+                                ),
+                            )
+                      }
                     },
                 ) {
-                  Text(stringResource(R.string.permissions))
+                  Text(
+                      stringResource(
+                          if (precise) R.string.places_background else R.string.places_precise,
+                      ),
+                  )
                 }
           }
         },

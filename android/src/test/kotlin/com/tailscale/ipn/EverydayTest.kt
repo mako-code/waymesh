@@ -8,6 +8,7 @@ import com.tailscale.ipn.ui.view.RecoveryStep
 import com.tailscale.ipn.ui.view.recoveryStep
 import com.tailscale.ipn.ui.viewModel.LoginStatus
 import com.tailscale.ipn.ui.viewModel.transferRows
+import kotlinx.serialization.descriptors.elementNames
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.*
@@ -79,7 +80,12 @@ class EverydayTest {
   fun wifiExceptionRequiresExactKnownName() {
     assertNull(networkAction(rules, false, true, "House", false))
     assertEquals(Event.WIFI, networkAction(rules, false, true, "house", false))
-    assertEquals(Event.WIFI, networkAction(rules, false, true, null, false))
+  }
+
+  @Test
+  fun unreadableWifiNameNeverConnectsWhileANetworkIsSkipped() {
+    assertNull(networkAction(rules, false, true, null, false))
+    assertEquals(Event.WIFI, networkAction(rules.copy(exceptWifi = ""), false, true, null, false))
   }
 
   @Test
@@ -98,7 +104,11 @@ class EverydayTest {
     assertEquals(50, items.size)
     assertEquals(100L, items.first().time)
     assertEquals(51L, items.last().time)
-    assertFalse(Json.encodeToString(items).contains("House"))
+    // A history entry must never gain room for a network name, host or address.
+    assertEquals(
+        setOf("time", "event"),
+        HistoryItem.serializer().descriptor.elementNames.toSet(),
+    )
   }
 
   @Test
