@@ -35,6 +35,8 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   @Volatile private var tunnelRequested = false
   private var loginTimeout: kotlinx.coroutines.Job? = null
   private var sessionEnd: kotlinx.coroutines.Job? = null
+  // close() must not stop a service that already has a newer start queued.
+  private var lastStartId = 0
 
   override fun id(): String {
     return randomID
@@ -69,6 +71,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    lastStartId = startId
     return when (intent?.action) {
       ACTION_PAUSE,
       ACTION_STOP_AT_PLACE -> {
@@ -143,7 +146,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
                       } ?: false
                   // A rapid retry may already have scheduled a fresh foreground start.
                   if (cancelled && app.awaitingBrowser.value) return@launch
-                  if (!active.value && !tunnelRequested) stopSelf()
+                  if (!active.value && !tunnelRequested) stopSelfResult(lastStartId)
                 }
         if (active.value) START_STICKY else START_NOT_STICKY
       }
@@ -230,7 +233,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
     // closed. A synthetic Stopping state can stick on a rapid stop/start
     // because the backend may already have the final requested value.
     detachTunnel()
-    stopSelf()
+    stopSelfResult(lastStartId)
   }
 
   private fun detachTunnel() {
