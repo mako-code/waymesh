@@ -196,12 +196,16 @@ internal class Places(private val context: Context) {
   }
 
   fun restore(done: (Boolean) -> Unit) {
-    val active = places.filter { it.enabled }
+    val rules = places
+    val active = rules.filter { it.enabled }
     if (active.isEmpty()) {
       prefs.edit { remove("failed") }
       done(true)
       return
     }
+    // Fences may have been missing, so the saved side can be wrong and would
+    // swallow the next real crossing. No initial event resyncs it.
+    if (rules.any { it.inside != null }) save(rules.map { it.copy(inside = null) })
     register(active) { ok ->
       // Registration and pause/forget can finish in either order. Never leave
       // a stale fence monitored or report failure for an already removed rule.
