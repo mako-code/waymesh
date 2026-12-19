@@ -347,11 +347,6 @@ private fun SettingsScreen(
               },
           )
 
-          if (!isTv) {
-            Lists.ItemDivider()
-            ListItemText(R.string.permissions, onClick = nav.onNavigateToPermissions)
-          }
-
           state.managedByOrganization?.let {
             Lists.ItemDivider()
             ListItemText(
@@ -361,6 +356,9 @@ private fun SettingsScreen(
           }
 
           Lists.SectionDivider()
+          ListItemText(R.string.wm_health, onClick = nav.health)
+
+          Lists.ItemDivider()
           ListItemText(R.string.bug_report, onClick = nav.onNavigateToBugReport)
 
           Lists.ItemDivider()
@@ -370,7 +368,6 @@ private fun SettingsScreen(
               onClick = nav.onNavigateToAbout,
           )
 
-          // TODO: put a heading for the debug section
           if (state.isDebugBuild) {
             Lists.SectionDivider()
             Lists.MutedHeader(text = stringResource(R.string.internal_debug_options))
