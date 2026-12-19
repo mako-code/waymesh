@@ -226,17 +226,17 @@
     <string name="resolvers">Resolvers</string>
     <string name="search_domains">Search domains</string>
     <string name="not_running">Not running</string>
-    <string name="tailscale_is_not_running_this_device_is_using_the_system_dns_resolver">Tailscale is not running. This device is using the system\'s DNS resolver.</string>
+    <string name="tailscale_is_not_running_this_device_is_using_the_system_dns_resolver">Waymesh is not running. This device is using the system\'s DNS resolver.</string>
     <string name="this_device_is_using_the_system_dns_resolver">This device is using the system DNS resolver.</string>
     <string name="not_using_tailscale_dns">Not using Tailscale DNS</string>
     <string name="allow_lan_access">Allow LAN access</string>
     <string name="cities_available">cities available</string>
 
     <!-- Strings for MDM Settings Manifest (app_restrictions.xml) -->
-    <string name="prevents_the_user_from_disconnecting_tailscale">Prevents the user from disconnecting Tailscale.</string>
+    <string name="prevents_the_user_from_disconnecting_tailscale">Prevents the user from disconnecting Waymesh.</string>
     <string name="force_enabled_connection_toggle">Force enabled connection toggle</string>
     <string name="exit_node_id">Exit node ID</string>
-    <string name="forces_the_tailscale_client_to_always_use_the_exit_node_with_the_given_id">Forces the Tailscale client to always use the exit node with the given ID.</string>
+    <string name="forces_the_tailscale_client_to_always_use_the_exit_node_with_the_given_id">Forces Waymesh to always use the exit node with the given ID.</string>
     <string name="managed_by_organization_name">Managed by - organization name</string>
     <string name="managed_by_caption">Managed by - caption</string>
     <string name="managed_by_url">Managed by - URL</string>
@@ -251,8 +251,8 @@
     <string name="hides_the_specified_categories_of_network_devices_from_the_devices_list_in_the_client">Hides the specified categories of network devices from the devices list in the client.</string>
     <string name="allow_lan_access_when_using_an_exit_node">Allow LAN access when using an exit node</string>
     <string name="enable_posture_checking">Enable posture checking</string>
-    <string name="device_serial_number">Serial number of the device that is running Tailscale</string>
-    <string name="device_serial_number_descr">Allows administrators to pass the serial number of the device to Tailscale client using MDM.</string>
+    <string name="device_serial_number">Serial number of the device that is running Waymesh</string>
+    <string name="device_serial_number_descr">Allows administrators to pass the serial number of the device to Waymesh using MDM.</string>
     <string name="use_tailscale_dns_settings">Use Tailscale DNS settings</string>
     <string name="use_tailscale_subnets">Use Tailscale subnets</string>
     <string name="allow_incoming_connections">Allow incoming connections</string>
@@ -343,17 +343,17 @@
     <string name="request_timed_out_make_sure_that_is_online">Request timed out. Make sure that \'%1$s\' is online.</string>
     <string name="split_tunneling">App split tunneling</string>
     <string name="your_current_selection_will_be_cleared">Your current selection will be cleared.</string>
-    <string name="filter_apps_allowed_to_access_tailscale">Filter what apps are allowed to access Tailscale.</string>
-    <string name="selected_apps_will_access_the_internet_directly_without_using_tailscale">Apps you select will access the internet without using Tailscale.</string>
-    <string name="selected_apps_will_access_tailscale">Only apps you select will be allowed to access Tailscale.</string>
+    <string name="filter_apps_allowed_to_access_tailscale">Filter what apps are allowed to use Waymesh.</string>
+    <string name="selected_apps_will_access_the_internet_directly_without_using_tailscale">Apps you select will access the internet without using Waymesh.</string>
+    <string name="selected_apps_will_access_tailscale">Only apps you select will be allowed to use Waymesh.</string>
     <string name="count_excluded_apps">Excluded apps (%1$s)</string>
     <string name="count_included_apps">Included apps (%1$s)</string>
-    <string name="certain_apps_are_not_routed_via_tailscale">Certain apps are not routed via Tailscale on this device. This setting is managed by your organization and cannot be changed by you. For more information, contact your network administrator.</string>
-    <string name="only_specific_apps_are_routed_via_tailscale">Only specific apps are routed via Tailscale on this device. This setting is managed by your organization and cannot be changed by you. For more information, contact your network administrator.</string>
+    <string name="certain_apps_are_not_routed_via_tailscale">Certain apps are not routed via Waymesh on this device. This setting is managed by your organization and cannot be changed by you. For more information, contact your network administrator.</string>
+    <string name="only_specific_apps_are_routed_via_tailscale">Only specific apps are routed via Waymesh on this device. This setting is managed by your organization and cannot be changed by you. For more information, contact your network administrator.</string>
     <string name="switch_to_select_to_include">Switch to including</string>
     <string name="switch_to_select_to_exclude">Switch to excluding</string>
-    <string name="specifies_a_list_of_apps_that_will_be_excluded_from_tailscale_routes_and_dns_even_when_tailscale_is_running_all_other_apps_will_use_tailscale">Specifies a list of apps that will be excluded from Tailscale routes and DNS even when Tailscale is running. All other apps will use Tailscale.</string>
-    <string name="specifies_a_list_of_apps_that_will_always_use_tailscale_routes_and_dns_when_tailscale_is_running_all_other_apps_won_t_use_tailscale_if_this_value_is_non_empty">Specifies a list of apps that will always use Tailscale routes and DNS when Tailscale is running. All other apps won\'t use Tailscale if this value is non-empty.</string>
+    <string name="specifies_a_list_of_apps_that_will_be_excluded_from_tailscale_routes_and_dns_even_when_tailscale_is_running_all_other_apps_will_use_tailscale">Specifies a list of apps that will be excluded from Waymesh routes and DNS even when Waymesh is running. All other apps will use Waymesh.</string>
+    <string name="specifies_a_list_of_apps_that_will_always_use_tailscale_routes_and_dns_when_tailscale_is_running_all_other_apps_won_t_use_tailscale_if_this_value_is_non_empty">Specifies a list of apps that will always use Waymesh routes and DNS when Waymesh is running. All other apps won\'t use Waymesh if this value is non-empty.</string>
     <string name="included_packages">Included packages</string>
     <string name="excluded_packages">Excluded packages</string>
 
@@ -363,7 +363,7 @@
     <string name="mullvad_info_title">Mullvad VPN is not configured</string>
     <string name="the_mullvad_vpn_logo">The Mullvad VPN logo</string>
     <string name="no_issues_found">No issues found</string>
-    <string name="tailscale_is_operating_normally">Tailscale is operating normally.</string>
+    <string name="tailscale_is_operating_normally">Waymesh is operating normally.</string>
 
     <!-- Strings for the multiple VPNs dialog -->
     <string name="vpn_permission_denied">VPN permission denied</string>
