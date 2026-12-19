@@ -79,4 +79,19 @@ class PlaceRulesTest {
     assertEquals(343_500.0, metresBetween(48.8566, 2.3522, 51.5074, -0.1278), 1_500.0)
     assertEquals(0.0, metresBetween(10.0, 20.0, 10.0, 20.0), 0.0)
   }
+
+  @Test
+  fun storedRulesFromANewerVersionStillLoad() {
+    val raw =
+        """[{"id":"home","name":"Home","lat":0.0,"lon":0.0,"radius":250,""" +
+            """"arrival":"DISCONNECT","departure":"CONNECT","schedule":"weekdays"}]"""
+    assertEquals(listOf(home), decodePlaces(raw))
+    assertEquals(emptyList<Place>(), decodePlaces(null))
+  }
+
+  @Test
+  fun unreadableRulesAreNotMistakenForAnEmptyList() {
+    assertNull(decodePlaces("""[{"id":"home","arrival":"SNOOZE"}]"""))
+    assertNull(decodePlaces("not json"))
+  }
 }

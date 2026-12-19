@@ -101,6 +101,14 @@ internal fun List<Place>.crossing(ids: Set<String>, entered: Boolean): Crossing?
   return if (changed) Crossing(updated, action) else null
 }
 
+private val placesJson = Json { ignoreUnknownKeys = true }
+
+// Null means stored rules exist but this version cannot read them. Saving over
+// them would discard every rule, for example after a downgrade.
+internal fun decodePlaces(raw: String?): List<Place>? =
+    if (raw == null) emptyList()
+    else runCatching { placesJson.decodeFromString<List<Place>>(raw) }.getOrNull()
+
 internal fun Context.hasPreciseLocation() =
     checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
@@ -120,11 +128,10 @@ internal class Places(private val context: Context) {
         GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) ==
             ConnectionResult.SUCCESS
 
+  private fun stored() = decodePlaces(prefs.getString("rules", null))
+
   val places: List<Place>
-    get() = runCatching {
-      Json.decodeFromString<List<Place>>(prefs.getString("rules", null) ?: "[]")
-    }
-        .getOrDefault(emptyList())
+    get() = stored().orEmpty()
 
   var registrationError: Int? = null
 
@@ -135,8 +142,10 @@ internal class Places(private val context: Context) {
     if (!failed && places.any { it.enabled }) prefs.edit { putBoolean("failed", true) }
   }
 
-  private fun save(items: List<Place>) {
-    prefs.edit { putString("rules", Json.encodeToString(items)) }
+  private fun save(items: List<Place>): Boolean {
+    if (stored() == null) return false
+    prefs.edit { putString("rules", placesJson.encodeToString(items)) }
+    return true
   }
 
   fun disable(id: String, delete: Boolean) {
@@ -169,18 +178,20 @@ internal class Places(private val context: Context) {
     register(listOf(place)) { ok ->
       if (ok) {
         val current = places
-        if (context.hasPlacePermissions() && current.canEnable(place, replaceId)) {
-          save(
-              if (replaceId == null) current + place
-              else current.map { if (it.id == replaceId) place else it },
-          )
+        if (
+            context.hasPlacePermissions() &&
+                current.canEnable(place, replaceId) &&
+                save(
+                    if (replaceId == null) current + place
+                    else current.map { if (it.id == replaceId) place else it },
+                )
+        ) {
+          done(true)
         } else {
           if (current.none { it.id == place.id && it.enabled }) unregister(listOf(place.id))
           done(false)
-          return@register
         }
-      }
-      done(ok)
+      } else done(false)
     }
   }
 
