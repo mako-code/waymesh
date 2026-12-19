@@ -30,6 +30,8 @@ Short idle samples do not establish battery endurance. Real geofence crossings, 
 
 12 December 2026 · ARM64 · Android 17 · [Current risks and next checks](../ROADMAP.md)
 
+The sections below describe preview builds. Later builds changed some of the tested screens. Appearance now offers three palettes, and Coral has been retired.
+
 ## Appearance and Solstice · 13 December 2026
 
 On Android 17 ARM64, the emulator displayed all seven choices in light and dark on the Appearance and signed-out globe screens. The previous device palette setting survived an update. Coral and dark mode persisted through a second APK replacement. In Solstice, turning motion off kept snow still. Snowfall could also be switched off independently. The final pass restored the original device palette and dark mode. No physical phone was used.

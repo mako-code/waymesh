@@ -1,6 +1,6 @@
 # Waymesh feature priorities
 
-13 December 2026 · Android development preview · [Current release work](../ROADMAP.md)
+13 December 2026 · Written for the development preview before 1.0.0 · [Current release work](../ROADMAP.md)
 
 Estimates cover one Android developer implementing a first version, unit tests and focused phone checks. Allow extra time for multi-day battery measurements, device-specific failures and any changes to the underlying network engine. Ranking weighs everyday usefulness, recovery from lost connectivity, implementation risk and ongoing battery cost.
 
