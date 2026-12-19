@@ -160,6 +160,8 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
         getString(R.string.key_expiry_channel_description),
         NotificationManagerCompat.IMPORTANCE_DEFAULT,
     )
+    // The widget is not redrawn while the process is dead, so it can still show a tunnel.
+    WaymeshWidget.refresh(this)
   }
 
   override fun onTerminate() {
@@ -624,7 +626,10 @@ open class UninitializedApp : Application() {
 
     @Volatile lateinit var appViewModel: AppViewModel
 
-    private fun activeTunnel() = ::appViewModel.isInitialized && appViewModel.vpnActive.value
+    // A tunnel runs only in a process that App.get() has initialized.
+    private fun backendStarted() = ::appViewModel.isInitialized
+
+    private fun activeTunnel() = backendStarted() && appViewModel.vpnActive.value
 
     @JvmStatic
     fun get(): UninitializedApp {
@@ -730,6 +735,9 @@ open class UninitializedApp : Application() {
   }
 
   fun stopVPN() {
+    // A widget or notification left over from a dead process offers Disconnect. With nothing to
+    // stop, holding automation would silently disable the user's rules.
+    if (!backendStarted()) return
     Everyday.holdAutomation(true)
     val intent = Intent(this, IPNService::class.java).apply { action = IPNService.ACTION_STOP_VPN }
     try {
