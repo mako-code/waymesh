@@ -7,11 +7,15 @@ import android.content.Context
 import com.tailscale.ipn.UninitializedApp
 import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Ipn
+import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.util.TaildropUsageTracker
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 data class TaildropPeers(
@@ -41,6 +45,12 @@ interface TaildropDataSource {
   fun startVPN()
 }
 
+// Endpoint, DERP and similar updates arrive often and do not change who can receive files.
+internal fun Flow<Netmap.NetworkMap?>.fileTargetChanges(): Flow<Map<String, Boolean?>?> {
+  val targets = map { netmap -> netmap?.Peers?.associate { it.StableID to it.Online } }
+  return targets.distinctUntilChanged()
+}
+
 class TaildropDataSourceImpl(
     override val requestedTransfers: StateFlow<List<Ipn.OutgoingFile>>,
     context: Context,
@@ -48,7 +58,7 @@ class TaildropDataSourceImpl(
 ) : TaildropDataSource {
   private val appContext = context.applicationContext
 
-  override val peerChanges = Notifier.netmap
+  override val peerChanges = Notifier.netmap.fileTargetChanges()
   override val state = Notifier.state
   override val outgoingFiles = Notifier.outgoingFiles
 

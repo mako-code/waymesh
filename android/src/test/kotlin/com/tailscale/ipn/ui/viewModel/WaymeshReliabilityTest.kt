@@ -11,6 +11,8 @@ import com.tailscale.ipn.ui.model.*
 import com.tailscale.ipn.util.readPreview
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -189,6 +191,90 @@ class WaymeshReliabilityTest {
       vm.viewModelScope.cancel()
       Dispatchers.resetMain()
     }
+  }
+
+  @Test
+  fun reloadKeepsShownPeersWithoutProgressOrErrors() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    val requests = mutableListOf<(Result<TaildropPeers>) -> Unit>()
+    val source =
+        object : TaildropDataSource {
+          override val peerChanges = MutableStateFlow(0)
+          override val requestedTransfers = MutableStateFlow<List<Ipn.OutgoingFile>>(emptyList())
+          override val outgoingFiles = MutableStateFlow<List<Ipn.OutgoingFile>?>(null)
+          override val state = MutableStateFlow(Ipn.State.Running)
+
+          override fun loadPeers(
+              scope: CoroutineScope,
+              completionHandler: (Result<TaildropPeers>) -> Unit,
+          ) {
+            requests += completionHandler
+          }
+
+          override fun sendFiles(
+              peer: Tailcfg.Node,
+              files: List<Ipn.OutgoingFile>,
+              completionHandler: (String, Result<String>) -> Unit,
+          ) = error("Unexpected transfer")
+
+          override fun startVPN() = error("Unexpected restart")
+        }
+    val phone = Tailcfg.Node(StableID = "phone", Online = true)
+    val laptop = Tailcfg.Node(StableID = "laptop", Online = false)
+    val vm = TaildropViewModel(source)
+    val job = backgroundScope.launch { vm.discover() }
+    try {
+      runCurrent()
+      assertTrue(vm.loading.value)
+      requests[0](Result.success(TaildropPeers(listOf(phone), listOf(laptop))))
+      runCurrent()
+      assertFalse(vm.loading.value)
+
+      source.peerChanges.value++
+      runCurrent()
+      assertFalse(vm.loading.value)
+      requests[1](Result.failure(Exception("backend busy")))
+      runCurrent()
+      assertFalse(vm.loadFailed.value)
+      assertEquals(listOf(phone), vm.recentPeers.value)
+      assertEquals(listOf(laptop), vm.otherPeers.value)
+
+      source.state.value = Ipn.State.Stopped
+      runCurrent()
+      source.state.value = Ipn.State.Running
+      runCurrent()
+      assertTrue(vm.loading.value)
+      requests[2](Result.failure(Exception("backend busy")))
+      runCurrent()
+      assertTrue(vm.loadFailed.value)
+    } finally {
+      job.cancel()
+      vm.viewModelScope.cancel()
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
+  fun shareTargetsReloadOnlyWhenPeersOrPresenceChange() = runTest {
+    val phone = Tailcfg.Node(ID = 2, StableID = "phone", Online = true)
+    val map =
+        Netmap.NetworkMap(
+            SelfNode = Tailcfg.Node(StableID = "self"),
+            Peers = listOf(phone),
+            Domain = "example.ts.net",
+            UserProfiles = emptyMap(),
+            TKAEnabled = false,
+        )
+    val changes =
+        flowOf(
+                map,
+                map.copy(Peers = listOf(phone.copy(Endpoints = listOf("[::1]:41641")))),
+                map.copy(Peers = listOf(phone.copy(Online = false))),
+                map.copy(Peers = listOf(phone.copy(Online = false), Tailcfg.Node(StableID = "pc"))),
+            )
+            .fileTargetChanges()
+            .toList()
+    assertEquals(3, changes.size)
   }
 
   @Test

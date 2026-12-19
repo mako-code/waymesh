@@ -25,32 +25,26 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.serializer
 import libtailscale.FilePart
 
 private object Endpoint {
-  const val DEBUG = "debug"
-  const val DEBUG_LOG = "debug-log"
   const val BUG_REPORT = "bugreport"
   const val DNS_CONFIG = "dns-config"
   const val PREFS = "prefs"
   const val FILE_TARGETS = "file-targets"
-  const val UPLOAD_METRICS = "upload-client-metrics"
   const val START = "start"
   const val LOGIN_INTERACTIVE = "login-interactive"
-  const val RESET_AUTH = "reset-auth"
   const val LOGOUT = "logout"
   const val PROFILES = "profiles/"
   const val PROFILES_CURRENT = "profiles/current"
   const val STATUS = "status"
   const val TKA_STATUS = "tka/status"
-  const val TKA_SIGN = "tka/sign"
-  const val TKA_VERIFY_DEEP_LINK = "tka/verify-deeplink"
   const val PING = "ping"
-  const val FILES = "files"
   const val FILE_PUT = "file-put"
-  const val TAILFS_SERVER_ADDRESS = "tailfs/fileserver-address"
   const val ENABLE_EXIT_NODE = "set-use-exit-node-enabled"
   const val FAVORITES = "pins"
 }
@@ -75,9 +69,30 @@ class Client(
 ) {
   private val TAG = Client::class.simpleName
 
-  fun start(options: Ipn.Options, responseHandler: (Result<Unit>) -> Unit) {
-    val body = Json.encodeToString(options).toByteArray()
-    return post(Endpoint.START, body, responseHandler = responseHandler)
+  /**
+   * Applies [prefs], then restarts the backend with WantRunning set. Start replaces every pref
+   * except Persist, so this sends back the backend's own prefs JSON, which keeps the prefs the
+   * Kotlin model lacks.
+   */
+  fun editPrefsAndStart(
+      prefs: Ipn.MaskedPrefs,
+      authKey: String?,
+      responseHandler: (Result<Unit>) -> Unit,
+  ) {
+    val edit = Json.encodeToString(prefs).toByteArray()
+    patch<JsonObject>(Endpoint.PREFS, edit) { result ->
+      result
+          .onFailure { responseHandler(Result.failure(it)) }
+          .onSuccess { current ->
+            val running = JsonObject(current + ("WantRunning" to JsonPrimitive(true)))
+            val options = Ipn.Options(UpdatePrefs = running, AuthKey = authKey)
+            post(
+                Endpoint.START,
+                Json.encodeToString(options).toByteArray(),
+                responseHandler = responseHandler,
+            )
+          }
+    }
   }
 
   fun status(responseHandler: StatusResponseHandler) {
@@ -179,7 +194,8 @@ class Client(
     try {
       files.forEach { file ->
         val stream =
-            context.contentResolver.openInputStream(file.uri)
+            file.inlineShare?.encoded()?.inputStream()
+                ?: context.contentResolver.openInputStream(file.uri)
                 ?: throw Exception("Error opening file stream")
 
         val part = FilePart()
@@ -189,7 +205,7 @@ class Client(
         parts.add(part)
       }
     } catch (e: Exception) {
-      parts.forEach { it.body.close() }
+      FileParts(parts).close()
       TSLog.e(TAG, "Error creating file upload body: $e")
       responseHandler(Result.failure(e))
       return
@@ -339,6 +355,7 @@ private class Request<T>(
   @OptIn(ExperimentalSerializationApi::class)
   fun execute() {
     scope.launch(Dispatchers.IO) {
+      var status: Long? = null
       try {
         val app = appProvider()
         val resp =
@@ -385,6 +402,7 @@ private class Request<T>(
                   }
             }
         if (resp.statusCode() >= 400) {
+          status = resp.statusCode()
           throw Exception(
               "Request failed with status ${resp.statusCode()}: ${respData.toString(Charset.defaultCharset())}",
           )
@@ -392,8 +410,13 @@ private class Request<T>(
         // The response handler will invoked internally by the request parser
         scope.launch { responseHandler(response) }
       } catch (e: Exception) {
-        TSLog.e(TAG, "Local API $method failed: ${e.javaClass.simpleName}")
+        // Query strings can carry peer addresses, so name only the endpoint.
+        val reason = status?.let { "HTTP $it" } ?: e.toString()
+        TSLog.e(TAG, "Local API $method ${fullPath.substringBefore('?')} failed: $reason")
         scope.launch { responseHandler(Result.failure(e)) }
+      } finally {
+        // Go reads each part to EOF but never closes it.
+        parts?.close()
       }
     }
   }
@@ -407,4 +430,6 @@ class FileParts(private val parts: List<FilePart>) : libtailscale.FileParts {
   override fun len(): Int {
     return parts.size
   }
+
+  fun close() = parts.forEach { runCatching { it.body.close() } }
 }

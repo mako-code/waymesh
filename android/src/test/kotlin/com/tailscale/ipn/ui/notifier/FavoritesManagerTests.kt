@@ -302,6 +302,38 @@ class FavoritesManagerTest {
   }
 
   @Test
+  fun loadKeepsRetryingWhileConnected() = runTest {
+    val state = MutableStateFlow(Ipn.State.Running)
+    val manager =
+        FavoritesManager(
+            ipnStateFlow = state,
+            netmapFlow = netmap,
+            scope = backgroundScope,
+            dispatcher = StandardTestDispatcher(testScheduler),
+            retryDelay = 2000.milliseconds,
+        )
+    runCurrent()
+    repeat(4) {
+      loads.removeFirst()(Result.failure(Exception("backend not ready")))
+      runCurrent()
+      advanceTimeBy(60_000.milliseconds)
+      runCurrent()
+    }
+    loads.removeFirst()(Result.success(favorites("A")))
+    runCurrent()
+    assertEquals(favorites("A"), manager.favorites.value)
+
+    netmap.value = networkMap.copy(SelfNode = Tailcfg.Node(StableID = "other"))
+    runCurrent()
+    state.value = Ipn.State.Stopped
+    loads.removeFirst()(Result.failure(Exception("backend not ready")))
+    runCurrent()
+    advanceTimeBy(60_000.milliseconds)
+    runCurrent()
+    assertTrue(loads.isEmpty())
+  }
+
+  @Test
   fun resetPreventsOldLoadRetryFromStarting() = runTest {
     val manager = createManager()
     netmap.value = null

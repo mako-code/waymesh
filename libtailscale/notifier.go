@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"log"
 	"runtime/debug"
+	"time"
 
 	"tailscale.com/ipn"
 )
@@ -22,8 +23,25 @@ func (app *App) WatchNotifications(mask int, cb NotificationCallback) Notificati
 
 	ctx, cancel := context.WithCancel(context.Background())
 
+	go func() {
+		// The watch ends when a suspended session cannot be resumed. Start a
+		// new one, which begins with a full snapshot, until Stop is called.
+		for {
+			app.watchNotifications(ctx, opts, cb)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+				log.Printf("WatchNotifications: watch ended; restarting")
+			}
+		}
+	}()
+	return &notificationManager{cancel}
+}
+
+func (app *App) watchNotifications(ctx context.Context, opts ipn.NotifyWatchOpt, cb NotificationCallback) {
 	var sessionID string
-	go app.backend.WatchNotifications(ctx, opts, func() {}, func(notify *ipn.Notify) bool {
+	app.backend.WatchNotifications(ctx, opts, func() {}, func(notify *ipn.Notify) bool {
 		defer func() {
 			if p := recover(); p != nil {
 				log.Printf("panic in WatchNotifications %s: %s", p, debug.Stack())
@@ -61,7 +79,6 @@ func (app *App) WatchNotifications(mask int, cb NotificationCallback) Notificati
 		}
 		return true
 	})
-	return &notificationManager{cancel}
 }
 
 type notificationManager struct {

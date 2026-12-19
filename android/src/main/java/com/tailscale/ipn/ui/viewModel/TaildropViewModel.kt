@@ -68,9 +68,11 @@ class TaildropViewModel(
   private val _showDialog = MutableStateFlow<ErrorDialogType?>(null)
   val showDialog: StateFlow<ErrorDialogType?> = _showDialog.asStateFlow()
 
+  // Both describe only the first load. Later reloads keep the shown lists, even on failure.
   val loadFailed = MutableStateFlow(false)
   val loading = MutableStateFlow(true)
   private val retry = MutableStateFlow(0)
+  private var loaded = false
 
   fun retryDiscovery() {
     retry.value++
@@ -82,11 +84,15 @@ class TaildropViewModel(
     combine(state, dataSource.peerChanges, retry) { state, _, _ -> state }
         .collectLatest { state ->
           if (state != Ipn.State.Running) {
+            loaded = false
             _recentPeers.value = emptyList()
             _otherPeers.value = emptyList()
             return@collectLatest
           }
-          loading.value = true
+          if (!loaded) {
+            loading.value = true
+            loadFailed.value = false
+          }
           val result =
               kotlinx.coroutines.suspendCancellableCoroutine<
                   Result<com.tailscale.ipn.ui.dataSource.TaildropPeers>,
@@ -95,9 +101,12 @@ class TaildropViewModel(
                   cont.resumeWith(Result.success(it))
                 }
               }
-          loadFailed.value = result.isFailure
-          _recentPeers.value = result.getOrNull()?.recent.orEmpty()
-          _otherPeers.value = result.getOrNull()?.other.orEmpty()
+          result.onSuccess {
+            loaded = true
+            _recentPeers.value = it.recent
+            _otherPeers.value = it.other
+          }
+          loadFailed.value = !loaded
           loading.value = false
         }
   }

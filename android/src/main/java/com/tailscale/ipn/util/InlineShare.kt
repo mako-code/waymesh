@@ -3,8 +3,6 @@
 
 package com.tailscale.ipn.util
 
-import android.content.Context
-import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.serialization.Serializable
@@ -56,13 +54,6 @@ data class InlineShare(
 
     fun suggestedFilename(kind: Kind, content: String): String =
         "${md5Hex(content)}.${kind.extension}"
-
-    fun writeToCache(context: Context, kind: Kind, content: String): File {
-      val share = InlineShare(kind, content)
-      val file = File(context.cacheDir, suggestedFilename(kind, content))
-      file.writeBytes(share.encoded())
-      return file
-    }
 
     private fun md5Hex(input: String): String {
       val digest = MessageDigest.getInstance("MD5").digest(input.toByteArray(Charsets.UTF_8))
