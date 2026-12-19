@@ -319,16 +319,16 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   private fun allowApp(b: Builder, name: String) {
     try {
       b.addAllowedApplication(name)
-    } catch (e: PackageManager.NameNotFoundException) {
-      TSLog.e(TAG, "Failed to add allowed application: $e")
+    } catch (_: PackageManager.NameNotFoundException) {
+      TSLog.e(TAG, "Failed to add an allowed application that is not installed")
     }
   }
 
   private fun disallowApp(b: Builder, name: String) {
     try {
       b.addDisallowedApplication(name)
-    } catch (e: PackageManager.NameNotFoundException) {
-      TSLog.e(TAG, "Failed to add disallowed application: $e")
+    } catch (_: PackageManager.NameNotFoundException) {
+      TSLog.e(TAG, "Failed to add a disallowed application that is not installed")
     }
   }
 
@@ -375,7 +375,8 @@ open class IPNService : VpnService(), libtailscale.IPNService {
       // via Tailscale
       packagesList = UninitializedApp.get().selectedPackageNames()
       allowPackages = UninitializedApp.get().allowSelectedPackages()
-      TSLog.d(TAG, "Application packages were set by user: $packagesList")
+      // Which apps the user routes is private, and these logs can be uploaded.
+      TSLog.d(TAG, "Application packages were set by user: ${packagesList.size} selected")
     }
 
     packagesList =
@@ -387,15 +388,11 @@ open class IPNService : VpnService(), libtailscale.IPNService {
         )
 
     if (allowPackages) {
-      for (packageName in packagesList) {
-        TSLog.d(TAG, "Including app: $packageName")
-        allowApp(b, packageName)
-      }
+      TSLog.d(TAG, "Including ${packagesList.size} apps")
+      for (packageName in packagesList) allowApp(b, packageName)
     } else {
-      for (packageName in packagesList) {
-        TSLog.d(TAG, "Disallowing app: $packageName")
-        disallowApp(b, packageName)
-      }
+      TSLog.d(TAG, "Disallowing ${packagesList.size} apps")
+      for (packageName in packagesList) disallowApp(b, packageName)
     }
 
     return VPNServiceBuilder(b)
