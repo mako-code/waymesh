@@ -39,7 +39,7 @@
     <string name="acknowledgements">Waymesh license</string>
     <string name="privacy_policy">Waymesh privacy</string>
     <string name="terms_of_service">Tailscale terms of service</string>
-    <string name="about_view_footnotes">Waymesh is an independent Android client for Tailscale. It is not affiliated with or endorsed by Tailscale Inc.\n\nWireGuard is a registered trademark of Jason A. Donenfeld.\n\n© Tailscale Inc. All rights reserved.\nTailscale is a registered trademark of Tailscale Inc.</string>
+    <string name="about_view_footnotes">Waymesh is an independent Android client for Tailscale. It is not affiliated with or endorsed by Tailscale Inc.\n\nWireGuard is a registered trademark of Jason A. Donenfeld.\n\n© Waymesh contributors. Portions © Tailscale Inc. &amp; AUTHORS, used under the BSD 3-Clause License.\nTailscale is a registered trademark of Tailscale Inc.</string>
     <string name="managed_by">Managed by</string>
 
     <!-- Strings for the bug reporting screen -->
