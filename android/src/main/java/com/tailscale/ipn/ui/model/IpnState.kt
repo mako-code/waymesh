@@ -8,14 +8,6 @@ import kotlinx.serialization.Serializable
 
 class IpnState {
   @Serializable
-  data class PeerStatusLite(
-      val RxBytes: Long,
-      val TxBytes: Long,
-      val LastHandshake: String,
-      val NodeKey: String,
-  )
-
-  @Serializable
   data class PeerStatus(
       val ID: StableNodeID = "",
       val NodeID: NodeID = 0,

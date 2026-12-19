@@ -5,7 +5,6 @@ package com.tailscale.ipn.ui.notifier
 
 import com.tailscale.ipn.App
 import com.tailscale.ipn.BuildConfig
-import com.tailscale.ipn.ui.model.Empty
 import com.tailscale.ipn.ui.model.Health
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.Ipn.Notify
@@ -30,9 +29,6 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
-
-// When set to true, the Notifier will inject fake health warnings for testing purposes
-val INJECT_FAKE_HEALTH_WARNINGS = false
 
 internal fun Notify.hasNetworkMapChanges(): Boolean =
     InitialStatus != null ||
@@ -148,14 +144,9 @@ data class SelfNodeUpdate(
     val stableID: StableNodeID?,
 )
 
-// Notifier is a wrapper around the IPN Bus notifier.  It provides a way to watch
-// for changes in various parts of the Tailscale engine.  You will typically only use
-// a single Notifier per instance of your application which lasts for the lifetime of
-// the process.
-//
-// The primary entry point here is watchIPNBus which will start a watcher on the IPN bus
-// and return you the session Id.  When you are done with your watcher, you must call
-// unwatchIPNBus with the sessionId.
+// Notifier watches the IPN bus and publishes the engine's state as flows. The app
+// runs one watcher for the lifetime of the process: start() begins watching the
+// current backend and stop() ends it.
 object Notifier {
   private val TAG = Notifier::class.simpleName
   private val decoder = Json { ignoreUnknownKeys = true }
@@ -166,16 +157,12 @@ object Notifier {
   private val _netmap = MutableStateFlow<Netmap.NetworkMap?>(null)
   val netmap: StateFlow<Netmap.NetworkMap?> = _netmap
   val prefs: StateFlow<Ipn.Prefs?> = MutableStateFlow(null)
-  val engineStatus: StateFlow<Ipn.EngineStatus?> = MutableStateFlow(null)
-  val tailFSShares: StateFlow<Map<String, String>?> = MutableStateFlow(null)
   internal val browseToURL = MutableStateFlow<String?>(null)
-  val version: StateFlow<String?> = MutableStateFlow(null)
   val health: StateFlow<Health.State?> = MutableStateFlow(null)
 
   // Taildrop-specific State
   val outgoingFiles: StateFlow<List<Ipn.OutgoingFile>?> = MutableStateFlow(null)
   val incomingFiles: StateFlow<List<Ipn.PartialFile>?> = MutableStateFlow(null)
-  val filesWaiting: StateFlow<Empty.Message?> = MutableStateFlow(null)
 
   // Seeded from disk so pending shares survive process death, e.g. if the app is killed
   // in the background before the user acts on a share that couldn't be surfaced as a
@@ -231,7 +218,6 @@ object Notifier {
                   NotifyWatchOpt.InitialState.value or
                   NotifyWatchOpt.PeerChanges.value or
                   NotifyWatchOpt.PeerPatches.value or
-                  NotifyWatchOpt.NoNetmap.value or
                   NotifyWatchOpt.InitialStatus.value or
                   NotifyWatchOpt.InitialHealthState.value or
                   NotifyWatchOpt.SuspendWhenBehind.value
@@ -267,23 +253,13 @@ object Notifier {
                   _selfNodeUpdate.update { previous -> notify.nextSelfNodeUpdate(previous) }
 
                   notify.Prefs?.let(prefs::set)
-                  notify.Engine?.let(engineStatus::set)
-                  notify.TailFSShares?.let(tailFSShares::set)
                   // Never briefly publish a stale browser URL from a batch which
                   // already reports that login succeeded.
                   if (notify.LoginFinished != null) browseToURL.value = null
                   else notify.BrowseToURL?.let(browseToURL::set)
-                  notify.Version?.let(version::set)
                   notify.OutgoingFiles?.let(outgoingFiles::set)
-                  notify.FilesWaiting?.let(filesWaiting::set)
                   notify.IncomingFiles?.let(incomingFiles::set)
-                  notify.Health?.let {
-                    if (INJECT_FAKE_HEALTH_WARNINGS) {
-                      injectFakeHealthState()
-                    } else {
-                      health.set(it)
-                    }
-                  }
+                  notify.Health?.let(health::set)
                 }
                     .onFailure { TSLog.e(TAG, "failed to process IPN notification", it) }
               }
@@ -307,15 +283,10 @@ object Notifier {
   // NotifyWatchOpt is a bitmask of options supplied to the notifier to specify which
   // what we want to see on the Notify bus
   private enum class NotifyWatchOpt(val value: Int) {
-    EngineUpdates(1),
     InitialState(2),
     Prefs(4),
-    NoPrivateKey(16),
-    InitialTailFSShares(32),
-    InitialOutgoingFiles(64),
     InitialHealthState(128),
     PeerChanges(4096),
-    NoNetmap(8192),
     InitialStatus(16384),
     PeerPatches(1 shl 15),
     SuspendWhenBehind(1 shl 19),

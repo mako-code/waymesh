@@ -51,10 +51,8 @@ class Ipn {
   // on which NotifyWatchOpts were set when the Notifier was created.
   @Serializable
   data class Notify(
-      val Version: String? = null,
       val ErrMessage: String? = null,
       val LoginFinished: Empty.Message? = null,
-      val FilesWaiting: Empty.Message? = null,
       val OutgoingFiles: List<OutgoingFile>? = null,
       val State: Int? = null,
       var Prefs: Prefs? = null,
@@ -64,13 +62,11 @@ class Ipn {
       var PeerChangedPatch: List<PeerPatch>? = null,
       var PeersRemoved: List<NodeID>? = null,
       var UserProfiles: Map<String, Tailcfg.UserProfile>? = null,
-      var Engine: EngineStatus? = null,
       var BrowseToURL: String? = null,
       var BackendLogId: String? = null,
       var LocalTCPPort: Int? = null,
       var IncomingFiles: List<PartialFile>? = null,
       var ClientVersion: Tailcfg.ClientVersion? = null,
-      var TailFSShares: List<String>? = null,
       var Health: Health.State? = null,
   )
 
@@ -194,14 +190,6 @@ class Ipn {
   data class AutoUpdatePrefs(
       var Check: Boolean? = null,
       var Apply: Boolean? = null,
-  )
-
-  @Serializable
-  data class EngineStatus(
-      val RBytes: Long,
-      val WBytes: Long,
-      val NumLive: Int,
-      val LivePeers: Map<String, IpnState.PeerStatusLite>,
   )
 
   @Serializable
