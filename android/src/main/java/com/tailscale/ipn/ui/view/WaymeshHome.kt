@@ -273,6 +273,14 @@ internal fun CopyAddress(node: Tailcfg.Node, address: String?, modifier: Modifie
         context
             .getSystemService(android.content.ClipboardManager::class.java)
             ?.setPrimaryClip(android.content.ClipData.newPlainText(node.displayName, address))
+        // Android 13 and later show their own clipboard confirmation.
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU)
+            android.widget.Toast.makeText(
+                    context,
+                    R.string.copied,
+                    android.widget.Toast.LENGTH_SHORT,
+                )
+                .show()
       },
       modifier = modifier,
   ) {
