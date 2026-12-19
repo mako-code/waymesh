@@ -9,7 +9,7 @@
 # with this name, it will be used.
 #
 # The convention here is waymesh-android-build-amd64-<date>-<n>
-DOCKER_IMAGE := waymesh-android-build-amd64-20261213-1
+DOCKER_IMAGE := waymesh-android-build-amd64-20261219-1
 
 # The integration test image contains the Android emulator, system image, SDK,
 # build-tools, NDK, adb, and helper tools needed to run the emulator-backed Go
@@ -297,7 +297,6 @@ $(ANDROID_HOME)/cmdline-tools/latest/bin/sdkmanager:
 .PHONY: androidsdk
 androidsdk: $(ANDROID_HOME)/cmdline-tools/latest/bin/sdkmanager ## Install the set of Android SDK packages we need.
 	yes | $(ANDROID_HOME)/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null
-	$(ANDROID_HOME)/cmdline-tools/latest/bin/sdkmanager --update
 	$(ANDROID_HOME)/cmdline-tools/latest/bin/sdkmanager $(ANDROID_SDK_PACKAGES)
 
 # Normally in make you would simply take a dependency on the task that provides

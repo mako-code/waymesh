@@ -1,7 +1,7 @@
 # This is a Dockerfile for creating a build environment for Waymesh.
 # tool/go downloads the pinned Tailscale Go toolchain at build time.
 
-FROM --platform=linux/amd64 eclipse-temurin:21-jdk-jammy
+FROM --platform=linux/amd64 eclipse-temurin:21-jdk-jammy@sha256:22f88be5b263ffcbe2e2d70eeea13478a6010736146194f0bfb7f68d91d5bbf1
 
 ENV HOME /build
 ENV ANDROID_HOME $HOME/android-sdk
