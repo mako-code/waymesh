@@ -1,10 +1,11 @@
 // Copyright (c) Tailscale Inc & AUTHORS
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Command deeplink-probe fires a tailscale://navigate/<path> URI at an
+// Command deeplink-probe fires a waymesh://navigate/<path> URI at an
 // attached device three ways (BROWSABLE implicit, bare implicit, explicit
 // component) and tails the relevant logcat lines so you can confirm
-// DeepLinkNavigator saw the intent.
+// DeepLinkNavigator saw the intent. The explicit fire targets Waymesh Dev
+// unless WAYMESH_PACKAGE names another package, such as app.waymesh.android.
 package main
 
 import (
@@ -32,7 +33,11 @@ func main() {
 	if flag.NArg() >= 1 {
 		tail = flag.Arg(0)
 	}
-	uri := "tailscale://navigate/" + strings.TrimPrefix(tail, "/")
+	uri := "waymesh://navigate/" + strings.TrimPrefix(tail, "/")
+	pkg := os.Getenv("WAYMESH_PACKAGE")
+	if pkg == "" {
+		pkg = "app.waymesh.android.debug"
+	}
 
 	logPath := filepath.Join(os.TempDir(), "deeplink-probe.log")
 	logFile, err := os.Create(logPath)
@@ -44,7 +49,7 @@ func main() {
 
 	tee := io.MultiWriter(os.Stdout, logFile)
 
-	fmt.Printf("URI: %s\nLogging to %s\n\n", uri, logPath)
+	fmt.Printf("URI: %s\nPackage: %s\nLogging to %s\n\n", uri, pkg, logPath)
 
 	if err := exec.Command("adb", "logcat", "-c").Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "adb logcat -c failed: %v\n", err)
@@ -56,7 +61,7 @@ func main() {
 	}{
 		{"implicit (BROWSABLE)", "am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '" + uri + "'"},
 		{"implicit (no category)", "am start -W -a android.intent.action.VIEW -d '" + uri + "'"},
-		{"explicit component", "am start -W -n com.tailscale.ipn/.MainActivity -a android.intent.action.VIEW -d '" + uri + "'"},
+		{"explicit component", "am start -W -n " + pkg + "/com.tailscale.ipn.MainActivity -a android.intent.action.VIEW -d '" + uri + "'"},
 	}
 	for _, f := range fires {
 		fmt.Fprintf(tee, "=== %s ===\n", f.label)
