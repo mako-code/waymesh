@@ -1,5 +1,5 @@
 {
-  description = "Tailscale Android build environment";
+  description = "Waymesh Android build environment";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -23,6 +23,7 @@
             gnumake
             gzip
             jdk21
+            python3
             unzip
             zip
           ];

@@ -29,7 +29,7 @@ Waymesh uses the Tailscale network engine and works with your existing tailnet. 
 | Get connected | Open sign-in in a browser tab, retry a failed handoff and keep the VPN off while waiting for device approval. |
 | Find a machine | Rotate the globe, tap a label or search by name, owner or IP without leaving Home. Pin favorites and save web shortcuts. |
 | Switch between home and travel | Apply a saved combination of exit node, network DNS preference and split tunneling rules. |
-| Take a break | Pause for 15 minutes or an hour. A manual disconnect suspends automatic connections until you opt back in. |
+| Take a break | Pause for 15 minutes or an hour on Android 10 and later. A manual disconnect suspends automatic connections until you opt back in. |
 | Check a connection | View ping times and direct or relayed replies. Open Network health for a suggested next step. |
 | Keep an eye on the VPN | Add a home screen widget or request an optional status bar chip on Android 16 and later. |
 
@@ -73,7 +73,7 @@ Open **Settings → Connection controls** to manage profiles, network rules and 
 
 **Private DNS.** With a named provider and an unmanaged split connection, Android continues to handle public lookups. Waymesh resolves visible devices locally by short name or full MagicDNS name. Copy the IP for other apps. This lookup stays inside Waymesh. Exit nodes and managed policies can change DNS behavior.
 
-**Places is experimental.** Choose **Settings → Places** to search for a landmark, enter coordinates or use your current location. Choose an arrival or departure action and a radius. Monitoring needs Google Play services and precise background location access. Android’s geocoder may send your search to its provider. Crossings can be delayed or missed. Keep the VPN on manually if interruptions would put traffic at risk.
+**Places is experimental.** Choose **Settings → Places** to search for a landmark, enter coordinates or use your current location. Choose an arrival or departure action and a radius. Disconnect actions need Android 10 or later. Monitoring needs Google Play services and precise background location access. Android’s geocoder may send your search to its provider. Crossings can be delayed or missed. Keep the VPN on manually if interruptions would put traffic at risk.
 
 **Privacy and automation.** Remote client logging starts off on unmanaged installations. Control by external apps starts off too. Enabling it allows other apps on your phone to request VPN or exit-node changes. Read the [privacy notice](android/src/main/res/raw/waymesh_privacy.txt) before enabling optional features.
 

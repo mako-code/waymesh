@@ -56,8 +56,25 @@ if [[ -z "${TOOLCHAINDIR}" ]]; then
                 HOST_ARCH="amd64"
             fi
 
+            archive="build-${REV}/${HOST_OS}-${HOST_ARCH}.tar.gz"
+            want=$(awk -v f="$archive" '$2 == f { print $1 }' "${tsandroid}/go.toolchain.sha256")
+            if [[ -z "$want" ]]; then
+                echo "tool/go: go.toolchain.sha256 has no entry for $archive; run scripts/update-toolchain-sums.py" >&2
+                exit 1
+            fi
+
             rm -rf "$toolchain" "$toolchain.extracted"
-            curl -f -L -o "$toolchain.tar.gz" "https://github.com/tailscale/go/releases/download/build-${REV}/${HOST_OS}-${HOST_ARCH}.tar.gz"
+            curl -f -L -o "$toolchain.tar.gz" "https://github.com/tailscale/go/releases/download/${archive}"
+            if command -v sha256sum >/dev/null; then
+                got=$(sha256sum "$toolchain.tar.gz" | cut -d' ' -f1)
+            else
+                got=$(shasum -a 256 "$toolchain.tar.gz" | cut -d' ' -f1)
+            fi
+            if [[ "$got" != "$want" ]]; then
+                rm -f "$toolchain.tar.gz"
+                echo "tool/go: $archive has SHA-256 $got, expected $want" >&2
+                exit 1
+            fi
             mkdir -p "$toolchain"
             (cd "$toolchain" && tar --strip-components=1 -xf "$toolchain.tar.gz")
             echo "$REV" >"$toolchain.extracted"

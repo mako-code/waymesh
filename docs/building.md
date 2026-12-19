@@ -4,9 +4,9 @@ Run commands from the repository root. The Android Gradle project lives in `andr
 
 ## Toolchain
 
-Use macOS or Linux with JDK 21, GNU Make, Git, curl, tar, zip, unzip, Python 3 and the Android SDK with Command-line Tools (latest). The [Go wrapper](../tool/go) downloads the pinned toolchain on first use. Set `ANDROID_HOME` and `JAVA_HOME` for your installation. See [gradle.properties](../android/gradle.properties) for SDK versions.
+Use macOS or Linux with JDK 21, GNU Make, Git, curl, tar, zip, unzip, Python 3 and the Android SDK with Command-line Tools (latest). The [Go wrapper](../tool/go) downloads the Tailscale Go toolchain named in [go.toolchain.rev](../go.toolchain.rev) on first use and checks it against [go.toolchain.sha256](../go.toolchain.sha256). A system Go installation is not used. For an offline build, set `TOOLCHAINDIR` to an extracted copy of that same toolchain. Set `ANDROID_HOME` and `JAVA_HOME` for your installation. See [gradle.properties](../android/gradle.properties) for SDK versions.
 
-The Makefile targets Android API 36 and compiles against 37.2 with Build Tools 36.0.0. Use the SDK Manager or review `make androidsdk` first. That target accepts SDK licenses and updates installed tools. The repository pins NDK 27.0.11902837 for Go, native debug symbols and Gradle. Install that revision before building.
+The Makefile targets Android API 36 and compiles against 37.2 with Build Tools 36.0.0. Use the SDK Manager or review `make androidsdk` first. That target accepts SDK licenses and installs the listed packages. The repository pins NDK 27.0.11902837 for Go, native debug symbols and Gradle. Install that revision before building.
 
 ## Local build
 
@@ -37,7 +37,7 @@ The unsigned release APK is in `android/build/outputs/apk/release/`. Keep privat
 
 ## GitHub release APK
 
-Run `make update-oss` only when intentionally refreshing the engine. It resolves the latest stable Tailscale module and takes the Go toolchain revision from that same tag. Review the changes to `go.mod`, `go.sum` and `go.toolchain.rev`, then run `make version` and check for `VERSION_TRACK="stable"`. Regular builds use the recorded pin. The APK check compares each packaged engine’s Go version and module checksum against the checked-out release source, so run it from the matching revision.
+Run `make update-oss` only when intentionally refreshing the engine. It resolves the latest stable Tailscale module and takes the Go toolchain revision from that same tag. Review the changes to `go.mod`, `go.sum`, `go.toolchain.rev` and `go.toolchain.sha256`, then run `make version` and check for `VERSION_TRACK="stable"`. Regular builds use the recorded pin. The APK check compares each packaged engine’s Go version and module checksum against the checked-out release source, so run it from the matching revision.
 
 For distribution, build outside user home directories. Even with path trimming, gomobile writes the absolute module replacement directory into Go build metadata. On macOS or Linux, start from a clean checkout of the reviewed commit, then use an isolated directory for the build.
 
@@ -72,7 +72,7 @@ Check the certificate SHA-256 against the independently recorded signing identit
 
 Use the Waymesh version for the tag, for example `v1.0.0`. Keep the Tailscale module and Java package names intact for upstream compatibility. The optional `--revision` check compares the clean Git SHA in every engine with the supplied commit. Before creating a release, check the source tree is clean, verify the signing certificate, then repeat the checks on the signed APK.
 
-Prepare the signed APK, SHA256SUMS, LICENSE, PATENTS, PRIVACY.txt, THIRD-PARTY-NOTICES.txt and any linked tour alongside the release notes. Generate checksums after signing. Keep keys, debug copies, symbol archives and raw device logs out of the public assets. Confirm links in the README and test that the previous official APK upgrades in place. GitHub Actions uses only unsigned builds and disposable test keys.
+Prepare the signed APK, SHA256SUMS, LICENSE, PATENTS, PRIVACY.txt, THIRD-PARTY-NOTICES.txt and any linked tour alongside the release notes. PRIVACY.txt is a copy of [waymesh_privacy.txt](../android/src/main/res/raw/waymesh_privacy.txt). No target generates THIRD-PARTY-NOTICES.txt. Update the previous release's file from the Go modules that `./tool/go version -m` lists for `libgojni.so` in the engine archive, the output of `./gradlew dependencies --configuration releaseRuntimeClasspath` in `android/`, and their license texts. Generate checksums after signing. Keep keys, debug copies, symbol archives and raw device logs out of the public assets. Confirm links in the README and test that the previous official APK upgrades in place. GitHub Actions uses only unsigned builds and disposable test keys.
 
 ## Profiled release installs
 
