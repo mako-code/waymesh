@@ -76,8 +76,9 @@ class UseExitNodeWorker(appContext: Context, workerParams: WorkerParameters) :
 
             val filteredPeers = peers.filter { it.displayName == exitNodeName }.toList()
 
+            // Never show the caller's text: any opted-in app can send it.
             if (filteredPeers.isEmpty()) {
-              return app.getString(R.string.no_peers_with_name_found, exitNodeName)
+              return app.getString(R.string.no_peers_with_name_found)
             } else if (filteredPeers.size > 1) {
               return app.getString(R.string.multiple_peers_with_name_found, exitNodeName)
             } else if (!filteredPeers[0].isExitNode) {
@@ -115,7 +116,7 @@ class UseExitNodeWorker(appContext: Context, workerParams: WorkerParameters) :
       val pendingIntent: PendingIntent =
           PendingIntent.getActivity(
               app,
-              1,
+              UninitializedApp.STATUS_EXIT_NODE_FAILURE_NOTIFICATION_ID,
               intent,
               PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
           )

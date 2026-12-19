@@ -51,7 +51,6 @@ import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
@@ -90,7 +89,6 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
 
   val dns = DnsConfig()
   private lateinit var connectivityManager: ConnectivityManager
-  private lateinit var mdmChangeReceiver: MDMSettingsChangedReceiver
   private lateinit var app: libtailscale.Application
   override val viewModelStore: ViewModelStore
     get() = appViewModelStore
@@ -118,9 +116,19 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     super.onCreate()
     appInstance = this
     setUnprotectedInstance(this)
-    mdmChangeReceiver = MDMSettingsChangedReceiver()
-    val filter = IntentFilter(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED)
-    registerReceiver(mdmChangeReceiver, filter)
+    // Exported automation entry points and workers gate on the managed state before anything
+    // calls App.get(). Resolve it before any component of this process runs.
+    MDMSettings.loadFrom(
+        lazy { getEncryptedPrefs() },
+        MDMSettings.resolveRestrictions(
+            this,
+            getSystemService(Context.RESTRICTIONS_SERVICE) as RestrictionsManager,
+        ),
+    )
+    registerReceiver(
+        MDMSettingsChangedReceiver(),
+        IntentFilter(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED),
+    )
     createNotificationChannel(
         STATUS_CHANNEL_ID,
         getString(R.string.vpn_status),
@@ -151,15 +159,8 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
         getString(R.string.key_expiry_channel_description),
         NotificationManagerCompat.IMPORTANCE_DEFAULT,
     )
-  }
-
-  override fun onTerminate() {
-    super.onTerminate()
-    Notifier.stop()
-    notificationManager.cancelAll()
-    applicationScope.cancel()
-    viewModelStore.clear()
-    unregisterReceiver(mdmChangeReceiver)
+    // The widget is not redrawn while the process is dead, so it can still show a tunnel.
+    WaymeshWidget.refresh(this)
   }
 
   @Volatile private var isInitialized = false
@@ -272,7 +273,6 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
             else KeyExpiryNotificationScheduler.schedule(this@App, expiry, notice)
           }
     }
-    TSLog.init(this)
     FeatureFlags.initialize(mapOf("enable_new_search" to true))
   }
 
@@ -435,7 +435,7 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
                 index = nif.index,
                 mtu = nif.mtu,
                 up = nif.isUp,
-                broadcast = nif.supportsMulticast(),
+                broadcast = nif.interfaceAddresses.any { it.broadcast != null },
                 loopback = nif.isLoopback,
                 pointToPoint = nif.isPointToPoint,
                 multicast = nif.supportsMulticast(),
@@ -504,11 +504,12 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     }
   }
 
-  private lateinit var keyStore: HardwareKeyStore
+  // Loading AndroidKeyStore is not free, and every attestation call needs it.
+  private val hardwareKeyStore by lazy { HardwareKeyStore() }
 
   private fun getKeyStore(): HardwareKeyStore {
     if (hardwareAttestationKeySupported()) {
-      return HardwareKeyStore()
+      return hardwareKeyStore
     } else {
       throw UnsupportedOperationException()
     }
@@ -594,6 +595,7 @@ open class UninitializedApp : Application() {
     const val TAG = "UninitializedApp"
     const val STATUS_NOTIFICATION_ID = 1
     const val STATUS_EXIT_NODE_FAILURE_NOTIFICATION_ID = 2
+    const val START_FAILURE_NOTIFICATION_ID = 4
     const val STATUS_CHANNEL_ID = "tailscale-status"
     const val LIVE_CHANNEL_ID = "waymesh-connected"
     // Key for shared preference that tracks whether or not we're able to start
@@ -615,7 +617,10 @@ open class UninitializedApp : Application() {
 
     @Volatile lateinit var appViewModel: AppViewModel
 
-    private fun activeTunnel() = ::appViewModel.isInitialized && appViewModel.vpnActive.value
+    // A tunnel runs only in a process that App.get() has initialized.
+    private fun backendStarted() = ::appViewModel.isInitialized
+
+    private fun activeTunnel() = backendStarted() && appViewModel.vpnActive.value
 
     @JvmStatic
     fun get(): UninitializedApp {
@@ -666,6 +671,13 @@ open class UninitializedApp : Application() {
   }
 
   fun startForegroundForLogin() {
+    // Android 14 grants the systemExempted type only after VPN consent. Without it startForeground
+    // fails, and a foreground start that never enters the foreground crashes the process.
+    if (
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            android.net.VpnService.prepare(this) != null
+    )
+        return
     awaitingBrowser.value = true
     val intent =
         Intent(this, IPNService::class.java).apply {
@@ -714,6 +726,9 @@ open class UninitializedApp : Application() {
   }
 
   fun stopVPN() {
+    // A widget or notification left over from a dead process offers Disconnect. With nothing to
+    // stop, holding automation would silently disable the user's rules.
+    if (!backendStarted()) return
     Everyday.holdAutomation(true)
     val intent = Intent(this, IPNService::class.java).apply { action = IPNService.ACTION_STOP_VPN }
     try {

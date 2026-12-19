@@ -24,10 +24,10 @@ public class IPNReceiver extends BroadcastReceiver {
     public static final String INTENT_DISCONNECT_VPN = BuildConfig.APPLICATION_ID + ".DISCONNECT_VPN";
     private static final String INTENT_USE_EXIT_NODE = BuildConfig.APPLICATION_ID + ".USE_EXIT_NODE";
 
-    // Unique work names prevent connect/disconnect flapping from enqueuing a long backlog.
     static final String LOCAL_ACTION = "waymesh.localAction";
-    private static final String WORK_CONNECT = "ipn-connect-vpn";
-    private static final String WORK_DISCONNECT = "ipn-disconnect-vpn";
+    // Connect and disconnect share one unique work name, so the latest command replaces any
+    // pending one instead of racing it.
+    private static final String WORK_CONNECTION = "ipn-connection";
     private static final String WORK_USE_EXIT_NODE = "ipn-use-exit-node";
 
     @Override
@@ -36,7 +36,7 @@ public class IPNReceiver extends BroadcastReceiver {
 
         final String action = intent.getAction();
         final boolean local = this instanceof NotificationActionReceiver;
-        if (!local && !ExternalAutomation.allowed(context)) return;
+        if (!local && !ExternalAutomation.admit(context)) return;
         final Data origin = new Data.Builder().putBoolean(LOCAL_ACTION, local).build();
         final WorkManager workManager = WorkManager.getInstance(context);
 
@@ -45,20 +45,20 @@ public class IPNReceiver extends BroadcastReceiver {
                     new OneTimeWorkRequest.Builder(StartVPNWorker.class)
                             .setInputData(origin)
                             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                            .addTag(WORK_CONNECT)
+                            .addTag(WORK_CONNECTION)
                             .build();
 
-            workManager.enqueueUniqueWork(WORK_CONNECT, ExistingWorkPolicy.REPLACE, req);
+            workManager.enqueueUniqueWork(WORK_CONNECTION, ExistingWorkPolicy.REPLACE, req);
 
         } else if (Objects.equals(action, INTENT_DISCONNECT_VPN)) {
             OneTimeWorkRequest req =
                     new OneTimeWorkRequest.Builder(StopVPNWorker.class)
                             .setInputData(origin)
                             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                            .addTag(WORK_DISCONNECT)
+                            .addTag(WORK_CONNECTION)
                             .build();
 
-            workManager.enqueueUniqueWork(WORK_DISCONNECT, ExistingWorkPolicy.REPLACE, req);
+            workManager.enqueueUniqueWork(WORK_CONNECTION, ExistingWorkPolicy.REPLACE, req);
 
         } else if (Objects.equals(action, INTENT_USE_EXIT_NODE)) {
             String exitNode = intent.getStringExtra("exitNode");
