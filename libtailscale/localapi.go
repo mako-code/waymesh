@@ -48,65 +48,58 @@ func (app *App) CallLocalAPIMultipart(timeoutMillis int, method, endpoint string
 	}()
 
 	r, w := io.Pipe()
-	defer r.Close()
-
 	mw := multipart.NewWriter(w)
 	header := make(http.Header)
 	header.Set("Content-Type", mw.FormDataContentType())
-	resultCh := make(chan interface{})
+	// A write failure reaches the LocalAPI handler as a body read error, and
+	// callLocalAPI closes r when it returns, which stops the writer.
 	go func() {
-		resp, err := app.callLocalAPI(timeoutMillis, method, endpoint, header, r)
-		if err != nil {
-			resultCh <- err
-		} else {
-			resultCh <- resp
-		}
+		w.CloseWithError(writeMultipart(mw, parts))
 	}()
+	return app.callLocalAPI(timeoutMillis, method, endpoint, header, r)
+}
 
-	go func() {
-		for i := int32(0); i < parts.Len(); i++ {
-			part := parts.Get(i)
-			contentType := "application/octet-stream"
-			if part.ContentType != "" {
-				contentType = part.ContentType
-			}
-			header := make(textproto.MIMEHeader, 3)
-			header.Set("Content-Disposition",
-				fmt.Sprintf(`form-data; name="%s"; filename="%s"`,
-					escapeQuotes("file"), escapeQuotes(part.Filename)))
-			header.Set("Content-Type", contentType)
-			header.Set("Content-Length", strconv.FormatInt(part.ContentLength, 10))
-			p, err := mw.CreatePart(header)
-			if err != nil {
-				resultCh <- fmt.Errorf("CreatePart: %w", err)
-				return
-			}
-			_, err = io.Copy(p, adaptInputStream(part.Body))
-			if err != nil {
-				resultCh <- fmt.Errorf("Copy: %w", err)
-				return
-			}
-		}
-
-		err := mw.Close()
+// writeMultipart writes parts to mw and closes every part body.
+func writeMultipart(mw *multipart.Writer, parts FileParts) error {
+	var err error
+	for i := int32(0); i < parts.Len(); i++ {
+		part := parts.Get(i)
 		if err != nil {
-			resultCh <- fmt.Errorf("Close MultipartWriter: %w", err)
+			part.Body.Close()
+			continue
 		}
-		err = w.Close()
-		if err != nil {
-			resultCh <- fmt.Errorf("Close Writer: %w", err)
-		}
-	}()
-
-	result := <-resultCh
-	switch t := result.(type) {
-	case LocalAPIResponse:
-		return t, nil
-	case error:
-		return nil, t
-	default:
-		panic("unexpected result type, this shouldn't happen")
+		err = writePart(mw, part)
 	}
+	if err != nil {
+		return err
+	}
+	if err := mw.Close(); err != nil {
+		return fmt.Errorf("Close MultipartWriter: %w", err)
+	}
+	return nil
+}
+
+func writePart(mw *multipart.Writer, part *FilePart) error {
+	body := adaptInputStream(part.Body)
+	defer body.Close()
+	contentType := "application/octet-stream"
+	if part.ContentType != "" {
+		contentType = part.ContentType
+	}
+	header := make(textproto.MIMEHeader, 3)
+	header.Set("Content-Disposition",
+		fmt.Sprintf(`form-data; name="%s"; filename="%s"`,
+			escapeQuotes("file"), escapeQuotes(part.Filename)))
+	header.Set("Content-Type", contentType)
+	header.Set("Content-Length", strconv.FormatInt(part.ContentLength, 10))
+	p, err := mw.CreatePart(header)
+	if err != nil {
+		return fmt.Errorf("CreatePart: %w", err)
+	}
+	if _, err := io.Copy(p, body); err != nil {
+		return fmt.Errorf("Copy: %w", err)
+	}
+	return nil
 }
 
 func (app *App) NotifyPolicyChanged() {
