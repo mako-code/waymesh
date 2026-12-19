@@ -30,27 +30,19 @@ import kotlinx.serialization.serializer
 import libtailscale.FilePart
 
 private object Endpoint {
-  const val DEBUG = "debug"
-  const val DEBUG_LOG = "debug-log"
   const val BUG_REPORT = "bugreport"
   const val DNS_CONFIG = "dns-config"
   const val PREFS = "prefs"
   const val FILE_TARGETS = "file-targets"
-  const val UPLOAD_METRICS = "upload-client-metrics"
   const val START = "start"
   const val LOGIN_INTERACTIVE = "login-interactive"
-  const val RESET_AUTH = "reset-auth"
   const val LOGOUT = "logout"
   const val PROFILES = "profiles/"
   const val PROFILES_CURRENT = "profiles/current"
   const val STATUS = "status"
   const val TKA_STATUS = "tka/status"
-  const val TKA_SIGN = "tka/sign"
-  const val TKA_VERIFY_DEEP_LINK = "tka/verify-deeplink"
   const val PING = "ping"
-  const val FILES = "files"
   const val FILE_PUT = "file-put"
-  const val TAILFS_SERVER_ADDRESS = "tailfs/fileserver-address"
   const val ENABLE_EXIT_NODE = "set-use-exit-node-enabled"
   const val FAVORITES = "pins"
 }
@@ -339,6 +331,7 @@ private class Request<T>(
   @OptIn(ExperimentalSerializationApi::class)
   fun execute() {
     scope.launch(Dispatchers.IO) {
+      var status: Long? = null
       try {
         val app = appProvider()
         val resp =
@@ -385,6 +378,7 @@ private class Request<T>(
                   }
             }
         if (resp.statusCode() >= 400) {
+          status = resp.statusCode()
           throw Exception(
               "Request failed with status ${resp.statusCode()}: ${respData.toString(Charset.defaultCharset())}",
           )
@@ -392,7 +386,9 @@ private class Request<T>(
         // The response handler will invoked internally by the request parser
         scope.launch { responseHandler(response) }
       } catch (e: Exception) {
-        TSLog.e(TAG, "Local API $method failed: ${e.javaClass.simpleName}")
+        // Query strings can carry peer addresses, so name only the endpoint.
+        val reason = status?.let { "HTTP $it" } ?: e.toString()
+        TSLog.e(TAG, "Local API $method ${fullPath.substringBefore('?')} failed: $reason")
         scope.launch { responseHandler(Result.failure(e)) }
       }
     }
