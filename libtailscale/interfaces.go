@@ -10,9 +10,10 @@ import (
 )
 
 // Start starts the application, storing state in the given dataDir and using
-// the given appCtx.
+// the given appCtx. directFileRoot is unused; Taildrop stores files through
+// the ShareFileHelper.
 func Start(dataDir, directFileRoot string, hwAttestationPref bool, appCtx AppContext) Application {
-	return start(dataDir, directFileRoot, hwAttestationPref, appCtx)
+	return start(dataDir, hwAttestationPref, appCtx)
 }
 
 // AppContext provides a context within which the Application is running. This

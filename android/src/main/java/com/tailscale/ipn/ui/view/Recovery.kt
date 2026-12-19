@@ -72,7 +72,7 @@ internal fun ConnectionCheck(
   var busy by remember { mutableStateOf(false) }
   var tested by remember(state, prefs?.ControlURL) { mutableStateOf(false) }
   val step = recoveryStep(state, vpn, issue, missing, warnings)
-  val failure = rememberWriteFailure()
+  val failure = rememberLaunchFailure()
   Panel(Modifier.padding(horizontal = 16.dp)) {
     if (step == RecoveryStep.CONNECT) PauseNotice()
     Hint(

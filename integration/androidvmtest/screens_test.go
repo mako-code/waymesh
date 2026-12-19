@@ -12,7 +12,6 @@ import (
 const (
 	vpnDialogsPackage = "com.android.vpndialogs"
 	chromePackage     = "com.android.chrome"
-	settingsDesc      = "Open settings"
 	settingsDeepLink  = "waymesh://navigate/settings"
 	mainDeepLink      = "waymesh://navigate/main/devices"
 )

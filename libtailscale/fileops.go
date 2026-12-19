@@ -4,30 +4,54 @@ package libtailscale
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"tailscale.com/feature/taildrop"
 )
 
 // androidFileOps implements [taildrop.FileOps] using the Android ShareFileHelper.
+// Kotlin may supply the helper after the backend has started.
 type androidFileOps struct {
-	helper ShareFileHelper
+	helper atomic.Pointer[ShareFileHelper]
 }
 
 var _ taildrop.FileOps = (*androidFileOps)(nil)
 
+var errNoShareFileHelper = errors.New("taildrop: Android share file helper is not set yet")
+
 func newAndroidFileOps(helper ShareFileHelper) *androidFileOps {
-	return &androidFileOps{helper: helper}
+	ops := new(androidFileOps)
+	ops.setHelper(helper)
+	return ops
+}
+
+func (ops *androidFileOps) setHelper(helper ShareFileHelper) {
+	if helper != nil {
+		ops.helper.Store(&helper)
+	}
+}
+
+func (ops *androidFileOps) shareFileHelper() (ShareFileHelper, error) {
+	if h := ops.helper.Load(); h != nil {
+		return *h, nil
+	}
+	return nil, errNoShareFileHelper
 }
 
 func (ops *androidFileOps) OpenWriter(name string, offset int64, _ os.FileMode) (io.WriteCloser, string, error) {
-	wc, err := ops.helper.OpenFileWriter(name, offset)
+	helper, err := ops.shareFileHelper()
 	if err != nil {
 		return nil, "", err
 	}
-	uri, err := ops.helper.GetFileURI(name)
+	wc, err := helper.OpenFileWriter(name, offset)
+	if err != nil {
+		return nil, "", err
+	}
+	uri, err := helper.GetFileURI(name)
 	if err != nil {
 		wc.Close()
 		return nil, "", err
@@ -36,19 +60,31 @@ func (ops *androidFileOps) OpenWriter(name string, offset int64, _ os.FileMode) 
 }
 
 func (ops *androidFileOps) Remove(baseName string) error {
-	uri, err := ops.helper.GetFileURI(baseName)
+	helper, err := ops.shareFileHelper()
 	if err != nil {
 		return err
 	}
-	return ops.helper.DeleteFile(uri)
+	uri, err := helper.GetFileURI(baseName)
+	if err != nil {
+		return err
+	}
+	return helper.DeleteFile(uri)
 }
 
 func (ops *androidFileOps) Rename(oldPath, newName string) (string, error) {
-	return ops.helper.RenameFile(oldPath, newName)
+	helper, err := ops.shareFileHelper()
+	if err != nil {
+		return "", err
+	}
+	return helper.RenameFile(oldPath, newName)
 }
 
 func (ops *androidFileOps) ListFiles() ([]string, error) {
-	namesJSON, err := ops.helper.ListFilesJSON("")
+	helper, err := ops.shareFileHelper()
+	if err != nil {
+		return nil, err
+	}
+	namesJSON, err := helper.ListFilesJSON("")
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +96,11 @@ func (ops *androidFileOps) ListFiles() ([]string, error) {
 }
 
 func (ops *androidFileOps) OpenReader(name string) (io.ReadCloser, error) {
-	in, err := ops.helper.OpenFileReader(name)
+	helper, err := ops.shareFileHelper()
+	if err != nil {
+		return nil, err
+	}
+	in, err := helper.OpenFileReader(name)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +108,11 @@ func (ops *androidFileOps) OpenReader(name string) (io.ReadCloser, error) {
 }
 
 func (ops *androidFileOps) Stat(name string) (os.FileInfo, error) {
-	infoJSON, err := ops.helper.GetFileInfo(name)
+	helper, err := ops.shareFileHelper()
+	if err != nil {
+		return nil, err
+	}
+	infoJSON, err := helper.GetFileInfo(name)
 	if err != nil {
 		return nil, err
 	}

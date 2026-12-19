@@ -83,9 +83,19 @@ object TaildropNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+    // Shared text is often a secret, so the lock screen leaves it out.
+    val redacted =
+        NotificationCompat.Builder(context, App.FILE_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setSubText(subtitle)
+            .build()
+
     val notification =
         NotificationCompat.Builder(context, App.FILE_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(redacted)
             .setContentTitle(title)
             .setContentText(body)
             .setSubText(subtitle)

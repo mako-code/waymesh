@@ -5,15 +5,6 @@ inputs:
   check:
     description: Name of the test job, used to find the test log and name the uploads
     required: true
-  all-recordings-url:
-    description: Download URL of the zip with every recording, if one was uploaded
-    required: false
-    default: ""
-
-outputs:
-  report:
-    description: JSON with the counts, the failed and flaky cases, and the download links
-    value: ${{ steps.report.outputs.report }}
 
 runs:
   using: composite
@@ -75,11 +66,7 @@ runs:
               passed: ([ $cases[] | select(.result == "pass" or .result == "flaky") ] | length),
               failed: ($failed | length),
               skipped: ([ $cases[] | select(.result == "skip") ] | length),
-              retried: ($flaky | length),
-              failed_cases: $failed,
-              flaky_cases: $flaky,
-              wanted: $wanted[:3],
-              more_recordings: ([ ($wanted | length) - 3, 0 ] | max)
+              wanted: $wanted[:3]
             }' > "$RUNNER_TEMP/android-test-report.json"
 
         mkdir -p recordings
@@ -89,7 +76,6 @@ runs:
           out="recordings/${CHECK}-${GITHUB_RUN_ATTEMPT}-${name//\//__}.mp4"
           cp "$file" "$out"
           echo "video$i=$out" >> "$GITHUB_OUTPUT"
-          echo "case$i=$name" >> "$GITHUB_OUTPUT"
         done < <(jq -r '.wanted[] | [.name, .file] | @tsv' "$RUNNER_TEMP/android-test-report.json")
 
         jq -r '
@@ -104,7 +90,6 @@ runs:
             end' "$RUNNER_TEMP/android-test-report.json" >> "$GITHUB_STEP_SUMMARY"
 
     - name: Upload recording 1
-      id: video-1
       if: always() && steps.collect.outputs.video1 != ''
       continue-on-error: true
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -114,7 +99,6 @@ runs:
         retention-days: 14
 
     - name: Upload recording 2
-      id: video-2
       if: always() && steps.collect.outputs.video2 != ''
       continue-on-error: true
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -124,47 +108,10 @@ runs:
         retention-days: 14
 
     - name: Upload recording 3
-      id: video-3
       if: always() && steps.collect.outputs.video3 != ''
       continue-on-error: true
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         path: ${{ steps.collect.outputs.video3 }}
         archive: false
-        retention-days: 14
-
-    - name: Write structured report
-      id: report
-      if: always()
-      shell: bash
-      env:
-        CHECK: ${{ inputs.check }}
-        CASE1: ${{ steps.collect.outputs.case1 }}
-        CASE2: ${{ steps.collect.outputs.case2 }}
-        CASE3: ${{ steps.collect.outputs.case3 }}
-        URL1: ${{ steps.video-1.outputs.artifact-url }}
-        URL2: ${{ steps.video-2.outputs.artifact-url }}
-        URL3: ${{ steps.video-3.outputs.artifact-url }}
-        ALL_URL: ${{ inputs.all-recordings-url }}
-      run: |
-        report="$RUNNER_TEMP/android-test-report.json"
-        if [ ! -s "$report" ]; then
-          echo '{}' > "$report"
-        fi
-        summary=$(jq -c --arg c1 "$CASE1" --arg c2 "$CASE2" --arg c3 "$CASE3" \
-          --arg u1 "$URL1" --arg u2 "$URL2" --arg u3 "$URL3" \
-          --arg all "$ALL_URL" '
-          del(.wanted, .cases)
-          | .recordings = ([ {name: $c1, url: $u1}, {name: $c2, url: $u2}, {name: $c3, url: $u3} ] | map(select(.name != "" and .url != "")))
-          | .all_recordings_url = $all' "$report")
-        echo "report=$summary" >> "$GITHUB_OUTPUT"
-        printf '%s\n' "$summary" > "${CHECK}-report.json"
-
-    - name: Upload report
-      if: always() && steps.report.outputs.report != ''
-      continue-on-error: true
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-      with:
-        name: ${{ inputs.check }}-report-${{ github.run_attempt }}
-        path: ${{ inputs.check }}-report.json
         retention-days: 14

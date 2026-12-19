@@ -6,6 +6,9 @@ package com.tailscale.ipn
 import android.content.Context
 import android.net.NetworkCapabilities
 import android.net.VpnService
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
+import android.os.Build
 import androidx.core.content.edit
 import androidx.work.*
 import com.tailscale.ipn.ui.localapi.Client
@@ -95,7 +98,9 @@ internal fun networkAction(
     when {
       paused -> null
       cell && c.cellular -> Event.CELLULAR
-      wifi && c.wifi && (c.exceptWifi.isBlank() || c.exceptWifi != ssid) -> Event.WIFI
+      // An unreadable name may be the skipped network, so it never connects.
+      wifi && c.wifi && (c.exceptWifi.isBlank() || (ssid != null && c.exceptWifi != ssid)) ->
+          Event.WIFI
       else -> null
     }
 
@@ -146,10 +151,19 @@ internal object Everyday {
     changes.value = null
   }
 
-  fun config(key: String): ToolsConfig = runCatching {
-    json.decodeFromString<ToolsConfig>(prefs.getString("config:$key", null) ?: "{}")
-  }
-      .getOrDefault(ToolsConfig())
+  // Screens read these during composition on every revision. Decode each stored
+  // value once; the writers below replace the cached copy after saving. A reader
+  // that decoded before a write can only fill an empty slot, never replace it.
+  private val configs = java.util.concurrent.ConcurrentHashMap<String, ToolsConfig>()
+  private val events = java.util.concurrent.atomic.AtomicReference<List<HistoryItem>?>(null)
+
+  fun config(key: String): ToolsConfig =
+      configs[key]
+          ?: runCatching {
+                json.decodeFromString<ToolsConfig>(prefs.getString("config:$key", null) ?: "{}")
+              }
+              .getOrDefault(ToolsConfig())
+              .let { configs.putIfAbsent(key, it) ?: it }
 
   @Synchronized
   fun edit(key: String, change: (ToolsConfig) -> ToolsConfig) {
@@ -158,13 +172,17 @@ internal object Everyday {
       putString("config:$key", json.encodeToString(next))
       putBoolean("rules:$key", next.cellular || next.wifi)
     }
+    configs[key] = next
     revision.update { it + 1 }
   }
 
-  fun history() = runCatching {
-    json.decodeFromString<List<HistoryItem>>(prefs.getString("events", null) ?: "[]")
-  }
-      .getOrDefault(emptyList())
+  fun history(): List<HistoryItem> =
+      events.get()
+          ?: runCatching {
+                json.decodeFromString<List<HistoryItem>>(prefs.getString("events", null) ?: "[]")
+              }
+              .getOrDefault(emptyList())
+              .let { if (events.compareAndSet(null, it)) it else events.get() ?: it }
 
   fun logging() = prefs.getBoolean("history", false)
 
@@ -173,6 +191,7 @@ internal object Everyday {
     if (!logging()) return
     val items = addEvent(history(), HistoryItem(System.currentTimeMillis(), event))
     prefs.edit { putString("events", json.encodeToString(items)) }
+    events.set(items)
     revision.update { it + 1 }
   }
 
@@ -182,6 +201,7 @@ internal object Everyday {
       putBoolean("history", enabled)
       remove("events")
     }
+    events.set(emptyList())
     revision.update { it + 1 }
   }
 
@@ -236,7 +256,7 @@ internal object Everyday {
   }
 
   fun start(application: App) {
-
+    com.tailscale.ipn.places.Places.monitor(application)
     val scope = application.applicationScope
     scope.launch {
       var prior = false
@@ -276,7 +296,7 @@ internal object Everyday {
                 .getSystemService(android.net.ConnectivityManager::class.java)
                 ?.getNetworkCapabilities(network) ?: return@collectLatest
         val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-        val name = if (wifi && c.exceptWifi.isNotBlank()) currentWifi(application) else null
+        val name = if (wifi && c.exceptWifi.isNotBlank()) currentWifi(application, caps) else null
         val action =
             networkAction(
                 c,
@@ -301,14 +321,18 @@ internal object Everyday {
     }
   }
 
+  // Prefer the changed network's own WifiInfo. Android redacts the name in
+  // both sources unless the app may read location at that moment.
   @Suppress("DEPRECATION")
-  fun currentWifi(context: Context): String? = runCatching {
-    context.applicationContext
-        .getSystemService(android.net.wifi.WifiManager::class.java)
-        ?.connectionInfo
-        ?.ssid
-        ?.removeSurrounding("\"")
-        ?.takeUnless { it.isBlank() || it == "<unknown ssid>" }
+  fun currentWifi(context: Context, caps: NetworkCapabilities? = null): String? = runCatching {
+    val own = if (Build.VERSION.SDK_INT >= 29) caps?.transportInfo as? WifiInfo else null
+    listOfNotNull(
+            own,
+            context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo,
+        )
+        .firstNotNullOfOrNull { info ->
+          info.ssid?.removeSurrounding("\"")?.takeUnless { it.isBlank() || it == "<unknown ssid>" }
+        }
   }
       .getOrNull()
 
@@ -318,11 +342,15 @@ internal object Everyday {
     return requestConnection(application, Event.RESUME, expected)
   }
 
+  fun blocked() {
+    lastRule.value = Event.BLOCKED
+    log(Event.BLOCKED)
+  }
+
   private fun requestConnection(application: App, event: Event, expected: Long = 0): Boolean {
     if (!allowAutomaticStart(held(), deadline(), expected)) return false
     if (!application.isAbleToStartVPN() || VpnService.prepare(application) != null) {
-      lastRule.value = Event.BLOCKED
-      log(Event.BLOCKED)
+      blocked()
       return false
     }
     lastRule.value = event
@@ -339,24 +367,31 @@ class ResumeWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     val app = App.get()
     val state =
         withTimeoutOrNull(10000) { Notifier.state.first { it != Ipn.State.NoState } }
-            ?: return retryOrStop()
+            ?: return retryOrStop(expected)
     if (expected != Everyday.deadline()) return Result.success()
     if (state != Ipn.State.Stopped) {
       Everyday.clearPause(expected)
       return Result.success()
     }
-    val account = activeAccount() ?: return retryOrStop()
+    val account = activeAccount() ?: return retryOrStop(expected)
     if (expected != Everyday.deadline()) return Result.success()
     if (account != Everyday.pauseOwner()) {
       Everyday.clearPause(expected)
       return Result.success()
     }
-    if (!Everyday.resumeIfCurrent(app, expected, account)) return retryOrStop()
+    if (!Everyday.resumeIfCurrent(app, expected, account)) return retryOrStop(expected)
     val started = withTimeoutOrNull(12000) { Notifier.state.first { it != Ipn.State.Stopped } }
-    if (started == null) return retryOrStop()
+    if (started == null) return retryOrStop(expected)
     if (expected == Everyday.deadline()) Everyday.clearPause(expected)
     return Result.success()
   }
 
-  private fun retryOrStop() = if (runAttemptCount < 2) Result.retry() else Result.failure()
+  private fun retryOrStop(expected: Long): Result {
+    if (runAttemptCount < 2) return Result.retry()
+    // A pause that can no longer resume must not keep blocking network rules,
+    // Places and the service restart.
+    android.util.Log.w("ResumeWorker", "Automatic resume failed; clearing the pause")
+    Everyday.clearPause(expected)
+    return Result.failure()
+  }
 }

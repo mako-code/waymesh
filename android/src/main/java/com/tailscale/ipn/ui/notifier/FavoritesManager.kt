@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 class FavoritesManager(
-    ipnStateFlow: StateFlow<Ipn.State>,
+    private val ipnStateFlow: StateFlow<Ipn.State>,
     netmapFlow: StateFlow<Netmap.NetworkMap?>,
     private val scope: CoroutineScope,
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -120,7 +120,7 @@ class FavoritesManager(
     _favorites.value = null
   }
 
-  private fun load(profile: ProfileID, isRetry: Boolean = false) {
+  private fun load(profile: ProfileID, attempt: Int = 0) {
     val loadGeneration = generation
     client.getFavorites { result ->
       scope.launch(dispatcher) {
@@ -133,16 +133,18 @@ class FavoritesManager(
             .onFailure {
               TSLog.e(TAG, "Error loading favorites: ${it.message}")
               loadedForProfile = null
-              if (isRetry) return@onFailure
+              // Without loaded favorites the star does nothing, so keep trying while
+              // connected. Reconnecting starts a fresh load.
               scope.launch(dispatcher) {
-                delay(retryDelay)
+                delay(retryDelay * (1 shl attempt.coerceAtMost(5)))
                 if (
                     loadGeneration == generation &&
                         currentProfile == profile &&
-                        loadedForProfile == null
+                        loadedForProfile == null &&
+                        ipnStateFlow.value == Ipn.State.Running
                 ) {
                   loadedForProfile = profile
-                  load(profile, isRetry = true)
+                  load(profile, attempt + 1)
                 }
               }
             }

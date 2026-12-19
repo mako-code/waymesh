@@ -42,3 +42,36 @@ func (m *networkStateNotifier) peek() networkState {
 	defer m.mu.Unlock()
 	return m.latest
 }
+
+// appliedNetwork holds the last network state the backend applied.
+type appliedNetwork struct {
+	mu    sync.RWMutex
+	state networkState
+}
+
+func (n *appliedNetwork) apply(change networkState) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if change.networkHandle == 0 {
+		// Keep the last DNS servers while offline; the new network will replace
+		// them when its LinkProperties arrive.
+		change.dnsConfig = n.state.dnsConfig
+	}
+	n.state = change
+}
+
+func (n *appliedNetwork) dnsConfig() string {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.state.dnsConfig
+}
+
+// sendLatest replaces any unread value in ch, which must have a buffer of one,
+// with v. It never blocks as long as the caller is the only sender.
+func sendLatest[T any](ch chan T, v T) {
+	select {
+	case <-ch:
+	default:
+	}
+	ch <- v
+}

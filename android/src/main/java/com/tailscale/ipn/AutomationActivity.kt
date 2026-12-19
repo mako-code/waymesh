@@ -10,8 +10,10 @@ import com.tailscale.ipn.util.TSLog
 
 /**
  * AutomationActivity is a transparent, no-UI trampoline that connects or disconnects the VPN and
- * finishes immediately. It backs the launcher long-press shortcuts and can also be invoked from
- * Samsung Modes and Routines or Tasker.
+ * finishes immediately. This exported class is the entry point for other apps, such as Samsung
+ * Modes and Routines or Tasker, and acts only after the user opts in to external automation. The
+ * launcher shortcuts and the widget use the non-exported [LocalAutomationActivity], which skips
+ * that gate.
  *
  * It is an activity rather than an extension of [IPNReceiver]'s broadcasts because starting an
  * activity reliably wakes an app that the OS has force-stopped or put into deep sleep, e.g. under
@@ -24,7 +26,7 @@ open class AutomationActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
-    if (this !is LocalAutomationActivity && !ExternalAutomation.allowed(this)) {
+    if (this !is LocalAutomationActivity && !ExternalAutomation.admit(this)) {
       finish()
       return
     }

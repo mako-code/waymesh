@@ -462,7 +462,6 @@ class MainActivity : ComponentActivity() {
                       onNavigateToManagedBy = { openPage(ManagedByRoute) },
                       onNavigateToUserSwitcher = { openPage(UserSwitcherRoute) },
                       onNavigateToPermissions = { openPage(PermissionsRoute) },
-                      onBackToSettings = backTo<SettingsRoute>(),
                       onNavigateBackHome = backTo<MainRoute>(),
                   )
               fun exitNodePickerNav(entry: NavBackStackEntry) =

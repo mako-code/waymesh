@@ -10,7 +10,7 @@ on:
   push:
     branches:
       - main
-      - "release-branch/*"
+      - "release/*"
     tags: ["v*"]
   pull_request:
     # all PRs on all branches
@@ -225,7 +225,6 @@ jobs:
           bash scripts/run-android-integration-test-docker.sh "$PWD/$apk" "${args[@]}" 2>&1 | tee "$SUITE-${GITHUB_RUN_ATTEMPT}.log"
 
       - name: Upload test artifacts
-        id: artifacts
         if: ${{ always() }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -236,10 +235,8 @@ jobs:
           retention-days: 14
 
       - name: Report test results
-        id: report
         if: ${{ always() }}
         continue-on-error: true
         uses: ./.github/actions/android-test-report
         with:
           check: ${{ matrix.suite }}
-          all-recordings-url: ${{ steps.artifacts.outputs.artifact-url }}

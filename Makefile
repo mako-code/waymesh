@@ -8,8 +8,8 @@
 # will force a rebuild of the docker image.  If there is an existing image
 # with this name, it will be used.
 #
-# The convention here is tailscale-android-build-amd64-<date>
-DOCKER_IMAGE := waymesh-android-build-amd64-20261213-1
+# The convention here is waymesh-android-build-amd64-<date>-<n>
+DOCKER_IMAGE := waymesh-android-build-amd64-20261219-1
 
 # The integration test image contains the Android emulator, system image, SDK,
 # build-tools, NDK, adb, and helper tools needed to run the emulator-backed Go
@@ -48,8 +48,6 @@ endif
 ANDROID_BUILD_TOOLS_VERSION := $(shell grep '^androidBuildToolsVersion=' android/gradle.properties | cut -d'=' -f2)
 
 DEBUG_APK := tailscale-debug.apk
-RELEASE_AAB := tailscale-release.aab
-RELEASE_TV_AAB := tailscale-tv-release.aab
 
 # Use the same version counter in Gradle, CI and manual builds.
 VERSION_CODE_BASE ?= $(shell grep '^waymeshVersionCode=' android/gradle.properties | cut -d= -f2)
@@ -162,27 +160,12 @@ $(DEBUG_APK): libtailscale debug-symbols version gradle-dependencies build-unstr
 	(cd android && ./gradlew test assembleDebug)
 	install -C android/build/outputs/apk/debug/android-debug.apk $@
 
-# Keep the optional TV bundle available without sharing keys with Gradle or Docker.
-.PHONY: release release-tv
+.PHONY: release
 release: waymesh-release
-release-tv: $(RELEASE_TV_AAB)
 
 # gradle-dependencies groups together the android sources and libtailscale needed to assemble tests/debug/release builds.
 .PHONY: gradle-dependencies
 gradle-dependencies: $(shell find android -type f -not -path "android/build/*" -not -path "android/libs/*" -not -path '*/.*') $(LIBTAILSCALE_AAR) tailscale.version
-
-$(RELEASE_AAB): version gradle-dependencies
-	@echo "Building release AAB"
-	(cd android && ./gradlew test bundleRelease -PVERSION_CODE_BASE=$(VERSION_CODE_BASE))
-	install -C ./android/build/outputs/bundle/release/android-release.aab $@
-
-# PLATFORM=tv signals to Gradle that we should build for AndroidTV. Gradle
-# reserves the last digit of VERSION_CODE_BASE for the platform, so phone/tablet
-# builds use ...0 and TV builds use ...1.
-$(RELEASE_TV_AAB): version gradle-dependencies
-	@echo "Building TV release AAB"
-	(cd android && ./gradlew test bundleRelease -PVERSION_CODE_BASE=$(VERSION_CODE_BASE) -PPLATFORM=tv)
-	install -C ./android/build/outputs/bundle/release/android-release.aab $@
 
 tailscale-test.apk: version gradle-dependencies
 	(cd android && ./gradlew assembleDebugAndroidTest)
@@ -195,16 +178,16 @@ tailscale-test.apk: version gradle-dependencies
 MKVERSION := ./tool/go run tailscale.com/cmd/mkversion
 
 # Branch commits update the branch ref without necessarily touching .git/HEAD.
-# Exported source archives can instead ship a matching tailscale.version.
+# tailscale.version is ignored by Git, so exported source archives never contain
+# it. Outside a Git checkout, a copy generated from the same commit is required.
 ifneq ($(wildcard .git),)
 .PHONY: refresh-version
 tailscale.version: refresh-version go.mod go.sum go.toolchain.rev
 	@set -e; temp=$$(mktemp ./tailscale.version.XXXXXX); trap 'rm -f "$$temp"' EXIT; \
 		$(MKVERSION) > "$$temp"; cmp -s "$$temp" "$@" || mv "$$temp" "$@"
 else
-# Archive extraction timestamps don't describe the Git revision. Use the exported stamps.
 tailscale.version:
-	@echo "Source archive is missing tailscale.version. Generate it in the source checkout." >&2; exit 1
+	@echo "tailscale.version is missing. Build from a Git checkout, or copy the file generated there for the same commit." >&2; exit 1
 endif
 
 .PHONY: version
@@ -288,13 +271,16 @@ androidpath:
 update-oss: ## Refresh the Tailscale engine and matching toolchain from the stable track
 	@set -e; \
 		version=$$(./tool/go list -m -f '{{.Version}}' tailscale.com@latest); \
-		echo "$$version" | grep -Eq '^v[0-9]+[.][0-9]*[02468][.][0-9]+$$' || exit 1; \
+		echo "$$version" | grep -Eq '^v[0-9]+[.][0-9]*[02468][.][0-9]+$$' || \
+			{ echo "Latest tailscale.com $$version is not a stable (even minor) release" >&2; exit 1; }; \
 		echo "Updating tailscale.com to $$version"; \
 		dir=$$(./tool/go mod download -json "tailscale.com@$$version" | \
 			python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])'); \
-		grep -Eq '^[0-9a-f]{40}$$' "$$dir/go.toolchain.rev"; \
+		grep -Eq '^[0-9a-f]{40}$$' "$$dir/go.toolchain.rev" || \
+			{ echo "tailscale.com $$version has no usable go.toolchain.rev" >&2; exit 1; }; \
 		./tool/go get "tailscale.com@$$version"; \
-		cmp -s "$$dir/go.toolchain.rev" go.toolchain.rev || cp "$$dir/go.toolchain.rev" go.toolchain.rev
+		cmp -s "$$dir/go.toolchain.rev" go.toolchain.rev || cp "$$dir/go.toolchain.rev" go.toolchain.rev; \
+		python3 scripts/update-toolchain-sums.py
 	./tool/go mod tidy
 
 # Get the commandline tools package, this provides (among other things) the sdkmanager binary.
@@ -311,7 +297,6 @@ $(ANDROID_HOME)/cmdline-tools/latest/bin/sdkmanager:
 .PHONY: androidsdk
 androidsdk: $(ANDROID_HOME)/cmdline-tools/latest/bin/sdkmanager ## Install the set of Android SDK packages we need.
 	yes | $(ANDROID_HOME)/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null
-	$(ANDROID_HOME)/cmdline-tools/latest/bin/sdkmanager --update
 	$(ANDROID_HOME)/cmdline-tools/latest/bin/sdkmanager $(ANDROID_SDK_PACKAGES)
 
 # Normally in make you would simply take a dependency on the task that provides
@@ -330,7 +315,12 @@ go-test: ## Run the Go tests (excludes packages requiring Android NDK)
 	./tool/go test $$(./tool/go list ./... | grep -v '^github.com/tailscale/tailscale-android/libtailscale$$')
 	./tool/go test ./libtailscale/tunnelpolicy.go ./libtailscale/tunnelpolicy_test.go
 	./tool/go test ./libtailscale/multitun.go ./libtailscale/multitun_test.go
-	./tool/go test ./libtailscale/filestreams.go ./libtailscale/streamutil.go ./libtailscale/fileops.go ./libtailscale/fileops_test.go
+	./tool/go test ./libtailscale/filestreams.go ./libtailscale/streamutil.go ./libtailscale/fileops.go ./libtailscale/fileops_test.go ./libtailscale/streamutil_test.go
+	./tool/go test ./libtailscale/networkstatenotifier.go ./libtailscale/networkstatenotifier_test.go ./libtailscale/networkchange_test.go
+	@# The libtailscale package needs the NDK, so its tests run as file sets above.
+	@for f in libtailscale/*_test.go; do \
+		grep -q "\./$$f" $(firstword $(MAKEFILE_LIST)) || { echo "go-test does not run $$f"; exit 1; }; \
+	done
 
 .PHONY: test
 test: gradle-dependencies ## Run the Android tests
@@ -479,21 +469,14 @@ android-smoke-test-run: docker-build-android-integration-image docker-android-in
 docker-remove-build-image: ## Removes the current docker build image
 	docker rmi --force $(DOCKER_IMAGE)
 
-.PHONY: docker-all ## Makes a fresh docker environment, builds docker and cleans up. For CI.
-docker-all: docker-build-image docker-run-build $(DOCKER_IMAGE)
-
 .PHONY: docker-shell
 docker-shell: docker-build-image docker-android-dir ## Builds a docker image with the android build env and opens a shell
 	docker run --rm $(DOCKER_RUN_VOLS) -it $(DOCKER_IMAGE) /bin/bash
 
-.PHONY: docker-remove-shell-image
-docker-remove-shell-image: ## Removes all docker shell image
-	@echo "docker-remove-shell-image retained for backward compatibility, but is a no-op; docker-shell now uses build image"
-
 .PHONY: clean
-clean: ## Remove build artifacts. Does not purge docker build envs. Use dockerRemoveEnv for that.
+clean: ## Remove build artifacts. Does not purge docker build envs. Use docker-remove-build-image for that.
 	@echo "Cleaning up old build artifacts"
-	-rm -rf android/build $(DEBUG_APK) $(RELEASE_AAB) $(RELEASE_TV_AAB) $(LIBTAILSCALE_AAR) android/libs *.apk *.aab
+	-rm -rf android/build $(DEBUG_APK) $(LIBTAILSCALE_AAR) android/libs *.apk *.aab
 	@echo "Cleaning cached toolchain"
 	-rm -rf $(HOME)/.cache/tailscale-go{,.extracted}
 	-pkill -f gradle

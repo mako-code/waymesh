@@ -9,13 +9,16 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.location.Location
+import android.location.LocationManager
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.core.location.LocationManagerCompat
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.location.Geofence
@@ -24,6 +27,11 @@ import com.google.android.gms.location.GeofencingRequest
 import com.google.android.gms.location.LocationServices
 import com.tailscale.ipn.IPNService
 import com.tailscale.ipn.UninitializedApp
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -54,11 +62,18 @@ internal data class Place(
         else -> departure
       }
 
-  fun overlaps(other: Place): Boolean {
-    val distance = FloatArray(1)
-    Location.distanceBetween(lat, lon, other.lat, other.lon, distance)
-    return distance[0] <= radius + other.radius
-  }
+  fun overlaps(other: Place) =
+      metresBetween(lat, lon, other.lat, other.lon) <= radius + other.radius
+}
+
+// Haversine on a spherical Earth. Its error (under 0.5%) is a few metres at place radii.
+internal fun metresBetween(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+  val dLat = Math.toRadians(lat2 - lat1)
+  val dLon = Math.toRadians(lon2 - lon1)
+  val a =
+      sin(dLat / 2).pow(2) +
+          cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2)
+  return 2 * 6_371_008.8 * asin(sqrt(a.coerceAtMost(1.0)))
 }
 
 // A Google Play services callback may arrive after the editor has been recreated,
@@ -90,6 +105,14 @@ internal fun List<Place>.crossing(ids: Set<String>, entered: Boolean): Crossing?
   return if (changed) Crossing(updated, action) else null
 }
 
+private val placesJson = Json { ignoreUnknownKeys = true }
+
+// Null means stored rules exist but this version cannot read them. Saving over
+// them would discard every rule, for example after a downgrade.
+internal fun decodePlaces(raw: String?): List<Place>? =
+    if (raw == null) emptyList()
+    else runCatching { placesJson.decodeFromString<List<Place>>(raw) }.getOrNull()
+
 internal fun Context.hasPreciseLocation() =
     checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
@@ -109,11 +132,10 @@ internal class Places(private val context: Context) {
         GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) ==
             ConnectionResult.SUCCESS
 
+  private fun stored() = decodePlaces(prefs.getString("rules", null))
+
   val places: List<Place>
-    get() = runCatching {
-      Json.decodeFromString<List<Place>>(prefs.getString("rules", null) ?: "[]")
-    }
-        .getOrDefault(emptyList())
+    get() = stored().orEmpty()
 
   var registrationError: Int? = null
 
@@ -124,8 +146,10 @@ internal class Places(private val context: Context) {
     if (!failed && places.any { it.enabled }) prefs.edit { putBoolean("failed", true) }
   }
 
-  private fun save(items: List<Place>) {
-    prefs.edit { putString("rules", Json.encodeToString(items)) }
+  private fun save(items: List<Place>): Boolean {
+    if (stored() == null) return false
+    prefs.edit { putString("rules", placesJson.encodeToString(items)) }
+    return true
   }
 
   fun disable(id: String, delete: Boolean) {
@@ -158,28 +182,34 @@ internal class Places(private val context: Context) {
     register(listOf(place)) { ok ->
       if (ok) {
         val current = places
-        if (context.hasPlacePermissions() && current.canEnable(place, replaceId)) {
-          save(
-              if (replaceId == null) current + place
-              else current.map { if (it.id == replaceId) place else it },
-          )
+        if (
+            context.hasPlacePermissions() &&
+                current.canEnable(place, replaceId) &&
+                save(
+                    if (replaceId == null) current + place
+                    else current.map { if (it.id == replaceId) place else it },
+                )
+        ) {
+          done(true)
         } else {
           if (current.none { it.id == place.id && it.enabled }) unregister(listOf(place.id))
           done(false)
-          return@register
         }
-      }
-      done(ok)
+      } else done(false)
     }
   }
 
   fun restore(done: (Boolean) -> Unit) {
-    val active = places.filter { it.enabled }
+    val rules = places
+    val active = rules.filter { it.enabled }
     if (active.isEmpty()) {
       prefs.edit { remove("failed") }
       done(true)
       return
     }
+    // Fences may have been missing, so the saved side can be wrong and would
+    // swallow the next real crossing. No initial event resyncs it.
+    if (rules.any { it.inside != null }) save(rules.map { it.copy(inside = null) })
     register(active) { ok ->
       // Registration and pause/forget can finish in either order. Never leave
       // a stale fence monitored or report failure for an already removed rule.
@@ -246,7 +276,11 @@ internal class Places(private val context: Context) {
               if (it.isSuccessful) {
                 val current =
                     places.filter { place -> place.enabled }.map { place -> place.id }.toSet()
-                unregister(rules.map { place -> place.id }.filterNot { id -> id in current })
+                val ids = rules.map { place -> place.id }
+                unregister(ids.filterNot { id -> id in current })
+                // The timeout already reported failure. Every enabled rule is monitored now.
+                if (ids.containsAll(current) && context.hasPlacePermissions())
+                    prefs.edit { remove("failed") }
               }
               return@addOnCompleteListener
             }
@@ -274,9 +308,12 @@ internal class Places(private val context: Context) {
     // start the Go engine, register network monitors or start a service.
     val shouldConnect = action == PlaceAction.CONNECT
     if (app.hasActiveVpn() == shouldConnect) return
-    if (!app.isAbleToStartVPN() || VpnService.prepare(context) != null) return
     if (com.tailscale.ipn.Everyday.paused() || (shouldConnect && com.tailscale.ipn.Everyday.held()))
         return
+    if (!app.isAbleToStartVPN() || VpnService.prepare(context) != null) {
+      com.tailscale.ipn.Everyday.blocked()
+      return
+    }
     com.tailscale.ipn.Everyday.log(
         if (shouldConnect) com.tailscale.ipn.Event.PLACE_CONNECT
         else com.tailscale.ipn.Event.PLACE_STOP,
@@ -297,6 +334,33 @@ internal class Places(private val context: Context) {
 
   companion object {
     const val EVENT = "app.waymesh.android.PLACE_EVENT"
+
+    // Play services drops fences on force stop, on a data clear and while location
+    // is off (GEOFENCE_NOT_AVAILABLE). None of these reach a manifest receiver, so
+    // re-register when the process starts and when location returns while it runs.
+    // Rule edits happen on the main thread.
+    fun monitor(context: Context) {
+      val app = context.applicationContext
+      Handler(Looper.getMainLooper()).post {
+        val store = Places(app)
+        if (store.places.any { it.enabled }) store.restore {}
+        ContextCompat.registerReceiver(
+            app,
+            object : BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent) {
+                val current = Places(app)
+                val on =
+                    app.getSystemService(LocationManager::class.java)?.let {
+                      LocationManagerCompat.isLocationEnabled(it)
+                    } == true
+                if (on && current.failed) current.restore {}
+              }
+            },
+            IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+      }
+    }
   }
 }
 

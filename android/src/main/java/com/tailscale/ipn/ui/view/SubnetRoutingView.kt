@@ -82,6 +82,7 @@ fun SubnetRoutingView(
         EditSubnetRouteDialogView(
             valueFlow = subnetRoutingViewModel.dialogTextFieldValue,
             isValueValidFlow = subnetRoutingViewModel.isTextFieldValueValid,
+            errorFlow = subnetRoutingViewModel.dialogError,
             onValueChange = subnetRoutingViewModel::updateDialogTextFieldValue,
             onCommit = { subnetRoutingViewModel.doneEditingRoute(newValue = it) },
             onCancel = { subnetRoutingViewModel.stopEditingRoute() },

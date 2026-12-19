@@ -31,11 +31,12 @@
 <string name="tools_wifi">Connect on Wi-Fi</string>
 <string name="tools_except">Skip a Wi-Fi network</string>
 <string name="tools_except_name">Skip %1$s</string>
-<string name="tools_wifi_hint">Leave blank for all networks. Reading Wi-Fi names may require location access. Unknown names still trigger a connection. Rules never disconnect by Wi-Fi name.</string>
+<string name="tools_except_inactive">Allow location all the time so Waymesh can read Wi-Fi names in the background. Until then, the Wi-Fi rule does not connect.</string>
+<string name="tools_wifi_hint">Leave blank for all networks. Reading Wi-Fi names needs location access. While a network is skipped, a Wi-Fi network whose name can’t be read does not trigger a connection. Rules never disconnect by Wi-Fi name.</string>
 <string name="tools_last">Last request · %1$s</string>
 <string name="tools_ssid">Exact Wi-Fi name</string>
 <string name="tools_activity">Battery and network activity</string>
-<string name="tools_counts">Since Waymesh started\nConnections · %1$d\nDirect replies · %2$d\nRelayed replies · %3$d</string>
+<string name="tools_counts">Since Waymesh started\nConnections · %1$d\nPing tool replies, direct · %2$d\nPing tool replies, relayed · %3$d</string>
 <string name="tools_traffic">Android app traffic since boot\n%1$s received · %2$s sent\nThese counters do not measure energy or all VPN traffic.</string>
 <string name="tools_refresh">Refresh traffic</string>
 <string name="tools_log">Connection history</string>

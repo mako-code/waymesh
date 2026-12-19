@@ -35,7 +35,6 @@ fun PermissionsView(
     permissionsViewModel: PermissionsViewModel = viewModel(),
 ) {
   val permissions = Permissions.withGrantedStatus
-
   SettingsPage(R.string.permissions, backToSettings, isTv = AndroidTVUtil.isAndroidTV()) {
     // Only two or three rows. Avoid composing them during layout while
     // the navigation transition is starting.
@@ -44,7 +43,7 @@ fun PermissionsView(
         permissions.forEachIndexed { index, (permission, granted) ->
           if (index > 0) Lists.ItemDivider()
           ListItem(
-              modifier = Modifier.clickable { navToNotificationsView() },
+              modifier = Modifier.clickable(onClick = navToNotificationsView),
               leadingContent = {
                 Icon(
                     painterResource(R.drawable.baseline_notifications_none_24),

@@ -4,30 +4,31 @@
 package libtailscale
 
 import (
+	"fmt"
 	"io"
-	"log"
 )
 
-// adaptInputStream wraps an [InputStream] into an [io.ReadCloser].
-// It launches a goroutine to stream reads into a pipe.
+// adaptInputStream wraps an [InputStream] into an [io.ReadCloser] and takes
+// ownership of in. A goroutine streams reads into a pipe and closes in once
+// the stream ends, fails, or the returned reader is closed.
 func adaptInputStream(in InputStream) io.ReadCloser {
 	if in == nil {
 		return nil
 	}
 	r, w := io.Pipe()
 	go func() {
-		defer w.Close()
+		defer in.Close()
 		for {
 			b, err := in.Read()
 			if err != nil {
-				log.Printf("error reading from inputstream: %v", err)
+				w.CloseWithError(fmt.Errorf("reading input stream: %w", err))
 				return
 			}
 			if b == nil {
+				w.Close()
 				return
 			}
 			if _, err := w.Write(b); err != nil {
-				log.Printf("error writing to pipe: %v", err)
 				return
 			}
 		}

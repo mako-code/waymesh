@@ -63,11 +63,7 @@ class IntegrationLoginWorker(context: Context, params: WorkerParameters) :
           LoggedOut = false
         }
 
-    val prefs = await<Ipn.Prefs> { client.editPrefs(maskedPrefs, it) }.getOrThrow()
-    prefs.WantRunning = true
-
-    val opts = Ipn.Options(UpdatePrefs = prefs, AuthKey = authKey)
-    await<Unit> { client.start(opts, it) }.getOrThrow()
+    await<Unit> { client.editPrefsAndStart(maskedPrefs, authKey, it) }.getOrThrow()
     await<Unit> { client.startLoginInteractive(it) }.getOrThrow()
     app.startVPN()
   }

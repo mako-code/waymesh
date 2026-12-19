@@ -33,15 +33,10 @@ class RunExitNodeViewModel(
   private val _isRunningExitNode = MutableStateFlow(false)
   val isRunningExitNode: StateFlow<Boolean> = _isRunningExitNode
 
-  private var lastPrefs: Ipn.Prefs? = null
-
   init {
     viewModelScope.launch {
       dataSource.prefs.collect { prefs ->
-        prefs?.let {
-          lastPrefs = it
-          _isRunningExitNode.value = AdvertisedRoutesHelper.exitNodeOnFromPrefs(it)
-        }
+        prefs?.let { _isRunningExitNode.value = AdvertisedRoutesHelper.exitNodeOnFromPrefs(it) }
       }
     }
   }

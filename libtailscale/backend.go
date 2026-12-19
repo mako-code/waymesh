@@ -46,8 +46,7 @@ type App struct {
 	dataDir string
 
 	// passes along SAF file information for the taildrop manager
-	directFileRoot  string
-	shareFileHelper ShareFileHelper
+	fileOps *androidFileOps
 
 	// appCtx is a global reference to the com.tailscale.ipn.App instance.
 	appCtx AppContext
@@ -67,7 +66,7 @@ type App struct {
 	logger atomic.Pointer[logtail.Logger]
 }
 
-func start(dataDir, directFileRoot string, hwAttestationPref bool, appCtx AppContext) Application {
+func start(dataDir string, hwAttestationPref bool, appCtx AppContext) Application {
 	defer func() {
 		if p := recover(); p != nil {
 			log.Printf("panic in Start %s: %s", p, debug.Stack())
@@ -91,7 +90,7 @@ func start(dataDir, directFileRoot string, hwAttestationPref bool, appCtx AppCon
 		os.Setenv("HOME", dataDir)
 	}
 
-	return newApp(dataDir, directFileRoot, hwAttestationPref, appCtx)
+	return newApp(dataDir, hwAttestationPref, appCtx)
 }
 
 type backend struct {
@@ -118,19 +117,11 @@ type backend struct {
 
 	// androidNetwork is the last network snapshot applied by runBackend. DNS
 	// recompilation reads its DNS config rather than Kotlin's newer queued state.
-	androidNetworkMu sync.RWMutex
-	androidNetwork   networkState
+	androidNetwork appliedNetwork
 }
 
 func (b *backend) applyAndroidNetworkChange(change networkState) {
-	b.androidNetworkMu.Lock()
-	if change.networkHandle == 0 {
-		// Keep the last DNS servers while offline; the new network will replace
-		// them when its LinkProperties arrive.
-		change.dnsConfig = b.androidNetwork.dnsConfig
-	}
-	b.androidNetwork = change
-	b.androidNetworkMu.Unlock()
+	b.androidNetwork.apply(change)
 
 	netmon.UpdateLastKnownDefaultGateway(change.gateway)
 	b.NetworkChanged(change.ifname)
@@ -138,7 +129,9 @@ func (b *backend) applyAndroidNetworkChange(change networkState) {
 
 type settingsFunc func(*router.Config, *dns.OSConfig) error
 
-func (a *App) runBackend(ctx context.Context, hardwareAttestation bool) error {
+// runBackend starts the backend and runs its event loop for the life of the
+// process. It returns only if the backend cannot be created.
+func (a *App) runBackend(hardwareAttestation bool) error {
 	paths.AppSharedDir.Store(a.dataDir)
 	hostinfo.SetOSVersion(a.osVersion())
 	hostinfo.SetPackage(a.appCtx.GetInstallSource())
@@ -173,7 +166,6 @@ func (a *App) runBackend(ctx context.Context, hardwareAttestation bool) error {
 	if hardwareAttestation {
 		a.backend.SetHardwareAttested()
 	}
-	defer b.CloseTUNs()
 
 	hc := localapi.HandlerConfig{
 		Actor:    ipnauth.Self,
@@ -203,33 +195,33 @@ func (a *App) runBackend(ctx context.Context, hardwareAttestation bool) error {
 
 	dnsRefresh := make(chan struct{}, 1)
 	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-dnsRefresh:
-				if err := b.sys.DNSManager.Get().RecompileDNSConfig(); err != nil {
-					if !errors.Is(err, dns.ErrNoDNSConfig) {
-						log.Printf("RecompileDNSConfig after Android network change: %v", err)
-					}
-					continue
+		for range dnsRefresh {
+			if err := b.sys.DNSManager.Get().RecompileDNSConfig(); err != nil {
+				if !errors.Is(err, dns.ErrNoDNSConfig) {
+					log.Printf("RecompileDNSConfig after Android network change: %v", err)
 				}
-				// SetDNS only caches the VPN DNS configuration. Flush it to the
-				// VPN builder, as the engine does after a major link change.
-				if err := b.vpnFacade.ReconfigureVPN(); err != nil {
-					log.Printf("ReconfigureVPN after Android DNS change: %v", err)
-				}
+				continue
+			}
+			// SetDNS only caches the VPN DNS configuration. Flush it to the
+			// VPN builder, as the engine does after a major link change.
+			if err := b.vpnFacade.ReconfigureVPN(); err != nil {
+				log.Printf("ReconfigureVPN after Android DNS change: %v", err)
 			}
 		}
 	}()
 
-	stateCh := make(chan ipn.State)
-	go b.backend.WatchNotifications(ctx, ipn.NotifyInitialPrefs|ipn.NotifyInitialState|ipn.NotifyNoNetMap, func() {}, func(notify *ipn.Notify) bool {
-		if notify.State != nil {
-			stateCh <- *notify.State
-		}
-		return true
-	})
+	// The backend closes a watch that falls behind, which would freeze state,
+	// so never block the watcher and hand the loop only the latest state.
+	stateCh := make(chan ipn.State, 1)
+	go func() {
+		b.backend.WatchNotifications(context.Background(), ipn.NotifyInitialState, func() {}, func(notify *ipn.Notify) bool {
+			if notify.State != nil {
+				sendLatest(stateCh, *notify.State)
+			}
+			return true
+		})
+		log.Printf("[unexpected] backend state watch ended; tunnel state is frozen")
+	}()
 	// Only this event loop owns the Android tunnel. Reconcile all inputs
 	// through one gate, including DNS-only changes during device approval.
 	var refreshPending bool
@@ -395,7 +387,7 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 
 	netMon, err := netmon.New(b.bus, logf)
 	if err != nil {
-		log.Printf("netmon.New: %v", err)
+		return nil, fmt.Errorf("netmon.New: %w", err)
 	}
 	b.netMon = netMon
 	b.setupLogs(dataDir, logID, logf, sys.HealthTracker.Get(), a.isClientLoggingEnabled())
@@ -420,12 +412,15 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 		EventBus:       sys.Bus.Get(),
 	})
 	if err != nil {
+		netMon.Close()
 		return nil, fmt.Errorf("runBackend: NewUserspaceEngine: %v", err)
 	}
 	sys.Set(engine)
 	b.logIDPublic = logID.Public()
 	ns, err := netstack.Create(logf, sys.Tun.Get(), engine, sys.MagicSock.Get(), dialer, sys.DNSManager.Get(), sys.ProxyMapper())
 	if err != nil {
+		engine.Close()
+		netMon.Close()
 		return nil, fmt.Errorf("netstack.Create: %w", err)
 	}
 	sys.Set(ns)
@@ -436,15 +431,17 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 		w.Start()
 	}
 	lb, err := ipnlocal.NewLocalBackend(logf, logID.Public(), sys, 0)
-	if ext, ok := ipnlocal.GetExt[*taildrop.Extension](lb); ok {
-		ext.SetFileOps(newAndroidFileOps(a.shareFileHelper))
-	}
-
 	if err != nil {
 		engine.Close()
+		netMon.Close()
 		return nil, fmt.Errorf("runBackend: NewLocalBackend: %v", err)
 	}
+	if ext, ok := ipnlocal.GetExt[*taildrop.Extension](lb); ok {
+		ext.SetFileOps(a.fileOps)
+	}
 	if err := ns.Start(lb); err != nil {
+		lb.Shutdown() // closes the engine
+		netMon.Close()
 		return nil, fmt.Errorf("startNetstack: %w", err)
 	}
 	if b.logger != nil {
@@ -470,7 +467,7 @@ func (a *App) watchFileOpsChanges() {
 		select {
 		case helper := <-onShareFileHelper:
 			log.Printf("Got ShareFileHelper")
-			a.shareFileHelper = helper
+			a.fileOps.setHelper(helper)
 		}
 	}
 }

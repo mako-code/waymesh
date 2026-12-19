@@ -368,10 +368,6 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
     }
   }
 
-  fun searchPeers(searchTerm: String) {
-    this.searchTerm.set(searchTerm)
-  }
-
   fun enableSearchAutoFocus() {
     autoFocusSearch = true
   }

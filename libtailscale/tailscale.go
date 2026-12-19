@@ -4,7 +4,6 @@
 package libtailscale
 
 import (
-	"context"
 	"log"
 	"net/http"
 	"path/filepath"
@@ -30,11 +29,11 @@ const (
 	customLoginServerPrefKey = "customloginserver"
 )
 
-func newApp(dataDir, directFileRoot string, hardwareAttestationPref bool, appCtx AppContext) Application {
+func newApp(dataDir string, hardwareAttestationPref bool, appCtx AppContext) Application {
 	a := &App{
-		directFileRoot: directFileRoot,
-		dataDir:        dataDir,
-		appCtx:         appCtx,
+		dataDir: dataDir,
+		appCtx:  appCtx,
+		fileOps: newAndroidFileOps(nil),
 	}
 	a.ready.Add(2)
 
@@ -62,8 +61,7 @@ func newApp(dataDir, directFileRoot string, hardwareAttestationPref bool, appCtx
 			}
 		}()
 
-		ctx := context.Background()
-		if err := a.runBackend(ctx, hwAttestEnabled); err != nil {
+		if err := a.runBackend(hwAttestEnabled); err != nil {
 			fatalErr(err)
 		}
 	}()

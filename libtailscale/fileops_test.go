@@ -23,3 +23,18 @@ func TestAndroidFileStatPreservesMetadata(t *testing.T) {
 		t.Fatalf("received name=%q size=%d time=%v", got.Name(), got.Size(), got.ModTime())
 	}
 }
+
+func TestAndroidFileOpsUsesHelperSetAfterCreation(t *testing.T) {
+	ops := newAndroidFileOps(nil)
+	if _, _, err := ops.OpenWriter("photo.jpg", 0, 0o600); err == nil {
+		t.Fatal("OpenWriter succeeded without a ShareFileHelper")
+	}
+	ops.setHelper(testFileMetadata{})
+	got, err := ops.Stat("draft.pdf.partial")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name() != "draft.pdf.partial" {
+		t.Fatalf("Stat name = %q, want %q", got.Name(), "draft.pdf.partial")
+	}
+}

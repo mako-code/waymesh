@@ -35,6 +35,8 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   @Volatile private var tunnelRequested = false
   private var loginTimeout: kotlinx.coroutines.Job? = null
   private var sessionEnd: kotlinx.coroutines.Job? = null
+  // close() must not stop a service that already has a newer start queued.
+  private var lastStartId = 0
 
   override fun id(): String {
     return randomID
@@ -69,6 +71,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    lastStartId = startId
     return when (intent?.action) {
       ACTION_PAUSE,
       ACTION_STOP_AT_PLACE -> {
@@ -143,7 +146,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
                       } ?: false
                   // A rapid retry may already have scheduled a fresh foreground start.
                   if (cancelled && app.awaitingBrowser.value) return@launch
-                  if (!active.value && !tunnelRequested) stopSelf()
+                  if (!active.value && !tunnelRequested) stopSelfResult(lastStartId)
                 }
         if (active.value) START_STICKY else START_NOT_STICKY
       }
@@ -157,7 +160,13 @@ open class IPNService : VpnService(), libtailscale.IPNService {
                     intent.getLongExtra(AUTO_DEADLINE, -1),
                 )
         ) {
-          if (!tunnelRequested && loginTimeout == null) stopSelfResult(startId)
+          if (!tunnelRequested && loginTimeout == null) {
+            // This start came through startForegroundService(). Stopping before entering the
+            // foreground crashes the process.
+            showForegroundNotification()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelfResult(startId)
+          }
           return if (tunnelRequested) START_STICKY else START_NOT_STICKY
         }
         showForegroundNotification()
@@ -183,6 +192,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
           requestTunnel(restore = true)
           START_STICKY
         } else {
+          stopSelfResult(startId)
           START_NOT_STICKY
         }
       }
@@ -223,7 +233,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
     // closed. A synthetic Stopping state can stick on a rapid stop/start
     // because the backend may already have the final requested value.
     detachTunnel()
-    stopSelf()
+    stopSelfResult(lastStartId)
   }
 
   private fun detachTunnel() {
@@ -300,7 +310,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   private fun configIntent(): PendingIntent {
     return PendingIntent.getActivity(
         this,
-        0,
+        CONFIGURE_REQUEST_CODE,
         Intent(this, MainActivity::class.java),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
@@ -309,16 +319,16 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   private fun allowApp(b: Builder, name: String) {
     try {
       b.addAllowedApplication(name)
-    } catch (e: PackageManager.NameNotFoundException) {
-      TSLog.e(TAG, "Failed to add allowed application: $e")
+    } catch (_: PackageManager.NameNotFoundException) {
+      TSLog.e(TAG, "Failed to add an allowed application that is not installed")
     }
   }
 
   private fun disallowApp(b: Builder, name: String) {
     try {
       b.addDisallowedApplication(name)
-    } catch (e: PackageManager.NameNotFoundException) {
-      TSLog.e(TAG, "Failed to add disallowed application: $e")
+    } catch (_: PackageManager.NameNotFoundException) {
+      TSLog.e(TAG, "Failed to add a disallowed application that is not installed")
     }
   }
 
@@ -365,7 +375,8 @@ open class IPNService : VpnService(), libtailscale.IPNService {
       // via Tailscale
       packagesList = UninitializedApp.get().selectedPackageNames()
       allowPackages = UninitializedApp.get().allowSelectedPackages()
-      TSLog.d(TAG, "Application packages were set by user: $packagesList")
+      // Which apps the user routes is private, and these logs can be uploaded.
+      TSLog.d(TAG, "Application packages were set by user: ${packagesList.size} selected")
     }
 
     packagesList =
@@ -377,15 +388,11 @@ open class IPNService : VpnService(), libtailscale.IPNService {
         )
 
     if (allowPackages) {
-      for (packageName in packagesList) {
-        TSLog.d(TAG, "Including app: $packageName")
-        allowApp(b, packageName)
-      }
+      TSLog.d(TAG, "Including ${packagesList.size} apps")
+      for (packageName in packagesList) allowApp(b, packageName)
     } else {
-      for (packageName in packagesList) {
-        TSLog.d(TAG, "Disallowing app: $packageName")
-        disallowApp(b, packageName)
-      }
+      TSLog.d(TAG, "Disallowing ${packagesList.size} apps")
+      for (packageName in packagesList) disallowApp(b, packageName)
     }
 
     return VPNServiceBuilder(b)
@@ -395,6 +402,8 @@ open class IPNService : VpnService(), libtailscale.IPNService {
     // Both JNI calls rendezvous with the same Go event loop. Keep them off
     // the UI thread and ordered across old and new Android service instances.
     private val nativeCommands = Dispatchers.IO.limitedParallelism(1)
+    // PendingIntent identity ignores Intent flags. Other MainActivity intents use their own codes.
+    private const val CONFIGURE_REQUEST_CODE = 5
     const val ACTION_PAUSE = "app.waymesh.android.PAUSE"
     const val AUTO_DEADLINE = "automaticDeadline"
     const val ACTION_START_VPN = "app.waymesh.android.START_VPN"

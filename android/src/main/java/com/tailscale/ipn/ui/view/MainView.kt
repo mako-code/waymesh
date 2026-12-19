@@ -30,8 +30,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
-import androidx.compose.material.icons.outlined.Clear
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -46,7 +44,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -58,10 +55,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -96,7 +91,6 @@ import com.tailscale.ipn.ui.theme.exitNodeToggleButton
 import com.tailscale.ipn.ui.theme.listItem
 import com.tailscale.ipn.ui.theme.minTextSize
 import com.tailscale.ipn.ui.theme.primaryListItem
-import com.tailscale.ipn.ui.theme.searchBarColors
 import com.tailscale.ipn.ui.theme.secondaryButton
 import com.tailscale.ipn.ui.theme.short
 import com.tailscale.ipn.ui.theme.surfaceContainerListItem
@@ -194,7 +188,7 @@ fun MainView(
                         ) {
                           Icon(
                               painterResource(id = it),
-                              contentDescription = null,
+                              contentDescription = stringResource(R.string.wm_health),
                               modifier = Modifier.size(16.dp),
                               tint = MaterialTheme.colorScheme.error,
                           )
@@ -259,7 +253,6 @@ fun MainView(
                     viewModel = viewModel,
                     onNavigateToPeerDetails = navigation.onNavigateToPeerDetails,
                     onSearchBarClick = navigation.onNavigateToSearch,
-                    onSearch = { viewModel.searchPeers(it) },
                 )
           }
           Ipn.State.NoState,
@@ -482,7 +475,7 @@ private fun SettingsButton(action: () -> Unit) {
   IconButton(modifier = Modifier.size(24.dp), onClick = { action() }) {
     Icon(
         Icons.Outlined.Settings,
-        contentDescription = "Open settings",
+        contentDescription = stringResource(R.string.settings_title),
         tint = MaterialTheme.colorScheme.onSurfaceVariant,
     )
   }
@@ -575,7 +568,7 @@ fun ConnectView(
           Icon(
               modifier = Modifier.size(40.dp),
               imageVector = Icons.Outlined.Lock,
-              contentDescription = "Device requires authentication",
+              contentDescription = null,
           )
           Text(
               text = stringResource(id = R.string.machine_auth_required),
@@ -733,9 +726,7 @@ fun PeerList(
     viewModel: MainViewModel,
     onNavigateToPeerDetails: (Tailcfg.Node) -> Unit,
     onSearchBarClick: () -> Unit,
-    onSearch: (String) -> Unit,
 ) {
-  val focusManager = LocalFocusManager.current
   val searchTermStr by viewModel.searchTerm.collectAsStateWithLifecycle()
   val peerList =
       if (searchTermStr.isBlank()) viewModel.homeDevices.collectAsStateWithLifecycle().value.groups
@@ -743,70 +734,18 @@ fun PeerList(
   val expandedPeer by viewModel.expandedMenuPeer.collectAsStateWithLifecycle()
   val netmap by viewModel.netmap.collectAsStateWithLifecycle()
   val showNoResults = searchTermStr.isNotEmpty() && peerList.isEmpty()
-  var isSearchFocussed by remember { mutableStateOf(false) }
-  var isListFocussed by remember { mutableStateOf(false) }
 
   // Restrict search to devices running API 33+ (see https://github.com/tailscale/corp/issues/27375)
   val enableSearch = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
   Column(modifier = Modifier.fillMaxSize()) {
-    if (enableSearch && FeatureFlags.isEnabled("enable_new_search")) {
-      Search(onSearchBarClick)
-    } else {
-      if (!isAndroidTV()) {
-        Box(
-            modifier =
-                Modifier.fillMaxWidth().background(color = MaterialTheme.colorScheme.surface),
-        ) {
-          OutlinedTextField(
-              modifier =
-                  Modifier.fillMaxWidth()
-                      .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 0.dp)
-                      .onFocusChanged { isSearchFocussed = it.isFocused },
-              singleLine = true,
-              shape = MaterialTheme.shapes.extraLarge,
-              colors = MaterialTheme.colorScheme.searchBarColors,
-              leadingIcon = {
-                Icon(imageVector = Icons.Outlined.Search, contentDescription = "search")
-              },
-              trailingIcon = {
-                if (isSearchFocussed) {
-                  IconButton(
-                      onClick = {
-                        focusManager.clearFocus()
-                        onSearch("")
-                      },
-                  ) {
-                    Icon(
-                        imageVector =
-                            if (searchTermStr.isEmpty()) Icons.Outlined.Close
-                            else Icons.Outlined.Clear,
-                        contentDescription = "clear search",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                  }
-                }
-              },
-              placeholder = {
-                Text(
-                    text = stringResource(id = R.string.search),
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
-                )
-              },
-              value = searchTermStr,
-              onValueChange = { onSearch(it) },
-          )
-        }
-      }
-    }
+    if (enableSearch && FeatureFlags.isEnabled("enable_new_search")) Search(onSearchBarClick)
 
     // Peers display
     LazyColumn(
         modifier =
             Modifier.fillMaxWidth()
                 .weight(1f) // LazyColumn gets the remaining vertical space
-                .onFocusChanged { isListFocussed = it.isFocused }
                 .background(color = MaterialTheme.colorScheme.surface)
                 .windowInsetsPadding(WindowInsets.navigationBars),
     ) {
@@ -833,11 +772,7 @@ fun PeerList(
         if (idx != 0) {
           item(key = "user_divider_${peerSet.id}") { Lists.ItemDivider() }
         }
-        if (isAndroidTV()) {
-          item { NodesSectionHeader(peerSet = peerSet) }
-        } else {
-          stickyHeader { NodesSectionHeader(peerSet = peerSet) }
-        }
+        item { NodesSectionHeader(peerSet = peerSet) }
         itemsWithDividers(peerSet.nodes, key = { it.StableID }) { peer ->
           ListItem(
               modifier =
@@ -1103,7 +1038,7 @@ fun Search(
         // Leading Icon
         Icon(
             imageVector = Icons.Outlined.Search,
-            contentDescription = "Search",
+            contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 0.dp), // Optional start padding for alignment
         )
