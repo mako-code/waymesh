@@ -201,18 +201,17 @@ class ShareActivity : ComponentActivity() {
     if (raw.isEmpty()) return null
 
     val text = stripChromeHighlightedTextShare(raw)
-    val kind = classifyKind(text)
-
-    return try {
-      val file = InlineShare.writeToCache(applicationContext, kind, text)
-      Ipn.OutgoingFile(Name = file.name, DeclaredSize = file.length()).apply {
-        this.uri = file.toUri()
-        this.inlineShare = InlineShare(kind = kind, content = text)
-      }
-    } catch (e: Exception) {
-      TSLog.e(TAG, "Failed to write inline share: $e")
-      null
-    }
+    val share = InlineShare(kind = classifyKind(text), content = text)
+    // Older versions left shared text in plain files here.
+    cacheDir.listFiles { file -> InlineShare.matches(file.name) }?.forEach { it.delete() }
+    return Ipn.OutgoingFile(
+            Name = InlineShare.suggestedFilename(share.kind, text),
+            DeclaredSize = share.encoded().size.toLong(),
+        )
+        .apply {
+          uri = Uri.EMPTY
+          inlineShare = share
+        }
   }
 
   private fun classifyKind(text: String): InlineShare.Kind {

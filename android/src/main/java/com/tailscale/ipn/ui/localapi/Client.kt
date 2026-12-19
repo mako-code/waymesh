@@ -194,7 +194,8 @@ class Client(
     try {
       files.forEach { file ->
         val stream =
-            context.contentResolver.openInputStream(file.uri)
+            file.inlineShare?.encoded()?.inputStream()
+                ?: context.contentResolver.openInputStream(file.uri)
                 ?: throw Exception("Error opening file stream")
 
         val part = FilePart()
