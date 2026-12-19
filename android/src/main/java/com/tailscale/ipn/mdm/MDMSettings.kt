@@ -73,8 +73,8 @@ object MDMSettings {
   // Handled on the backed
   val exitNodeID = StringMDMSetting("ExitNodeID", "Forced Exit Node: Stable ID")
 
-  // (jonathan) TODO: Unused but required. There is some funky go string duration parsing required
-  // here.
+  // How long before key expiry to warn the user, as a Go-style duration such as "24h". Defaults
+  // to 24 hours.
   val keyExpirationNotice = StringMDMSetting("KeyExpirationNotice", "Key Expiration Notice Period")
 
   val loginURL = StringMDMSetting("LoginURL", "Custom control server URL")
