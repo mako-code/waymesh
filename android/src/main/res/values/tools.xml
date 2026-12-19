@@ -31,7 +31,7 @@
 <string name="tools_wifi">Connect on Wi-Fi</string>
 <string name="tools_except">Skip a Wi-Fi network</string>
 <string name="tools_except_name">Skip %1$s</string>
-<string name="tools_wifi_hint">Leave blank for all networks. Reading Wi-Fi names may require location access. Unknown names still trigger a connection. Rules never disconnect by Wi-Fi name.</string>
+<string name="tools_wifi_hint">Leave blank for all networks. Reading Wi-Fi names needs location access. While a network is skipped, a Wi-Fi network whose name can’t be read does not trigger a connection. Rules never disconnect by Wi-Fi name.</string>
 <string name="tools_last">Last request · %1$s</string>
 <string name="tools_ssid">Exact Wi-Fi name</string>
 <string name="tools_activity">Battery and network activity</string>

@@ -79,7 +79,12 @@ class EverydayTest {
   fun wifiExceptionRequiresExactKnownName() {
     assertNull(networkAction(rules, false, true, "House", false))
     assertEquals(Event.WIFI, networkAction(rules, false, true, "house", false))
-    assertEquals(Event.WIFI, networkAction(rules, false, true, null, false))
+  }
+
+  @Test
+  fun unreadableWifiNameNeverConnectsWhileANetworkIsSkipped() {
+    assertNull(networkAction(rules, false, true, null, false))
+    assertEquals(Event.WIFI, networkAction(rules.copy(exceptWifi = ""), false, true, null, false))
   }
 
   @Test

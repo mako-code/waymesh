@@ -6,6 +6,9 @@ package com.tailscale.ipn
 import android.content.Context
 import android.net.NetworkCapabilities
 import android.net.VpnService
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
+import android.os.Build
 import androidx.core.content.edit
 import androidx.work.*
 import com.tailscale.ipn.ui.localapi.Client
@@ -95,7 +98,9 @@ internal fun networkAction(
     when {
       paused -> null
       cell && c.cellular -> Event.CELLULAR
-      wifi && c.wifi && (c.exceptWifi.isBlank() || c.exceptWifi != ssid) -> Event.WIFI
+      // An unreadable name may be the skipped network, so it never connects.
+      wifi && c.wifi && (c.exceptWifi.isBlank() || (ssid != null && c.exceptWifi != ssid)) ->
+          Event.WIFI
       else -> null
     }
 
@@ -276,7 +281,7 @@ internal object Everyday {
                 .getSystemService(android.net.ConnectivityManager::class.java)
                 ?.getNetworkCapabilities(network) ?: return@collectLatest
         val wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-        val name = if (wifi && c.exceptWifi.isNotBlank()) currentWifi(application) else null
+        val name = if (wifi && c.exceptWifi.isNotBlank()) currentWifi(application, caps) else null
         val action =
             networkAction(
                 c,
@@ -301,14 +306,18 @@ internal object Everyday {
     }
   }
 
+  // Prefer the changed network's own WifiInfo. Android redacts the name in
+  // both sources unless the app may read location at that moment.
   @Suppress("DEPRECATION")
-  fun currentWifi(context: Context): String? = runCatching {
-    context.applicationContext
-        .getSystemService(android.net.wifi.WifiManager::class.java)
-        ?.connectionInfo
-        ?.ssid
-        ?.removeSurrounding("\"")
-        ?.takeUnless { it.isBlank() || it == "<unknown ssid>" }
+  fun currentWifi(context: Context, caps: NetworkCapabilities? = null): String? = runCatching {
+    val own = if (Build.VERSION.SDK_INT >= 29) caps?.transportInfo as? WifiInfo else null
+    listOfNotNull(
+            own,
+            context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo,
+        )
+        .firstNotNullOfOrNull { info ->
+          info.ssid?.removeSurrounding("\"")?.takeUnless { it.isBlank() || it == "<unknown ssid>" }
+        }
   }
       .getOrNull()
 
