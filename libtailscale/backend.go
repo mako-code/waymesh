@@ -387,7 +387,7 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 
 	netMon, err := netmon.New(b.bus, logf)
 	if err != nil {
-		log.Printf("netmon.New: %v", err)
+		return nil, fmt.Errorf("netmon.New: %w", err)
 	}
 	b.netMon = netMon
 	b.setupLogs(dataDir, logID, logf, sys.HealthTracker.Get(), a.isClientLoggingEnabled())
@@ -412,12 +412,15 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 		EventBus:       sys.Bus.Get(),
 	})
 	if err != nil {
+		netMon.Close()
 		return nil, fmt.Errorf("runBackend: NewUserspaceEngine: %v", err)
 	}
 	sys.Set(engine)
 	b.logIDPublic = logID.Public()
 	ns, err := netstack.Create(logf, sys.Tun.Get(), engine, sys.MagicSock.Get(), dialer, sys.DNSManager.Get(), sys.ProxyMapper())
 	if err != nil {
+		engine.Close()
+		netMon.Close()
 		return nil, fmt.Errorf("netstack.Create: %w", err)
 	}
 	sys.Set(ns)
@@ -428,15 +431,17 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 		w.Start()
 	}
 	lb, err := ipnlocal.NewLocalBackend(logf, logID.Public(), sys, 0)
+	if err != nil {
+		engine.Close()
+		netMon.Close()
+		return nil, fmt.Errorf("runBackend: NewLocalBackend: %v", err)
+	}
 	if ext, ok := ipnlocal.GetExt[*taildrop.Extension](lb); ok {
 		ext.SetFileOps(a.fileOps)
 	}
-
-	if err != nil {
-		engine.Close()
-		return nil, fmt.Errorf("runBackend: NewLocalBackend: %v", err)
-	}
 	if err := ns.Start(lb); err != nil {
+		lb.Shutdown() // closes the engine
+		netMon.Close()
 		return nil, fmt.Errorf("startNetstack: %w", err)
 	}
 	if b.logger != nil {
