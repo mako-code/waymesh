@@ -337,21 +337,15 @@ internal fun WaymeshHome(
   val online = current?.online.orEmpty()
   val peers = if (onlineOnly) online else current?.all.orEmpty()
   val term = query.orEmpty().trim()
-  val rows =
-      if (current == null || (term.isEmpty() && order == DeviceOrder.Default)) {
-        DeviceRows(peers)
-      } else
-          key(current, active) {
-            val result by
-                produceState<DeviceRows?>(null, term, onlineOnly, order) {
-                  if (term.isNotEmpty() && current.all.size > 100) delay(85)
-                  value =
-                      withContext(Dispatchers.Default) {
-                        current.browse(term, onlineOnly, order, active)
-                      }
-                }
-            result
-          }
+  val plain = current == null || (term.isEmpty() && order == DeviceOrder.Default)
+  // Keep showing the previous rows while a device update or new query recomputes them.
+  val browsed by
+      produceState<DeviceRows?>(null, current, active, term, onlineOnly, order) {
+        if (plain || current == null) return@produceState
+        if (term.isNotEmpty() && current.all.size > 100) delay(85)
+        value = withContext(Dispatchers.Default) { current.browse(term, onlineOnly, order, active) }
+      }
+  val rows = if (plain) DeviceRows(peers) else browsed
   val results = rows?.nodes.orEmpty()
   val exact = rows?.exact.orEmpty()
   val pinned = current?.pinned.orEmpty()
