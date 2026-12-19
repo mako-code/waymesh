@@ -3,10 +3,6 @@
 
 package com.tailscale.ipn.ui.view
 
-import android.Manifest
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
@@ -18,7 +14,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -40,22 +35,6 @@ fun PermissionsView(
     permissionsViewModel: PermissionsViewModel = viewModel(),
 ) {
   val permissions = Permissions.withGrantedStatus
-  val context = LocalContext.current
-  val launchFailure = rememberLaunchFailure()
-  // Storage is granted from the app's system settings page, not the notifications screen.
-  val openAppSettings = {
-    runCatching {
-      context.startActivity(
-          Intent(
-              Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-              Uri.fromParts("package", context.packageName, null),
-          ),
-      )
-    }
-        .onFailure { launchFailure() }
-    Unit
-  }
-
   SettingsPage(R.string.permissions, backToSettings, isTv = AndroidTVUtil.isAndroidTV()) {
     // Only two or three rows. Avoid composing them during layout while
     // the navigation transition is starting.
@@ -63,18 +42,11 @@ fun PermissionsView(
       SettingsGroup(spaced = true) {
         permissions.forEachIndexed { index, (permission, granted) ->
           if (index > 0) Lists.ItemDivider()
-          val storage = permission.name == Manifest.permission.WRITE_EXTERNAL_STORAGE
           ListItem(
-              modifier =
-                  Modifier.clickable(
-                      onClick = if (storage) openAppSettings else navToNotificationsView,
-                  ),
+              modifier = Modifier.clickable(onClick = navToNotificationsView),
               leadingContent = {
                 Icon(
-                    painterResource(
-                        if (storage) R.drawable.baseline_folder_open_24
-                        else R.drawable.baseline_notifications_none_24,
-                    ),
+                    painterResource(R.drawable.baseline_notifications_none_24),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(24.dp),
                     contentDescription =

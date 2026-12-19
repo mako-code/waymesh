@@ -269,8 +269,6 @@
 
     <!-- Permissions Management -->
     <string name="permissions">Permissions</string>
-    <string name="permission_write_external_storage">Storage</string>
-    <string name="permission_write_external_storage_needed">We use storage in order to receive files with Taildrop.</string>
     <string name="permission_post_notifications">Notifications</string>
     <string name="permission_post_notifications_needed">Choose which alerts to receive for connection problems, expiring keys and file transfers.</string>
     <string name="open_notification_settings">Go to notification settings</string>
