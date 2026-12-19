@@ -80,13 +80,6 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) error {
 	b.logger.Logf("updateTUN: changed")
 	defer b.logger.Logf("updateTUN: finished")
 
-	if len(rcfg.LocalAddrs) == 0 {
-		b.logger.Logf("updateTUN: closing old TUNs")
-		b.CloseTUNs()
-		b.logger.Logf("updateTUN: closed old TUNs")
-		return nil
-	}
-
 	builder := vpnService.service.NewBuilder()
 	b.logger.Logf("updateTUN: got new builder")
 
