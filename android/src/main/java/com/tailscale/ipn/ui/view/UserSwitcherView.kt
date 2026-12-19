@@ -39,6 +39,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.R
+import com.tailscale.ipn.ui.Links
 import com.tailscale.ipn.ui.components.DropdownMenuItem
 import com.tailscale.ipn.ui.components.Header
 import com.tailscale.ipn.ui.components.ListItemText
@@ -76,6 +77,12 @@ fun UserSwitcherView(
   val isOwner = netmapState?.hasCap(capabilityIsOwner) == true
 
   var menuExpanded by remember { mutableStateOf(false) }
+  val launchFailure = rememberLaunchFailure()
+  val openLink = { url: String ->
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+        .onFailure { launchFailure() }
+    Unit
+  }
 
   val nextUserId by userSwitcherViewModel.switchingTo.collectAsStateWithLifecycle()
 
@@ -129,7 +136,7 @@ fun UserSwitcherView(
         title = { Text(text = stringResource(R.string.delete_tailnet)) },
         text = {
           if (isOwner) {
-            OwnerDeleteDialogText()
+            OwnerDeleteDialogText(openLink)
           } else {
             Text(stringResource(R.string.request_deletion_nonowner))
           }
@@ -137,10 +144,8 @@ fun UserSwitcherView(
         confirmButton = {
           TextButton(
               onClick = {
-                val intent =
-                    Intent(Intent.ACTION_VIEW, "https://tailscale.com/contact/support".toUri())
-                context.startActivity(intent)
                 showDeleteDialog = false
+                openLink(Links.SUPPORT_URL)
               },
           ) {
             Text(text = stringResource(R.string.contact_support))
@@ -178,18 +183,17 @@ private fun FusMenu(
 }
 
 @Composable
-private fun OwnerDeleteDialogText() {
+private fun OwnerDeleteDialogText(openLink: (String) -> Unit) {
   val part1 = stringResource(R.string.request_deletion_owner_part1)
   val part2a = stringResource(R.string.request_deletion_owner_part2a)
   val part2b = stringResource(R.string.request_deletion_owner_part2b)
+  val linkText = stringResource(R.string.request_deletion_owner_link)
 
   val annotatedText = buildAnnotatedString {
     append("$part1 ")
 
-    pushLink(LinkAnnotation.Url("https://login.tailscale.com/admin/settings/general"))
-    withStyle(style = SpanStyle(color = MaterialTheme.colorScheme.primary)) {
-      append("Settings > General")
-    }
+    pushLink(LinkAnnotation.Clickable("settings") { openLink(Links.DELETE_ACCOUNT_URL) })
+    withStyle(style = SpanStyle(color = MaterialTheme.colorScheme.primary)) { append(linkText) }
     pop()
 
     append(" $part2a\n\n") // newline after "Delete tailnet."
@@ -303,16 +307,24 @@ private fun UserSwitcherScreen(
                 )
                 WaymeshLink(R.drawable.wm_shield, R.string.auth_key_menu, nav.onNavigateToAuthKey)
               }
-          if (state.currentUser != null) {
+          val currentUser = state.currentUser
+          if (currentUser != null) {
             Lists.SectionDivider()
             SettingsGroup(inset = false) {
               ListItemText(R.string.reauthenticate, onClick = login)
               Lists.ItemDivider()
               ListItemText(R.string.log_out, destructive = true, onClick = logout)
             }
-            Lists.SectionDivider()
-            SettingsGroup(inset = false) {
-              ListItemText(R.string.delete_tailnet, destructive = true, onClick = showDeleteDialog)
+            // Tailscale cannot delete a tailnet hosted on a custom control server.
+            if (isTailscaleControl(currentUser.ControlURL)) {
+              Lists.SectionDivider()
+              SettingsGroup(inset = false) {
+                ListItemText(
+                    R.string.delete_tailnet,
+                    destructive = true,
+                    onClick = showDeleteDialog,
+                )
+              }
             }
           }
         }

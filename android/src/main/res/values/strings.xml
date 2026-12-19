@@ -171,12 +171,12 @@
     <string name="custom_control_url_title">Custom control server URL</string>
     <string name="auth_key_input_title">Auth key</string>
     <string name="delete_tailnet">Delete tailnet</string>
-    <string name="contact_support">Contact support</string>
-    <string name="request_deletion_nonowner">All requests related to the removal or deletion of data are handled by our Support team. To open a request, tap the Contact Support button below to be taken to our contact form in the browser. Complete the form, and a Customer Support Engineer will work with you directly to assist.</string>
-    <string name="request_deletion_owner_part1">As the owner of this tailnet, to remove yourself from the tailnet you can either reassign ownership and contact our Support team, or delete the whole tailnet through the admin console. To do the latter, go to</string>
+    <string name="contact_support">Contact Tailscale support</string>
+    <string name="request_deletion_nonowner">Tailscale hosts this account and handles requests to remove or delete its data. Waymesh cannot delete it. Tap Contact Tailscale support to open Tailscale’s support form in your browser.</string>
+    <string name="request_deletion_owner_part1">As the owner of this tailnet, you can reassign ownership and ask Tailscale support to remove you, or delete the whole tailnet in the Tailscale admin console. To delete it, go to</string>
     <string name="request_deletion_owner_part2a">and look for “Delete tailnet”.</string>
-
-    <string name="request_deletion_owner_part2b">All requests related to the removal or deletion of data are handled by our Support team. To open a request, tap the Contact Support button below to be taken to our contact form in the browser. Complete the form, and a Customer Support Engineer will work with you directly to assist.</string>
+    <string name="request_deletion_owner_link">Settings &gt; General</string>
+    <string name="request_deletion_owner_part2b">Tailscale handles all other requests to remove or delete data. Waymesh cannot delete accounts or tailnets. Tap Contact Tailscale support to open Tailscale’s support form in your browser.</string>
 
     <!-- Strings for ExitNode picker -->
     <string name="choose_exit_node">Choose exit node</string>
