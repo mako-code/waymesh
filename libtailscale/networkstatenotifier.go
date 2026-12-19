@@ -65,3 +65,13 @@ func (n *appliedNetwork) dnsConfig() string {
 	defer n.mu.RUnlock()
 	return n.state.dnsConfig
 }
+
+// sendLatest replaces any unread value in ch, which must have a buffer of one,
+// with v. It never blocks as long as the caller is the only sender.
+func sendLatest[T any](ch chan T, v T) {
+	select {
+	case <-ch:
+	default:
+	}
+	ch <- v
+}

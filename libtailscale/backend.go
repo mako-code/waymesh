@@ -211,13 +211,18 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 		}
 	}()
 
-	stateCh := make(chan ipn.State)
-	go b.backend.WatchNotifications(context.Background(), ipn.NotifyInitialPrefs|ipn.NotifyInitialState|ipn.NotifyNoNetMap, func() {}, func(notify *ipn.Notify) bool {
-		if notify.State != nil {
-			stateCh <- *notify.State
-		}
-		return true
-	})
+	// The backend closes a watch that falls behind, which would freeze state,
+	// so never block the watcher and hand the loop only the latest state.
+	stateCh := make(chan ipn.State, 1)
+	go func() {
+		b.backend.WatchNotifications(context.Background(), ipn.NotifyInitialPrefs|ipn.NotifyInitialState|ipn.NotifyNoNetMap, func() {}, func(notify *ipn.Notify) bool {
+			if notify.State != nil {
+				sendLatest(stateCh, *notify.State)
+			}
+			return true
+		})
+		log.Printf("[unexpected] backend state watch ended; tunnel state is frozen")
+	}()
 	// Only this event loop owns the Android tunnel. Reconcile all inputs
 	// through one gate, including DNS-only changes during device approval.
 	var refreshPending bool

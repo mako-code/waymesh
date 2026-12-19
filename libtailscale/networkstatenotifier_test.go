@@ -20,3 +20,18 @@ func TestNetworkStateNotifierKeepsLatestSnapshot(t *testing.T) {
 		t.Fatalf("pending network snapshot = %+v, want %+v", got, want)
 	}
 }
+
+func TestSendLatestNeverBlocksAndKeepsNewest(t *testing.T) {
+	ch := make(chan int, 1)
+	for i := 1; i <= 200; i++ {
+		sendLatest(ch, i)
+	}
+	if got := <-ch; got != 200 {
+		t.Fatalf("received %d, want the newest value 200", got)
+	}
+	select {
+	case v := <-ch:
+		t.Fatalf("received stale value %d after the newest", v)
+	default:
+	}
+}
