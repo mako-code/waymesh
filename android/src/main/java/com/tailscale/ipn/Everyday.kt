@@ -343,24 +343,31 @@ class ResumeWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     val app = App.get()
     val state =
         withTimeoutOrNull(10000) { Notifier.state.first { it != Ipn.State.NoState } }
-            ?: return retryOrStop()
+            ?: return retryOrStop(expected)
     if (expected != Everyday.deadline()) return Result.success()
     if (state != Ipn.State.Stopped) {
       Everyday.clearPause(expected)
       return Result.success()
     }
-    val account = activeAccount() ?: return retryOrStop()
+    val account = activeAccount() ?: return retryOrStop(expected)
     if (expected != Everyday.deadline()) return Result.success()
     if (account != Everyday.pauseOwner()) {
       Everyday.clearPause(expected)
       return Result.success()
     }
-    if (!Everyday.resumeIfCurrent(app, expected, account)) return retryOrStop()
+    if (!Everyday.resumeIfCurrent(app, expected, account)) return retryOrStop(expected)
     val started = withTimeoutOrNull(12000) { Notifier.state.first { it != Ipn.State.Stopped } }
-    if (started == null) return retryOrStop()
+    if (started == null) return retryOrStop(expected)
     if (expected == Everyday.deadline()) Everyday.clearPause(expected)
     return Result.success()
   }
 
-  private fun retryOrStop() = if (runAttemptCount < 2) Result.retry() else Result.failure()
+  private fun retryOrStop(expected: Long): Result {
+    if (runAttemptCount < 2) return Result.retry()
+    // A pause that can no longer resume must not keep blocking network rules,
+    // Places and the service restart.
+    android.util.Log.w("ResumeWorker", "Automatic resume failed; clearing the pause")
+    Everyday.clearPause(expected)
+    return Result.failure()
+  }
 }
