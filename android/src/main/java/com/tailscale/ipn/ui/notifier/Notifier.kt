@@ -28,7 +28,26 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.jsonObject
+
+// A field the model cannot decode must not drop the rest of the message, in
+// particular network map deltas that the bus never resends.
+@OptIn(ExperimentalSerializationApi::class)
+internal fun Json.decodeNotify(bytes: ByteArray): Notify =
+    try {
+      decodeFromStream<Notify>(bytes.inputStream())
+    } catch (e: IllegalArgumentException) {
+      val fields =
+          parseToJsonElement(bytes.decodeToString()).jsonObject.filter { (key, value) ->
+            runCatching { decodeFromJsonElement<Notify>(JsonObject(mapOf(key to value))) }
+                .onFailure { TSLog.e("Notifier", "dropped undecodable IPN bus field $key: $it") }
+                .isSuccess
+          }
+      decodeFromJsonElement(JsonObject(fields))
+    }
 
 internal fun Notify.hasNetworkMapChanges(): Boolean =
     InitialStatus != null ||
@@ -203,7 +222,6 @@ object Notifier {
   }
 
   @Synchronized
-  @OptIn(ExperimentalSerializationApi::class)
   fun start(scope: CoroutineScope) {
     TSLog.d(TAG, "Starting Notifier")
     if (!::app.isInitialized) {
@@ -225,7 +243,7 @@ object Notifier {
               backend.watchNotifications(mask.toLong()) { notification ->
                 if (!isActive) return@watchNotifications
                 runCatching {
-                  val notify = decoder.decodeFromStream<Notify>(notification.inputStream())
+                  val notify = decoder.decodeNotify(notification)
                   notify.State?.let { state.set(Ipn.State.fromInt(it)) }
                   if (BuildConfig.DEBUG) {
                     notify.InitialStatus?.let {

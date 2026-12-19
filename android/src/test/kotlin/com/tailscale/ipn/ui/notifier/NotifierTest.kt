@@ -3,16 +3,21 @@
 
 package com.tailscale.ipn.ui.notifier
 
+import android.util.Log
 import com.tailscale.ipn.ui.model.Ipn.Notify
 import com.tailscale.ipn.ui.model.Ipn.PeerPatch
 import com.tailscale.ipn.ui.model.IpnState
 import com.tailscale.ipn.ui.model.Tailcfg
+import com.tailscale.ipn.util.TSLog
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.Mockito
+import org.mockito.kotlin.mock
 
 class NotifierTest {
   @Test
@@ -148,6 +153,28 @@ class NotifierTest {
         listOf(latest),
         mergeDeviceUpdates(self, emptyList(), listOf(previous, update, latest)),
     )
+  }
+
+  @Test
+  fun undecodableFieldKeepsTheRestOfTheMessage() {
+    val log = Mockito.mockStatic(Log::class.java)
+    val wrapper = TSLog.libtailscaleWrapper
+    TSLog.libtailscaleWrapper = mock()
+    try {
+      val notify = Json {
+        ignoreUnknownKeys = true
+      }
+          .decodeNotify(
+              """{"State":6,"Health":{"Warnings":{"w":{"WarnableCode":"w","Severity":"critical","Title":"","Text":""}}},"PeersRemoved":[7]}"""
+                  .toByteArray(),
+          )
+      assertEquals(6, notify.State)
+      assertEquals(listOf(7L), notify.PeersRemoved)
+      assertNull(notify.Health)
+    } finally {
+      TSLog.libtailscaleWrapper = wrapper
+      log.close()
+    }
   }
 
   @Test
