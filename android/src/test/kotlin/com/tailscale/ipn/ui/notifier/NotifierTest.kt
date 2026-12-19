@@ -195,9 +195,15 @@ class NotifierTest {
   }
 
   @Test
-  fun initialStatusWithoutSelfPublishesExplicitMissingSelf() {
+  fun loggedOutInitialStatusPublishesExplicitMissingSelf() {
     val previous = SelfNodeUpdate(revision = 7, stableID = "A")
-    val notify = Notify(InitialStatus = IpnState.Status(Self = null))
+    // The engine sends a zero-value Self while logged out, never a null one.
+    val notify = Json {
+      ignoreUnknownKeys = true
+    }
+        .decodeFromString<Notify>(
+            """{"InitialStatus":{"BackendState":"NeedsLogin","Self":{"ID":"","PublicKey":"nodekey:0000000000000000000000000000000000000000000000000000000000000000","HostName":"","UserID":0,"Online":false}}}""",
+        )
 
     // A non-null update with a null identity clears downstream caches.
     assertEquals(

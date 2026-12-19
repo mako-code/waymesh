@@ -398,7 +398,7 @@ object Notifier {
   private fun IpnState.Status.toNetworkMapOrNull(
       profiles: Map<String, Tailcfg.UserProfile>,
   ): Netmap.NetworkMap? {
-    val self = Self?.toNode(this) ?: return null
+    val self = loggedInSelf?.toNode(this) ?: return null
     return Netmap.NetworkMap(
         SelfNode = self,
         Peers =
@@ -538,6 +538,11 @@ internal fun Notify.nextSelfNodeUpdate(
 
   return SelfNodeUpdate(
       revision = (previous?.revision ?: 0L) + 1,
-      stableID = SelfChange?.StableID ?: InitialStatus?.Self?.ID,
+      stableID = SelfChange?.StableID ?: InitialStatus?.loggedInSelf?.ID,
   )
 }
+
+// The engine always fills in Status.Self. Before login and after logout it has
+// an empty identity, which means there is no self node.
+private val IpnState.Status.loggedInSelf: IpnState.PeerStatus?
+  get() = Self?.takeIf { it.ID.isNotEmpty() }
