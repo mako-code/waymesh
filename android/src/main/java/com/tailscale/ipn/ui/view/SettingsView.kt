@@ -399,6 +399,13 @@ private fun SettingsPreview() {
             ),
         nav =
             SettingsNav(
+                controls = {},
+                places = {},
+                appearance = {},
+                notifications = {},
+                health = {},
+                transfer = {},
+                exits = {},
                 onNavigateToBugReport = {},
                 onNavigateToAbout = {},
                 onNavigateToDNSSettings = {},
@@ -410,7 +417,6 @@ private fun SettingsPreview() {
                 onNavigateToUserSwitcher = {},
                 onNavigateToPermissions = {},
                 onNavigateBackHome = {},
-                onBackToSettings = {},
             ),
         isTv = false,
         toggleIsClientRemoteLoggingEnabled = {},
