@@ -50,9 +50,6 @@ open class IpnViewModel(
 
   val loggedInUser: StateFlow<IpnLocal.LoginProfile?> = MutableStateFlow(null)
 
-  private val _vpnPrepared = MutableStateFlow(false)
-  val vpnPrepared: StateFlow<Boolean> = _vpnPrepared
-
   private var profileRequest = 0L
 
   val prefs = Notifier.prefs

@@ -32,6 +32,7 @@ internal fun DeviceBookmarks(node: Tailcfg.Node) {
   val entries = toolConfig(owner).links[id].orEmpty()
   val context = LocalContext.current
   val failure = rememberWriteFailure()
+  val launchFailure = rememberLaunchFailure()
   val scope = rememberCoroutineScope()
   var adding by remember(owner, id) { mutableStateOf(false) }
   fun save(change: (List<Bookmark>) -> List<Bookmark>) {
@@ -60,7 +61,7 @@ internal fun DeviceBookmarks(node: Tailcfg.Node) {
                                 .addCategory(Intent.CATEGORY_BROWSABLE),
                         )
                       }
-                          .onFailure { failure() }
+                          .onFailure { launchFailure() }
                     }
                   }
                 }

@@ -125,15 +125,6 @@ object Permissions {
    */
   private val all: List<Permission> by lazy {
     val result = mutableListOf<Permission>()
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-      result.add(
-          Permission(
-              Manifest.permission.WRITE_EXTERNAL_STORAGE,
-              R.string.permission_write_external_storage,
-              R.string.permission_write_external_storage_needed,
-          ),
-      )
-    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       result.add(
           Permission(

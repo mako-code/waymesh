@@ -15,13 +15,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
 data class SettingsNav(
-    val controls: () -> Unit = {},
-    val places: () -> Unit = {},
-    val appearance: () -> Unit = {},
-    val notifications: () -> Unit = {},
-    val health: () -> Unit = {},
-    val transfer: () -> Unit = {},
-    val exits: () -> Unit = {},
+    val controls: () -> Unit,
+    val places: () -> Unit,
+    val appearance: () -> Unit,
+    val notifications: () -> Unit,
+    val health: () -> Unit,
+    val transfer: () -> Unit,
+    val exits: () -> Unit,
     val onNavigateToBugReport: () -> Unit,
     val onNavigateToAbout: () -> Unit,
     val onNavigateToDNSSettings: () -> Unit,
@@ -33,7 +33,6 @@ data class SettingsNav(
     val onNavigateToUserSwitcher: () -> Unit,
     val onNavigateToPermissions: () -> Unit,
     val onNavigateBackHome: () -> Unit,
-    val onBackToSettings: () -> Unit,
 )
 
 class SettingsViewModelFactory(
@@ -51,7 +50,6 @@ class SettingsViewModelFactory(
 class SettingsViewModel(
     private val dataSource: SettingsDataSource,
 ) : ViewModel() {
-  // Display name for the logged-in user
   val isAdmin: StateFlow<Boolean> =
       dataSource.netmap
           .map { it?.SelfNode?.isAdmin ?: false }

@@ -63,6 +63,7 @@ fun LoginWithCustomControlURLView(
   val loginWithCustomControlURLViewModel: LoginWithCustomControlURLViewModel =
       viewModel(factory = factory)
   val error by loginWithCustomControlURLViewModel.errorDialog.collectAsStateWithLifecycle()
+  val submitting by loginWithCustomControlURLViewModel.submitting.collectAsStateWithLifecycle()
 
   val strings =
       LoginViewStrings(
@@ -84,6 +85,7 @@ fun LoginWithCustomControlURLView(
     LoginView(
         innerPadding = innerPadding,
         strings = strings,
+        submitting = submitting,
         onSubmitAction = {
           loginWithCustomControlURLViewModel.setControlURL(it, customLoginNav.onNavigateHome)
         },
@@ -103,6 +105,7 @@ fun LoginWithAuthKeyView(
   val factory = remember(dataSource) { LoginWithAuthKeyViewModelFactory(dataSource) }
   val loginWithAuthKeyViewModel: LoginWithAuthKeyViewModel = viewModel(factory = factory)
   val error by loginWithAuthKeyViewModel.errorDialog.collectAsStateWithLifecycle()
+  val submitting by loginWithAuthKeyViewModel.submitting.collectAsStateWithLifecycle()
 
   val strings =
       LoginViewStrings(
@@ -124,6 +127,7 @@ fun LoginWithAuthKeyView(
     LoginView(
         innerPadding = innerPadding,
         strings = strings,
+        submitting = submitting,
         onSubmitAction = {
           loginWithAuthKeyViewModel.setAuthKey(it, customLoginNav.onNavigateHome)
         },
@@ -139,6 +143,7 @@ fun LoginWithAuthKeyView(
 private fun LoginView(
     innerPadding: PaddingValues = PaddingValues(16.dp),
     strings: LoginViewStrings,
+    submitting: Boolean = false,
     maskInput: Boolean = false,
     onSubmitAction: (String) -> Unit,
 ) {
@@ -192,7 +197,9 @@ private fun LoginView(
                     ),
                 keyboardActions =
                     KeyboardActions(
-                        onGo = { if (textVal.isNotBlank()) onSubmitAction(textVal.trim()) },
+                        onGo = {
+                          if (textVal.isNotBlank() && !submitting) onSubmitAction(textVal.trim())
+                        },
                     ),
             )
           },
@@ -204,7 +211,7 @@ private fun LoginView(
             Box(modifier = Modifier.fillMaxWidth()) {
               Button(
                   modifier = Modifier.fillMaxWidth(),
-                  enabled = textVal.isNotBlank(),
+                  enabled = textVal.isNotBlank() && !submitting,
                   onClick = { onSubmitAction(textVal.trim()) },
                   content = { Text(stringResource(id = R.string.add_account_short)) },
               )

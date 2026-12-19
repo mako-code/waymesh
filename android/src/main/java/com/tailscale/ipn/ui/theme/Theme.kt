@@ -221,15 +221,6 @@ val ColorScheme.onWarningContainer: Color
 val ColorScheme.success: Color
   get() = Color(0xFF0A825D) // green-400
 
-val ColorScheme.onSuccess: Color
-  get() = Color(0xFFFFFFFF) // white
-
-val ColorScheme.successContainer: Color
-  get() = Color(0xFFEFFEEC) // green-0
-
-val ColorScheme.onSuccessContainer: Color
-  get() = Color(0xFF0E4B3B) // green-600
-
 val ColorScheme.on: Color
   get() = Color(0xFF1CA672) // green-300
 
@@ -277,24 +268,6 @@ val ColorScheme.listItem: ListItemColors
         overlineColor = default.overlineColor,
         supportingTextColor = default.supportingTextColor,
         trailingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        disabledHeadlineColor = default.disabledHeadlineColor,
-        disabledLeadingIconColor = default.disabledLeadingIconColor,
-        disabledTrailingIconColor = default.disabledTrailingIconColor,
-    )
-  }
-
-/** Like listItem, but with the overline content using the onSurface color. */
-val ColorScheme.titledListItem: ListItemColors
-  @Composable
-  get() {
-    val default = listItem
-    return ListItemColors(
-        containerColor = default.containerColor,
-        headlineColor = default.headlineColor,
-        leadingIconColor = default.leadingIconColor,
-        overlineColor = MaterialTheme.colorScheme.onSurface,
-        supportingTextColor = default.supportingTextColor,
-        trailingIconColor = default.trailingIconColor,
         disabledHeadlineColor = default.disabledHeadlineColor,
         disabledLeadingIconColor = default.disabledLeadingIconColor,
         disabledTrailingIconColor = default.disabledTrailingIconColor,

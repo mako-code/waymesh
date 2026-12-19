@@ -273,6 +273,14 @@ internal fun CopyAddress(node: Tailcfg.Node, address: String?, modifier: Modifie
         context
             .getSystemService(android.content.ClipboardManager::class.java)
             ?.setPrimaryClip(android.content.ClipData.newPlainText(node.displayName, address))
+        // Android 13 and later show their own clipboard confirmation.
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU)
+            android.widget.Toast.makeText(
+                    context,
+                    R.string.copied,
+                    android.widget.Toast.LENGTH_SHORT,
+                )
+                .show()
       },
       modifier = modifier,
   ) {
@@ -301,9 +309,9 @@ internal fun WaymeshHome(
   val colors = MaterialTheme.colorScheme
   val self by vm.selfNode.collectAsStateWithLifecycle()
   val selfId = self?.StableID
-  var onlineOnly by rememberSaveable(selfId) { mutableStateOf(false) }
-  var order by rememberSaveable(selfId) { mutableStateOf(DeviceOrder.Default) }
-  var query by rememberSaveable(selfId) { mutableStateOf<String?>(null) }
+  var onlineOnly by rememberSaveable { mutableStateOf(false) }
+  var order by rememberSaveable { mutableStateOf(DeviceOrder.Default) }
+  var query by rememberSaveable { mutableStateOf<String?>(null) }
   val list = rememberLazyListState()
   val focus = LocalFocusManager.current
   // Keep the globe and connection card in the same list. Anchor changes
@@ -337,21 +345,15 @@ internal fun WaymeshHome(
   val online = current?.online.orEmpty()
   val peers = if (onlineOnly) online else current?.all.orEmpty()
   val term = query.orEmpty().trim()
-  val rows =
-      if (current == null || (term.isEmpty() && order == DeviceOrder.Default)) {
-        DeviceRows(peers)
-      } else
-          key(current, active) {
-            val result by
-                produceState<DeviceRows?>(null, term, onlineOnly, order) {
-                  if (term.isNotEmpty() && current.all.size > 100) delay(85)
-                  value =
-                      withContext(Dispatchers.Default) {
-                        current.browse(term, onlineOnly, order, active)
-                      }
-                }
-            result
-          }
+  val plain = current == null || (term.isEmpty() && order == DeviceOrder.Default)
+  // Keep showing the previous rows while a device update or new query recomputes them.
+  val browsed by
+      produceState<DeviceRows?>(null, current, active, term, onlineOnly, order) {
+        if (plain || current == null) return@produceState
+        if (term.isNotEmpty() && current.all.size > 100) delay(85)
+        value = withContext(Dispatchers.Default) { current.browse(term, onlineOnly, order, active) }
+      }
+  val rows = if (plain) DeviceRows(peers) else browsed
   val results = rows?.nodes.orEmpty()
   val exact = rows?.exact.orEmpty()
   val pinned = current?.pinned.orEmpty()
@@ -362,7 +364,20 @@ internal fun WaymeshHome(
       }
     }
   }
-  val selected = rememberSaveable(selfId) { mutableStateOf<String?>(null) }
+  val selected = rememberSaveable { mutableStateOf<String?>(null) }
+  // selfId is null for a moment after process death. Reset only on a switch between two
+  // accounts, so the restored search, sort and filter survive that gap.
+  var account by rememberSaveable { mutableStateOf(selfId) }
+  LaunchedEffect(selfId) {
+    if (selfId == null) return@LaunchedEffect
+    if (account != null && account != selfId) {
+      onlineOnly = false
+      order = DeviceOrder.Default
+      query = null
+      selected.value = null
+    }
+    account = selfId
+  }
   // Focus changes only affect the globe and the two rows trading focus. Keep
   // this state read out of the parent and the lazy list's interval builder.
   val selection =

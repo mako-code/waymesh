@@ -164,7 +164,6 @@ private fun SearchResults(
   fun openDevice(id: String) {
     if (
         lifecycle.currentState == Lifecycle.State.RESUMED &&
-            viewModel.isVpnActive.value &&
             viewModel.selfNode.value?.StableID == selfId
     ) {
       focusManager.clearFocus()

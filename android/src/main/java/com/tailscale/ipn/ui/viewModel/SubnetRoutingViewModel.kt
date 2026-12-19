@@ -4,9 +4,11 @@
 package com.tailscale.ipn.ui.viewModel
 
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.dataSource.SubnetRoutingDataSource
 import com.tailscale.ipn.ui.model.Ipn
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,6 +74,10 @@ class SubnetRoutingViewModel(
   private val _isTextFieldValueValid = MutableStateFlow(true)
   val isTextFieldValueValid: StateFlow<Boolean> = _isTextFieldValueValid.asStateFlow()
 
+  /** Why the last commit from the add/edit dialog was not applied, or null. */
+  private val _dialogError = MutableStateFlow<Int?>(null)
+  val dialogError: StateFlow<Int?> = _dialogError.asStateFlow()
+
   /**
    * If an error occurred while saving the ipn.Prefs to the backend this value is non-null.
    * Subsequent successful attempts to save will clear it.
@@ -115,6 +121,7 @@ class SubnetRoutingViewModel(
 
   fun updateDialogTextFieldValue(value: String) {
     _dialogTextFieldValue.value = value
+    _dialogError.value = null
   }
 
   /**
@@ -145,11 +152,11 @@ class SubnetRoutingViewModel(
     _isPresentingDialog.value = true
   }
 
-  /** Commits the changes made so far in the editing dialog. */
+  /** Commits the changes made so far in the editing dialog, or keeps it open with an error. */
   fun doneEditingRoute(newValue: String) {
     Log.d(TAG, "doneEditingRoute: $newValue")
-    editRoute(_editingRoute.value, newValue)
-    stopEditingRoute()
+    val error = editRoute(_editingRoute.value, newValue)
+    if (error == null) stopEditingRoute() else _dialogError.value = error
   }
 
   /** Cancels any current editing session and closes the dialog. */
@@ -158,47 +165,35 @@ class SubnetRoutingViewModel(
     _isPresentingDialog.value = false
     _dialogTextFieldValue.value = ""
     _editingRoute.value = ""
+    _dialogError.value = null
   }
 
   /**
    * This makes the actual changes whenever adding or editing a route. If adding a new route,
-   * oldRoute will be empty. This function validates the input before making any changes. If
-   * newRoute is not a valid CIDR IPv4/IPv6 range, this function does nothing.
+   * oldRoute will be empty. This function validates the input before making any changes, and
+   * returns the message to show when it does not apply them.
    */
-  private fun editRoute(oldRoute: String, newRoute: String) {
+  @StringRes
+  private fun editRoute(oldRoute: String, newRoute: String): Int? {
     val currentRoutes = dataSource.prefs.value?.AdvertiseRoutes.orEmpty().toMutableList()
-    if (oldRoute == newRoute) {
-      Log.v(TAG, "Attempted to call editRoute with the same route: $newRoute")
-      return
-    }
-    if (currentRoutes.contains(newRoute)) {
-      Log.e(TAG, "Attempted to call editRoute with a duplicate route: $newRoute")
-      return
-    }
-    // Verify the newRoute is a valid IPv4 or IPv6 CIDR range.
-    val isValid = isValidCIDR(newRoute)
-    if (!isValid) {
-      Log.e(TAG, "Attempted to call editRoute with an invalid route: $newRoute")
-      return
-    }
+    if (oldRoute == newRoute) return null
+    if (currentRoutes.contains(newRoute)) return R.string.route_already_exists
+    if (!isValidCIDR(newRoute)) return R.string.enter_valid_route
     val index = currentRoutes.indexOf(oldRoute)
-    if (index == -1) {
-      Log.v(TAG, "Adding new route: $newRoute")
-      currentRoutes.add(newRoute)
-    } else {
-      Log.v(TAG, "Updating route at index $index: $newRoute")
-      currentRoutes[index] = newRoute
-    }
-    save(Ipn.MaskedPrefs().apply { AdvertiseRoutes = currentRoutes })
+    if (index == -1) currentRoutes.add(newRoute) else currentRoutes[index] = newRoute
+    return if (save(Ipn.MaskedPrefs().apply { AdvertiseRoutes = currentRoutes })) null
+    else R.string.route_not_saved
   }
 
-  private fun save(prefs: Ipn.MaskedPrefs) {
-    if (dataSource.prefs.value == null || !_saving.compareAndSet(false, true)) return
+  /** Returns false without writing when preferences are unknown or another write is running. */
+  private fun save(prefs: Ipn.MaskedPrefs): Boolean {
+    if (dataSource.prefs.value == null || !_saving.compareAndSet(false, true)) return false
     dataSource.editPrefs(viewModelScope, prefs) { result ->
       _saving.value = false
       _currentError.value = result.exceptionOrNull()?.let { it.localizedMessage ?: it.toString() }
       // The preference flow is authoritative, even on rejected or delayed writes.
     }
+    return true
   }
 
   fun onErrorDismissed() {

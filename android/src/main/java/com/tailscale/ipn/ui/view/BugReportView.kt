@@ -89,6 +89,7 @@ fun BugReportView(backToSettings: () -> Unit, model: BugReportViewModel = viewMo
         OpenURLButton(stringResource(R.string.wm_project_help), Links.WAYMESH_ISSUES)
         Lists.InfoItem(stringResource(R.string.wm_diagnostic_note))
         when {
+          !model.logsUploaded -> Lists.InfoItem(stringResource(R.string.bug_report_logging_off))
           loading -> androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
           bugReportID.isBlank() ->
               androidx.compose.material3.Button(

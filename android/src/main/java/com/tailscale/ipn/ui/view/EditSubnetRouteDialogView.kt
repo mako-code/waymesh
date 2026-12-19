@@ -38,12 +38,14 @@ import kotlinx.coroutines.flow.StateFlow
 fun EditSubnetRouteDialogView(
     valueFlow: StateFlow<String>,
     isValueValidFlow: StateFlow<Boolean>,
+    errorFlow: StateFlow<Int?>,
     onValueChange: (String) -> Unit,
     onCommit: (String) -> Unit,
     onCancel: () -> Unit,
 ) {
   val value by valueFlow.collectAsState()
   val isValueValid by isValueValidFlow.collectAsState()
+  val error by errorFlow.collectAsState()
   val focusRequester = remember { FocusRequester() }
 
   Column(
@@ -63,7 +65,8 @@ fun EditSubnetRouteDialogView(
         value = value,
         onValueChange = { onValueChange(it) },
         singleLine = true,
-        isError = !isValueValid,
+        isError = !isValueValid || error != null,
+        supportingText = error?.let { { Text(stringResource(it)) } },
         modifier = Modifier.focusRequester(focusRequester),
     )
 
