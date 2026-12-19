@@ -47,7 +47,9 @@ import kotlinx.coroutines.withContext
 // ShareActivity is the entry point for Taildrop share intents
 class ShareActivity : ComponentActivity() {
   companion object {
-    const val PREFERRED_PEER = "app.waymesh.android.PREFERRED_PEER"
+    // Any app can send to this exported activity. A key that only this process knows keeps
+    // peer preselection to the app's own Send button.
+    val PREFERRED_PEER = "app.waymesh.android.PREFERRED_PEER." + java.util.UUID.randomUUID()
   }
 
   private val preferred = androidx.compose.runtime.mutableStateOf<String?>(null)
