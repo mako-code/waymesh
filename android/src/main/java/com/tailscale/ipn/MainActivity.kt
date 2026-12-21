@@ -250,7 +250,13 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
-    pendingDeepLink = deepLinkUri(intent)
+    // The activity keeps its launch intent. Don't follow the link again after recreation
+    // or when reopened from recents.
+    if (
+        savedInstanceState == null &&
+            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+    )
+        pendingDeepLink = deepLinkUri(intent)
 
     // grab app to make sure it initializes
     App.get()
@@ -384,7 +390,7 @@ class MainActivity : ComponentActivity() {
             pendingDeepLink = null
             when {
               showIntro -> TSLog.d(TAG, "Deep link dropped, intro not viewed: $it")
-              !nav.handle(it) -> TSLog.d(TAG, "Deep link handler returned false for $it")
+              !nav.handleOnLaunch(it) -> TSLog.d(TAG, "Deep link handler returned false for $it")
             }
           }
         }
