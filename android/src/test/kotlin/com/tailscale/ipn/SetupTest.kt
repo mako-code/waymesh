@@ -7,33 +7,111 @@ import com.tailscale.ipn.ui.model.Ipn.State
 import com.tailscale.ipn.ui.view.SetupStep
 import com.tailscale.ipn.ui.view.setupStep
 import com.tailscale.ipn.ui.viewModel.validControlServer
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SetupTest {
+  private fun TestScope.session(initial: State, applied: Job? = null) =
+      MutableStateFlow(initial).let { it to async { it.awaitSessionEnd(initial, applied) } }
+
   @Test
-  fun foregroundStatusEndsOnLogoutOrStopOnlyAfterTheSessionStarts() = runTest {
+  fun aSessionEndsOnLogoutOrStopButNotOnRefreshOrApproval() = runTest {
     for (end in listOf(State.NeedsLogin, State.InUseOtherUser, State.Stopped)) {
-      val states = mutableListOf<State>()
-      flowOf(
-              State.Stopped,
-              State.NeedsLogin,
-              State.Starting,
-              State.Running,
-              State.Starting,
-              State.NeedsMachineAuth,
-              State.Running,
-              end,
-              State.Running,
-          )
-          .onEach { states.add(it) }
-          .awaitSessionEnd()
-      assertEquals(8, states.size)
-      assertEquals(end, states.last())
+      val (state, session) = session(State.Stopped)
+      runCurrent()
+      for (next in listOf(State.Starting, State.Running, State.Starting, State.NeedsMachineAuth)) {
+        state.value = next
+        advanceTimeBy(60_000)
+      }
+      state.value = State.Running
+      runCurrent()
+      assertTrue(session.isActive)
+      state.value = end
+      advanceTimeBy(2_001)
+      assertTrue(session.isCompleted)
+      assertFalse(session.await())
     }
+  }
+
+  @Test
+  fun aLateStopFromThePreviousSessionDoesNotEndTheNewOne() = runTest {
+    val applied = Job()
+    val (state, session) = session(State.Running, applied)
+    runCurrent()
+    state.value = State.Stopped
+    advanceTimeBy(30_000)
+    assertTrue(session.isActive)
+    applied.complete()
+    runCurrent()
+    state.value = State.Starting
+    advanceTimeBy(60_000)
+    state.value = State.Running
+    advanceTimeBy(60_000)
+    assertTrue(session.isActive)
+    session.cancel()
+  }
+
+  @Test
+  fun aStartThatNeedsSignInEndsAndSaysSo() = runTest {
+    for (initial in listOf(State.Stopped, State.NoState)) {
+      val (state, session) = session(initial)
+      runCurrent()
+      state.value = State.Starting
+      runCurrent()
+      state.value = State.NeedsLogin
+      advanceTimeBy(2_001)
+      assertTrue(session.isCompleted)
+      assertTrue(session.await())
+    }
+  }
+
+  @Test
+  fun aStartBeforeSignInWaitsForIt() = runTest {
+    val (state, session) = session(State.NeedsLogin)
+    advanceTimeBy(600_000)
+    assertTrue(session.isActive)
+    state.value = State.Running
+    runCurrent()
+    state.value = State.NeedsLogin
+    runCurrent()
+    assertFalse(session.await())
+  }
+
+  @Test
+  fun anUnknownStateKeepsTheStoredAnswer() {
+    assertNull(ableToStartVpn(State.NoState))
+    for (state in
+        listOf(State.InUseOtherUser, State.NeedsLogin, State.NeedsMachineAuth)) assertEquals(
+        false,
+        ableToStartVpn(state),
+    )
+    for (state in listOf(State.Stopped, State.Starting, State.Running)) assertEquals(
+        true,
+        ableToStartVpn(state),
+    )
+  }
+
+  @Test
+  fun onlyARequestedTunnelIsStarting() {
+    for (state in listOf(State.Starting, State.Running)) {
+      assertEquals(StatusUpdate.Starting, statusUpdate(state, false, true, false))
+      assertEquals(StatusUpdate.Clear, statusUpdate(state, false, false, false))
+    }
+    assertEquals(StatusUpdate.Connected, statusUpdate(State.Running, true, true, false))
+    assertEquals(StatusUpdate.Starting, statusUpdate(State.Starting, true, true, false))
+    assertEquals(StatusUpdate.Approval, statusUpdate(State.NeedsMachineAuth, false, false, false))
+    assertEquals(StatusUpdate.Approved, statusUpdate(State.Running, false, false, true))
+    assertEquals(StatusUpdate.Starting, statusUpdate(State.Running, false, true, true))
+    assertEquals(StatusUpdate.None, statusUpdate(State.NoState, false, false, false))
   }
 
   @Test

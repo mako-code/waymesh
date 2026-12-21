@@ -50,6 +50,7 @@ import java.util.Collections
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -202,19 +203,21 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     initViewModels()
     Everyday.start(this)
     applicationScope.launch {
+      var awaitingApproval = false
       combine(
               Notifier.state,
               MDMSettings.forceEnabled.flow,
               Notifier.prefs,
               Notifier.netmap,
-              appViewModel.vpnActive,
-          ) { state, forceEnabled, prefs, netmap, active ->
-            Triple(state to active, forceEnabled, getExitNodeName(prefs, netmap))
+              combine(appViewModel.vpnActive, tunnelRequested, ::Pair),
+          ) { state, forceEnabled, prefs, netmap, tunnel ->
+            Triple(state to tunnel, forceEnabled, getExitNodeName(prefs, netmap))
           }
           .distinctUntilChanged()
           .combine(liveStatus) { snapshot, _ -> snapshot }
           .collect { (connection, hideDisconnectAction, exitNodeName) ->
-            val (state, active) = connection
+            val (state, tunnel) = connection
+            val (active, requested) = tunnel
             connectedSince =
                 connectionStart(
                     connectedSince,
@@ -222,33 +225,33 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
                     active,
                     android.os.SystemClock.elapsedRealtime(),
                 )
-            val ableToStartVPN = state > Ipn.State.NeedsMachineAuth
+            ableToStartVpn(state)?.let { updateConnStatus(it) }
+            val vpnRunning = state == Ipn.State.Starting || state == Ipn.State.Running
+            QuickToggleService.setVPNRunning(vpnRunning && active)
+            if (vpnRunning && active) notificationManager.cancel(START_FAILURE_NOTIFICATION_ID)
             // One notification ID for the entire VPN lifecycle. Remove stale
             // status after logout or a stop, never leave a separate timer behind.
-            if (state == Ipn.State.NeedsMachineAuth) {
-              notifyStatus(
-                  buildStatusNotification(false, true, null, R.string.machine_auth_required),
-              )
+            when (val status = statusUpdate(state, active, requested, awaitingApproval)) {
+              StatusUpdate.None -> Unit
+              // Android ignores this while a foreground service owns the notification.
+              StatusUpdate.Clear -> notificationManager.cancel(STATUS_NOTIFICATION_ID)
+              StatusUpdate.Approval ->
+                  notifyStatus(
+                      buildStatusNotification(false, true, null, R.string.machine_auth_required),
+                  )
+              StatusUpdate.Approved -> notifyStatus(vpnRunning = false, hideDisconnectAction = true)
+              StatusUpdate.Starting,
+              StatusUpdate.Connected ->
+                  notifyStatus(
+                      vpnRunning = true,
+                      hideDisconnectAction = hideDisconnectAction.value,
+                      exitNodeName = exitNodeName,
+                      starting = status == StatusUpdate.Starting,
+                  )
             }
-            if (
-                state == Ipn.State.Stopped ||
-                    state == Ipn.State.NeedsLogin ||
-                    state == Ipn.State.InUseOtherUser
-            ) {
-              notificationManager.cancel(STATUS_NOTIFICATION_ID)
-            }
-            val vpnRunning = state == Ipn.State.Starting || state == Ipn.State.Running
-            updateConnStatus(ableToStartVPN)
-            QuickToggleService.setVPNRunning(vpnRunning && active)
-            // Update notification status when VPN is running
-            if (vpnRunning) {
-              notifyStatus(
-                  vpnRunning = true,
-                  hideDisconnectAction = hideDisconnectAction.value,
-                  exitNodeName = exitNodeName,
-                  starting = state != Ipn.State.Running || !active,
-              )
-            }
+            awaitingApproval =
+                state == Ipn.State.NeedsMachineAuth ||
+                    (awaitingApproval && vpnRunning && !active && !requested)
           }
     }
     applicationScope.launch {
@@ -302,8 +305,16 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     }
   }
 
-  fun setWantRunning(wantRunning: Boolean) {
-    runningPreferences.submit(wantRunning)
+  // Set while IPNService holds or is starting a tunnel. The engine also runs without one, for
+  // example for sign-in or sharing.
+  internal val tunnelRequested = MutableStateFlow(false)
+
+  /**
+   * Returns a job that completes once the engine has answered, or a newer request replaced this.
+   */
+  fun setWantRunning(wantRunning: Boolean): Job {
+    if (!wantRunning) tunnelWasActive = false
+    return runningPreferences.submit(wantRunning)
   }
 
   // encryptToPref a byte array of data using the Jetpack Security
@@ -602,6 +613,7 @@ open class UninitializedApp : Application() {
     // Key for shared preference that tracks whether or not we're able to start
     // the VPN (i.e. we're logged in and machine is authorized).
     private const val ABLE_TO_START_VPN_KEY = "ableToStartVPN"
+    private const val TUNNEL_ACTIVE_KEY = "tunnelActive"
 
     // The value is 'disallowedApps' as it used to represent
     // only disallowed applications. This has been changed
@@ -657,6 +669,14 @@ open class UninitializedApp : Application() {
   fun isAbleToStartVPN(): Boolean {
     return getUnencryptedPrefs().getBoolean(ABLE_TO_START_VPN_KEY, false)
   }
+
+  // Cleared only when a session ends on purpose. An update kills the process with this still set.
+  internal var tunnelWasActive: Boolean
+    get() = getUnencryptedPrefs().getBoolean(TUNNEL_ACTIVE_KEY, false)
+    set(active) {
+      if (tunnelWasActive != active)
+          getUnencryptedPrefs().edit { putBoolean(TUNNEL_ACTIVE_KEY, active) }
+    }
 
   private fun getUnencryptedPrefs(): SharedPreferences {
     return getSharedPreferences(UNENCRYPTED_PREFERENCES, MODE_PRIVATE)
@@ -723,6 +743,7 @@ open class UninitializedApp : Application() {
   }
 
   fun stopVPN() {
+    tunnelWasActive = false
     // A widget or notification left over from a dead process offers Disconnect. With nothing to
     // stop, holding automation would silently disable the user's rules. A pause outlives the
     // process, though, and must not reconnect after this.
