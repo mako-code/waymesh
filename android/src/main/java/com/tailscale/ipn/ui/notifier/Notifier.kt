@@ -21,7 +21,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -177,6 +180,13 @@ object Notifier {
   val netmap: StateFlow<Netmap.NetworkMap?> = _netmap
   val prefs: StateFlow<Ipn.Prefs?> = MutableStateFlow(null)
   internal val browseToURL = MutableStateFlow<String?>(null)
+  // The engine repeats an error on every retry, so this is an event and not a state.
+  private val _errors =
+      MutableSharedFlow<String>(
+          extraBufferCapacity = 1,
+          onBufferOverflow = BufferOverflow.DROP_OLDEST,
+      )
+  internal val errors: SharedFlow<String> = _errors
   val health: StateFlow<Health.State?> = MutableStateFlow(null)
 
   // Taildrop-specific State
@@ -275,6 +285,7 @@ object Notifier {
                   // already reports that login succeeded.
                   if (notify.LoginFinished != null) browseToURL.value = null
                   else notify.BrowseToURL?.let(browseToURL::set)
+                  notify.ErrMessage?.let(_errors::tryEmit)
                   notify.OutgoingFiles?.let(outgoingFiles::set)
                   notify.IncomingFiles?.let(incomingFiles::set)
                   notify.Health?.let(health::set)
@@ -312,6 +323,12 @@ object Notifier {
 
   @Synchronized
   private fun updateNetworkMap(notify: Notify) {
+    // The engine enters NoState when the profile changes. It sends no self node with it, and the
+    // new profile may never deliver one, so drop the previous account's devices here.
+    if (notify.State == Ipn.State.NoState.value && notify.InitialStatus == null) {
+      userProfiles.clear()
+      _netmap.value = null
+    }
     if (!notify.hasNetworkMapChanges()) return
 
     val initial = notify.InitialStatus
@@ -323,12 +340,6 @@ object Notifier {
     val cur = _netmap.value
 
     // InitialStatus is a snapshot of the current backend state, not a delta.
-    // The engine enters NoState when the profile changes. It sends no self node with it, and the
-    // new profile may never deliver one, so drop the previous account's devices here.
-    if (notify.State == Ipn.State.NoState.value && notify.InitialStatus == null) {
-      userProfiles.clear()
-      _netmap.value = null
-    }
     // Replace the previous map even if the snapshot has no self node, which can
     // happen before login or after logout.
     var next =

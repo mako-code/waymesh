@@ -677,14 +677,14 @@ class MainActivity : ComponentActivity() {
               }
               composable<IntroRoute> { IntroView(backTo<MainRoute>()) }
               composable<LoginWithAuthKeyRoute> { entry ->
-                val dataSource = remember { LoginActionsDataSourceImpl() }
+                val dataSource = remember { viewModel.trackedLogin() }
                 LoginWithAuthKeyView(
                     customLoginNav = remember(entry) { customLoginNav(entry) },
                     dataSource = dataSource,
                 )
               }
               composable<LoginWithCustomControlRoute> { entry ->
-                val dataSource = remember { LoginActionsDataSourceImpl() }
+                val dataSource = remember { viewModel.trackedLogin() }
                 LoginWithCustomControlURLView(
                     customLoginNav = remember(entry) { customLoginNav(entry) },
                     dataSource = dataSource,
@@ -715,7 +715,10 @@ class MainActivity : ComponentActivity() {
     lifecycleScope.launch {
       if (useQRCodeLogin()) {
         // The QR view also reads this URL while the dialog is visible.
-        Notifier.browseToURL.collect { url -> loginQRCode.set(url) }
+        Notifier.browseToURL.collect { url ->
+          loginQRCode.set(url)
+          if (url != null && ::viewModel.isInitialized) viewModel.browserLogin.finish()
+        }
       } else {
         lifecycle.collectBrowserLogins(Notifier.browseToURL) { url ->
           viewModel.browserLogin.finish()

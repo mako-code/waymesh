@@ -7,19 +7,39 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 
-enum class LoginStatus {
-  Idle,
-  Waiting,
-  Delayed,
-  Offline,
-  ControlDns,
-  LoginDns,
-  Failed,
-  TimedOut,
+sealed interface LoginStatus {
+  data object Idle : LoginStatus
+
+  data object Waiting : LoginStatus
+
+  data object Delayed : LoginStatus
+
+  data object Offline : LoginStatus
+
+  data object ControlDns : LoginStatus
+
+  data object LoginDns : LoginStatus
+
+  data object Failed : LoginStatus
+
+  data object TimedOut : LoginStatus
+
+  data class Rejected(val reason: String) : LoginStatus
+}
+
+// A server could repeat the auth key it rejects. Never show a key, and keep the reason short.
+private val secrets = Regex("""(?i)\b(?:ts|hs)key-\S+|\b[0-9a-f]{32,}\b""")
+
+internal fun loginRejection(message: String): LoginStatus {
+  val reason = message.replace(secrets, "…").replace(Regex("""\s+"""), " ").trim()
+  return if (reason.isEmpty()) LoginStatus.Failed else LoginStatus.Rejected(reason.take(200))
 }
 
 // All state transitions run on the ViewModel's main dispatcher. The network engine
@@ -28,9 +48,10 @@ internal class BrowserLogin(
     private val scope: CoroutineScope,
     private val diagnose: suspend () -> LoginStatus? = { null },
     private val onAbandoned: () -> Unit = {},
+    private val errors: Flow<String> = emptyFlow(),
     private val recover: suspend CoroutineScope.() -> Unit = {},
 ) {
-  private val status = MutableStateFlow(LoginStatus.Idle)
+  private val status = MutableStateFlow<LoginStatus>(LoginStatus.Idle)
   val state = status.asStateFlow()
   private var active: Job? = null
 
@@ -61,6 +82,9 @@ internal class BrowserLogin(
                 finish(LoginStatus.Failed)
             else finish(status.value)
           } else {
+            // Earlier errors can belong to the login this request replaced. The engine
+            // retries a rejected one, so it repeats an error that arrived too soon.
+            work.launch { errors.firstOrNull()?.let { finish(loginRejection(it)) } }
             // A normal handoff cancels this job before the first status read.
             delay(1_200)
             optionalLoginCheck { recover() }
@@ -72,6 +96,21 @@ internal class BrowserLogin(
       throw cancelled
     } catch (_: Exception) {
       finish(LoginStatus.Failed)
+    }
+  }
+
+  // Submitting a form replaces a pending attempt. The form gets its own reply, because
+  // opening the browser ends the attempt before the request returns.
+  fun submit(
+      completionHandler: (Result<Unit>) -> Unit,
+      request: ((Result<Unit>) -> Unit) -> Unit,
+  ) {
+    finish()
+    start { completion ->
+      request { result ->
+        completion(result)
+        completionHandler(result)
+      }
     }
   }
 

@@ -152,6 +152,7 @@ internal fun loginMessage(status: LoginStatus): String? =
     when (status) {
       LoginStatus.Failed -> stringResource(R.string.login_start_failed)
       LoginStatus.TimedOut -> stringResource(R.string.login_timed_out)
+      is LoginStatus.Rejected -> stringResource(R.string.login_rejected, status.reason)
       LoginStatus.Delayed -> stringResource(R.string.login_delayed)
       LoginStatus.Offline -> stringResource(R.string.login_offline)
       LoginStatus.ControlDns -> stringResource(R.string.login_dns_issue, CONTROL_HOST)

@@ -4,6 +4,7 @@
 package com.tailscale.ipn.ui.viewModel
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -64,5 +65,53 @@ class BrowserLoginTest {
     login.start { it(Result.success(Unit)) }
     assertEquals(LoginStatus.Waiting, login.state.value)
     login.finish()
+  }
+
+  @Test
+  fun serverRefusalEndsTheAttemptOnceWithItsReason() = runTest {
+    var releases = 0
+    val errors = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val login = BrowserLogin(this, onAbandoned = { releases++ }, errors = errors)
+    lateinit var complete: (Result<Unit>) -> Unit
+    login.start { complete = it }
+    runCurrent()
+    // The previous login may still report an error until this request is accepted.
+    errors.tryEmit("old")
+    runCurrent()
+    assertEquals(LoginStatus.Waiting, login.state.value)
+    complete(Result.success(Unit))
+    runCurrent()
+    errors.tryEmit("invalid authkey")
+    runCurrent()
+    assertEquals(LoginStatus.Rejected("invalid authkey"), login.state.value)
+    errors.tryEmit("retry")
+    advanceUntilIdle()
+    assertEquals(LoginStatus.Rejected("invalid authkey"), login.state.value)
+    assertEquals(1, releases)
+  }
+
+  @Test
+  fun refusalNeverShowsAKey() {
+    val hex = "0123456789abcdef".repeat(3)
+    for (key in listOf("tskey-auth-k12-s3cret", "hskey-auth-ab_cd", hex)) {
+      assertEquals(LoginStatus.Rejected("key … not valid"), loginRejection("key $key not\nvalid"))
+    }
+    assertEquals(LoginStatus.Failed, loginRejection(" "))
+  }
+
+  @Test
+  fun submittedFormReplacesAPendingAttemptAndAlwaysGetsItsReply() = runTest {
+    val login = BrowserLogin(this)
+    lateinit var complete: (Result<Unit>) -> Unit
+    var replies = 0
+    login.start { it(Result.success(Unit)) }
+    login.submit({ replies++ }) { complete = it }
+    assertEquals(LoginStatus.Waiting, login.state.value)
+    // The browser can open before the request returns.
+    login.finish()
+    complete(Result.success(Unit))
+    advanceUntilIdle()
+    assertEquals(1, replies)
+    assertEquals(LoginStatus.Idle, login.state.value)
   }
 }

@@ -16,6 +16,7 @@ import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.App
 import com.tailscale.ipn.R
 import com.tailscale.ipn.mdm.MDMSettings
+import com.tailscale.ipn.ui.dataSource.LoginActionsDataSourceImpl
 import com.tailscale.ipn.ui.model.Favorites
 import com.tailscale.ipn.ui.model.Ipn.State
 import com.tailscale.ipn.ui.model.Netmap
@@ -93,6 +94,7 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
           viewModelScope,
           ::diagnoseLogin,
           onAbandoned = { App.get().releaseLoginService() },
+          errors = Notifier.errors,
       ) {
         recoverBrowserNotification()
       }
@@ -121,6 +123,9 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
       loginActionsDataSource.login(this, prefs, completionHandler = completion)
     }
   }
+
+  internal fun trackedLogin(): TrackedLoginDataSource =
+      LoginActionsDataSourceImpl().let { TrackedLoginDataSource(browserLogin, it, it) }
 
   fun startBrowserLogin() {
     browserLogin.start { completion ->
@@ -413,14 +418,14 @@ internal fun Flow<Netmap.NetworkMap?>.deviceListUpdates(): Flow<Netmap.NetworkMa
   }
 }
 
+// The switch can show on before a connection is up, and turning it off must cancel that.
+internal fun State.canStopVpn() = this == State.Running || this == State.Starting
+
 internal suspend fun awaitVpnToggle(
     desired: Boolean,
     state: StateFlow<State>,
     active: StateFlow<Boolean>,
 ) {
-// The switch can show on before a connection is up, and turning it off must cancel that.
-internal fun State.canStopVpn() = this == State.Running || this == State.Starting
-
   withTimeoutOrNull(5_000) {
     combine(state, active) { current, installed ->
           installed == desired || current == State.NeedsLogin || current == State.NeedsMachineAuth
