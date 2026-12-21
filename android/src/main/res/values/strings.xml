@@ -160,6 +160,10 @@
     <string name="reauthenticate">Reauthenticate</string>
     <string name="switch_user_failed">Unable to switch users. Please try again.</string>
     <string name="add_profile_failed">Unable to add a new profile. Please try again.</string>
+    <string name="remove_account">Remove account</string>
+    <string name="remove_account_named">Remove %1$s</string>
+    <string name="remove_account_confirm">Remove %1$s from this device? To get it back, you have to sign in again.</string>
+    <string name="remove_account_failed">Unable to remove the account. Please try again.</string>
     <string name="invalidCustomUrl">Please enter a valid URL in the form https://server.com</string>
     <string name="invalidCustomURLTitle">Invalid URL</string>
     <string name="custom_control_menu">Use an alternate server</string>

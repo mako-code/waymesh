@@ -7,9 +7,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
@@ -17,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -42,6 +46,18 @@ enum class UserActionState {
   NONE,
 }
 
+// One login can belong to several tailnets or servers, so name everything its row shows.
+internal fun accountName(profile: IpnLocal.LoginProfile): String =
+    listOfNotNull(
+            profile.UserProfile.LoginName,
+            profile.NetworkProfile?.tailnetNameForDisplay(),
+            profile.customControlServerHostname(),
+        )
+        .filter { it.isNotBlank() }
+        .distinctBy { it.lowercase() }
+        .joinToString(", ")
+        .ifEmpty { profile.Name }
+
 @Composable
 fun UserView(
     profile: IpnLocal.LoginProfile?,
@@ -49,6 +65,7 @@ fun UserView(
     onClick: (() -> Unit)? = null,
     colors: ListItemColors = ListItemDefaults.colors(),
     actionState: UserActionState = UserActionState.NONE,
+    onRemove: (() -> Unit)? = null,
 ) {
   Box {
     var modifier: Modifier = Modifier
@@ -103,7 +120,22 @@ fun UserView(
                       null,
                       Modifier.offset(x = 6.dp),
                   )
-              UserActionState.NONE -> Unit
+              UserActionState.NONE ->
+                  if (onRemove != null)
+                      IconButton(
+                          onClick = onRemove,
+                          colors =
+                              IconButtonDefaults.iconButtonColors(
+                                  contentColor = MaterialTheme.colorScheme.error,
+                              ),
+                      ) {
+                        Icon(
+                            painterResource(R.drawable.xmark),
+                            contentDescription =
+                                stringResource(R.string.remove_account_named, accountName(profile)),
+                            modifier = Modifier.size(24.dp),
+                        )
+                      }
             }
           },
       )
