@@ -102,6 +102,7 @@ dependencies {
   implementation(libs.androidx.core)
   implementation(libs.androidx.coreKtx)
   implementation(libs.androidx.browser)
+  implementation(libs.androidx.documentfile)
   implementation(libs.androidx.security.crypto)
   implementation(libs.androidx.work.runtime)
   implementation(libs.androidx.work.runtimeKtx)
@@ -127,7 +128,6 @@ dependencies {
 
   // Navigation dependencies.
   implementation(libs.androidx.navigation.compose)
-  implementation(libs.androidx.navigation.ui)
 
   // Supporting libraries.
   implementation(libs.coil.compose)
