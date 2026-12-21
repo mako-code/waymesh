@@ -42,7 +42,7 @@ Globe positions are illustrative. They do not reveal where your devices are.
 3. Open the APK and follow Android’s installer prompts. If you grant your browser or file manager permission to install apps, you can revoke it afterward.
 4. Choose **Get Started → Allow VPN access → Sign in with Tailscale**. Finish in the browser and return to Waymesh. For a different server or an auth key choose **Other sign-in options**.
 
-**Updates are manual.** Install a newer signed APK over the existing public copy. Keep the same app installed to retain local data. If the VPN was connected, Waymesh reconnects after the update. Waymesh Dev installs separately. [Older debug builds](docs/faq.md#what-if-android-refuses-the-update) may still share the release package name.
+**Updates are manual.** Install a newer signed APK over the existing public copy. Keep the same app installed to retain local data. If the VPN was connected, Waymesh reconnects after the update. Turn off your exit node first ([why](docs/faq.md#what-if-android-refuses-the-update)). Waymesh Dev installs separately. [Older debug builds](docs/faq.md#what-if-android-refuses-the-update) may still share the release package name.
 
 The app ID is `app.waymesh.android`. You can keep the official client installed. Android allows one active VPN per profile, so connecting may replace your current VPN. If sign-in stalls or the network requires approval, see [sign-in help](docs/faq.md#sign-in-never-opens).
 
