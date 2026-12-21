@@ -51,6 +51,8 @@ data class ExitNodeChoices(
     val anyActive: Boolean = false,
     // The active node left the network or is no longer an exit node. Traffic stays blocked.
     val activeUnavailable: Boolean = false,
+    // The engine picks the node and has not found one yet. Traffic stays blocked.
+    val waiting: Boolean = false,
     val showMullvadInfo: Boolean = false,
 )
 
@@ -93,6 +95,7 @@ class ExitNodePickerViewModel(private val dataSource: ExitNodePickerDataSource) 
 
 internal fun exitNodeChoices(netmap: Netmap.NetworkMap?, prefs: Ipn.Prefs?): ExitNodeChoices {
   val activeId = prefs?.activeExitNodeID
+  val waiting = netmap != null && prefs?.waitingForExitNode == true
   val nodes =
       netmap
           ?.Peers
@@ -135,7 +138,9 @@ internal fun exitNodeChoices(netmap: Netmap.NetworkMap?, prefs: Ipn.Prefs?): Exi
           mullvadByCountry.mapValues { (_, nodes) -> nodes.maxBy { it.priority } },
       mullvadCount = mullvadNodes.size,
       anyActive = activeId != null,
-      activeUnavailable = netmap != null && activeId != null && nodes.none { it.selected },
+      activeUnavailable =
+          netmap != null && activeId != null && !waiting && nodes.none { it.selected },
+      waiting = waiting,
       // Only show the Mullvad info view if the user is an admin and is using a Tailscale
       // control server, as it wouldn't be actionable information otherwise.
       showMullvadInfo =

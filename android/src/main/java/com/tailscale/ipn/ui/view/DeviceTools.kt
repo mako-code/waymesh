@@ -193,10 +193,13 @@ internal fun ProfilePanel(owner: String, exits: () -> Unit) {
         R.drawable.globe,
         R.string.wm_exit,
         exits,
-        if (prefs?.activeExitNodeID == null) stringResource(R.string.none)
-        else
-            nodes.firstOrNull { it.StableID == prefs?.activeExitNodeID }?.exitNodeName
-                ?: stringResource(R.string.wm_exit_unavailable),
+        when {
+          prefs?.activeExitNodeID == null -> stringResource(R.string.none)
+          prefs?.waitingForExitNode == true -> stringResource(R.string.wm_exit_waiting)
+          else ->
+              nodes.firstOrNull { it.StableID == prefs?.activeExitNodeID }?.exitNodeName
+                  ?: stringResource(R.string.wm_exit_unavailable)
+        },
     )
     TextButton(onClick = { choosing = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
       Text(stringResource(R.string.tools_manage_exits, config.exits.size))

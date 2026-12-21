@@ -418,6 +418,7 @@ private fun ExitNodeStatus(navAction: () -> Unit, viewModel: MainViewModel) {
                   text =
                       when (nodeState) {
                         NodeState.NONE -> stringResource(id = R.string.none)
+                        NodeState.WAITING -> stringResource(R.string.wm_exit_waiting)
                         NodeState.RUNNING_AS_EXIT_NODE ->
                             stringResource(id = R.string.running_exit_node)
                         else -> name ?: stringResource(R.string.wm_exit_unavailable)
@@ -430,7 +431,8 @@ private fun ExitNodeStatus(navAction: () -> Unit, viewModel: MainViewModel) {
                   imageVector = Icons.Outlined.ArrowDropDown,
                   contentDescription = null,
                   tint =
-                      if (nodeState == NodeState.NONE) MaterialTheme.colorScheme.onSurfaceVariant
+                      if (nodeState == NodeState.NONE || nodeState == NodeState.WAITING)
+                          MaterialTheme.colorScheme.onSurfaceVariant
                       else MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f),
               )
             }

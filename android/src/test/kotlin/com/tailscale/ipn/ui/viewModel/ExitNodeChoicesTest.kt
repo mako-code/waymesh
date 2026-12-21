@@ -60,6 +60,15 @@ class ExitNodeChoicesTest {
   }
 
   @Test
+  fun automaticSelectionWaitsInsteadOfReportingAnUnavailableNode() {
+    val choices = exitNodeChoices(map(exit), Ipn.Prefs(ExitNodeID = "auto:any"))
+    assertTrue(choices.anyActive)
+    assertTrue(choices.waiting)
+    assertFalse(choices.activeUnavailable)
+    assertFalse(exitNodeChoices(map(exit), Ipn.Prefs(ExitNodeID = "exit")).waiting)
+  }
+
+  @Test
   fun rebuildingFromAnUnrelatedPeerChangeYieldsEqualChoices() {
     val prefs = Ipn.Prefs()
     val nodes = arrayOf(exit, mullvad("se1", "Malmö", 1))

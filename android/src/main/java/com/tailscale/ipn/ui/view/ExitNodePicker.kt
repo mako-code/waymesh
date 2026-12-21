@@ -149,7 +149,7 @@ private fun MullvadItem(
 
 // Traffic stays blocked until another node or None is chosen, so keep the selection visible.
 @Composable
-private fun UnavailableExitItem(managed: Boolean, organization: String?) {
+private fun UnavailableExitItem(waiting: Boolean, managed: Boolean, organization: String?) {
   ListItem(
       modifier =
           Modifier.selectable(
@@ -160,21 +160,27 @@ private fun UnavailableExitItem(managed: Boolean, organization: String?) {
           ),
       headlineContent = {
         Text(
-            stringResource(R.string.wm_exit_unavailable),
+            stringResource(
+                if (waiting) R.string.wm_exit_waiting else R.string.wm_exit_unavailable,
+            ),
             style = MaterialTheme.typography.bodyMedium,
         )
       },
-      supportingContent = {
-        Text(
-            when {
-              !managed -> stringResource(R.string.tools_exit_problem)
-              organization != null ->
-                  stringResource(R.string.exit_node_offline_mdm_orgname, organization)
-              else -> stringResource(R.string.exit_node_offline_mdm)
-            },
-            style = MaterialTheme.typography.bodyMedium,
-        )
-      },
+      supportingContent =
+          if (waiting) null
+          else {
+            {
+              Text(
+                  when {
+                    !managed -> stringResource(R.string.tools_exit_problem)
+                    organization != null ->
+                        stringResource(R.string.exit_node_offline_mdm_orgname, organization)
+                    else -> stringResource(R.string.exit_node_offline_mdm)
+                  },
+                  style = MaterialTheme.typography.bodyMedium,
+              )
+            }
+          },
       trailingContent = { Icon(Icons.Outlined.Check, null) },
   )
 }
@@ -282,9 +288,11 @@ private fun ExitNodePickerScreen(
                   route?.let { add(R.drawable.wm_server to it.label) }
                   if (choices.activeUnavailable)
                       add(R.drawable.wm_server to stringResource(R.string.wm_exit_unavailable))
+                  if (choices.waiting)
+                      add(R.drawable.wm_server to stringResource(R.string.wm_exit_waiting))
                   add(R.drawable.globe to stringResource(R.string.wm_internet))
                 },
-                active = !choices.activeUnavailable && route?.online != false,
+                active = !choices.activeUnavailable && !choices.waiting && route?.online != false,
             )
           }
       item(key = "header") {
@@ -326,10 +334,14 @@ private fun ExitNodePickerScreen(
 
       item(key = "divider1") { Lists.SectionDivider() }
 
-      if (choices.activeUnavailable) {
+      if (choices.activeUnavailable || choices.waiting) {
         item(key = "unavailable") {
           SettingsGroup(inset = false, spaced = true) {
-            UnavailableExitItem(state.forcedExitNodeId != null, state.managedByOrganization)
+            UnavailableExitItem(
+                waiting = choices.waiting,
+                managed = state.forcedExitNodeId != null,
+                organization = state.managedByOrganization,
+            )
           }
         }
       }

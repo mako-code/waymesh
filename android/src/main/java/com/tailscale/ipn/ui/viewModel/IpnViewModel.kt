@@ -93,25 +93,46 @@ open class IpnViewModel(
     // Exit node selection is managed by an administrator, and last selected exit node is currently
     // offline
     OFFLINE_MDM,
+
+    // The engine picks the exit node and has not found one yet.
+    WAITING,
     RUNNING_AS_EXIT_NODE,
   }
 
   // Resolve the chosen peer once off the UI thread, only for visible consumers.
   // Derive both fields from the same preferences, including advertised routes.
-  // Keep the last value while unobserved, so returning to a page never shows None first.
-  private val exitStatus =
-      combine(prefs, runningMap, MDMSettings.exitNodeID.flow) { prefs, map, policy ->
-            resolveExitStatus(prefs, map, policy.value != null)
-          }
-          .flowOn(Dispatchers.Default)
-          .stateIn(viewModelScope, SharingStarted.WhileSubscribed(500), NoExit)
+  // Seed on first use and keep the last value while unobserved, so no page shows None first.
+  // Null until the preferences and network map have loaded.
+  internal val exitStatus: StateFlow<ExitStatus?> by lazy {
+    combine(prefs, runningMap, MDMSettings.exitNodeID.flow) { prefs, map, policy ->
+          resolveExitStatus(prefs, map, policy.value != null)
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(500),
+            resolveExitStatus(
+                prefs.value,
+                netmap.value.takeIf { Notifier.state.value == Ipn.State.Running },
+                MDMSettings.exitNodeID.flow.value.value != null,
+            ),
+        )
+  }
 
-  val nodeState: StateFlow<NodeState> =
-      exitStatus
-          .map { it.state }
-          .stateIn(viewModelScope, SharingStarted.WhileSubscribed(500), NodeState.NONE)
-  val exitNodeName: StateFlow<String?> =
-      exitStatus.map { it.name }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(500), null)
+  val nodeState: StateFlow<NodeState> by lazy {
+    exitStatus
+        .map { it?.state ?: NodeState.NONE }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(500),
+            exitStatus.value?.state ?: NodeState.NONE,
+        )
+  }
+  val exitNodeName: StateFlow<String?> by lazy {
+    exitStatus
+        .map { it?.name }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(500), exitStatus.value?.name)
+  }
 
   init {
     // A single transition can publish state and identity together. Refresh once,
@@ -233,14 +254,16 @@ internal fun Tailcfg.Node?.sameDeviceRow(next: Tailcfg.Node?): Boolean {
 internal data class ExitStatus(val state: IpnViewModel.NodeState, val name: String? = null)
 
 private val NoExit = ExitStatus(IpnViewModel.NodeState.NONE)
+private val WaitingExit = ExitStatus(IpnViewModel.NodeState.WAITING)
 private val AdvertisingExit = ExitStatus(IpnViewModel.NodeState.RUNNING_AS_EXIT_NODE)
 
 internal fun resolveExitStatus(
     prefs: Ipn.Prefs?,
     map: Netmap.NetworkMap?,
     managed: Boolean,
-): ExitStatus {
-  if (prefs == null || map == null) return NoExit
+): ExitStatus? {
+  if (prefs == null || map == null) return null
+  if (prefs.waitingForExitNode) return WaitingExit
   val active = prefs.activeExitNodeID
   val peer =
       (active ?: prefs.selectedExitNodeID)?.let { id -> map.Peers?.find { it.StableID == id } }

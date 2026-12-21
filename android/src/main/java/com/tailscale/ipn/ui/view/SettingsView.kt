@@ -79,8 +79,7 @@ fun SettingsView(
   val dns by dnsModel.uiState.collectAsStateWithLifecycle()
   val isClientRemoteLoggingEnabled by
       settingsViewModel.isClientRemoteLoggingEnabled.collectAsStateWithLifecycle()
-  val exitState by mainViewModel.nodeState.collectAsStateWithLifecycle()
-  val exitName by mainViewModel.exitNodeName.collectAsStateWithLifecycle()
+  val exit by mainViewModel.exitStatus.collectAsStateWithLifecycle()
   val exitPolicy by MDMSettings.exitNodesPicker.flow.collectAsStateWithLifecycle()
   val isVPNPrepared by appViewModel.vpnPrepared.collectAsStateWithLifecycle()
   val showTailnetLock by MDMSettings.manageTailnetLock.flow.collectAsStateWithLifecycle()
@@ -102,11 +101,13 @@ fun SettingsView(
                       mainViewModel.ipnState.collectAsStateWithLifecycle().value ==
                           com.tailscale.ipn.ui.model.Ipn.State.Running,
               exitDetail =
-                  when (exitState) {
+                  when (exit?.state) {
+                    null -> null
                     NodeState.OFFLINE_ENABLED,
                     NodeState.OFFLINE_MDM -> stringResource(R.string.wm_exit_unavailable)
+                    NodeState.WAITING -> stringResource(R.string.wm_exit_waiting)
                     NodeState.RUNNING_AS_EXIT_NODE -> stringResource(R.string.running_exit_node)
-                    else -> exitName ?: stringResource(R.string.none)
+                    else -> exit?.name ?: stringResource(R.string.none)
                   },
               showTailnetLock = showTailnetLock.value == ShowHide.Show,
               showSubnetRouting = useTailscaleSubnets.value == AlwaysNeverUserDecides.UserDecides,
