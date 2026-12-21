@@ -15,6 +15,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.App
 import com.tailscale.ipn.R
+import com.tailscale.ipn.hasVpnConsent
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.model.Favorites
 import com.tailscale.ipn.ui.model.Ipn.State
@@ -106,7 +107,7 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
   }
 
   fun refreshVpnConsent() {
-    appViewModel.setVpnPrepared(VpnService.prepare(App.get()) == null)
+    appViewModel.setVpnPrepared(App.get().hasVpnConsent())
   }
 
   // An abandoned alternate login leaves its server in the engine's preferences.

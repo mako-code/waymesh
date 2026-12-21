@@ -27,6 +27,7 @@ import com.google.android.gms.location.GeofencingRequest
 import com.google.android.gms.location.LocationServices
 import com.tailscale.ipn.IPNService
 import com.tailscale.ipn.UninitializedApp
+import com.tailscale.ipn.isAnotherVpnActive
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.pow
@@ -310,7 +311,9 @@ internal class Places(private val context: Context) {
     if (app.hasActiveVpn() == shouldConnect) return
     if (com.tailscale.ipn.Everyday.paused() || (shouldConnect && com.tailscale.ipn.Everyday.held()))
         return
-    if (!app.isAbleToStartVPN() || VpnService.prepare(context) != null) {
+    // prepare() would disconnect the other VPN. Only the user may do that.
+    if (shouldConnect && context.isAnotherVpnActive()) return
+    if (!app.isAbleToStartVPN() || (shouldConnect && VpnService.prepare(context) != null)) {
       com.tailscale.ipn.Everyday.blocked()
       return
     }

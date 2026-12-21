@@ -28,6 +28,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailscale.ipn.R
 import com.tailscale.ipn.VpnPermissionContract
+import com.tailscale.ipn.isAnotherVpnActive
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.Links
 import com.tailscale.ipn.ui.components.*
@@ -75,7 +76,12 @@ internal fun SetupView(
   // MainView normally starts the tunnel on entering Running. Do the same here,
   // once per transition. Never route traffic during login or admin approval.
   LaunchedEffect(state, prepared) {
-    if (state == Ipn.State.Running && prepared && !viewModel.isVpnActive.value)
+    if (
+        state == Ipn.State.Running &&
+            prepared &&
+            !viewModel.isVpnActive.value &&
+            !context.isAnotherVpnActive()
+    )
         viewModel.toggleVpn(true)
   }
   var stalled by remember(step) { mutableStateOf(false) }

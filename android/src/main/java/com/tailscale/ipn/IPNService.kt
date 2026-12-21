@@ -262,6 +262,8 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   }
 
   override fun onRevoke() {
+    // Switching to another VPN is as deliberate as a manual stop. Rules must not switch back.
+    Everyday.holdAutomation(true)
     // VPN permission was granted to another app, so tell the Go backend and then set prepared to be
     // false so that when user attempts to connect again, VpnService.prepare() is called
     app.setWantRunning(false)

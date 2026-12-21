@@ -674,11 +674,7 @@ open class UninitializedApp : Application() {
   fun startForegroundForLogin() {
     // Android 14 grants the systemExempted type only after VPN consent. Without it startForeground
     // fails, and a foreground start that never enters the foreground crashes the process.
-    if (
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
-            android.net.VpnService.prepare(this) != null
-    )
-        return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !hasVpnConsent()) return
     awaitingBrowser.value = true
     val intent =
         Intent(this, IPNService::class.java).apply {

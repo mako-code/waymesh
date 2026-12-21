@@ -349,6 +349,8 @@ internal object Everyday {
 
   private fun requestConnection(application: App, event: Event, expected: Long = 0): Boolean {
     if (!allowAutomaticStart(held(), deadline(), expected)) return false
+    // prepare() would disconnect the other VPN. Only the user may do that.
+    if (application.isAnotherVpnActive()) return false
     if (!application.isAbleToStartVPN() || VpnService.prepare(application) != null) {
       blocked()
       return false
