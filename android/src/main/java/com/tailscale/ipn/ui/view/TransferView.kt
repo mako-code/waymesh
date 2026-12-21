@@ -3,6 +3,7 @@
 
 package com.tailscale.ipn.ui.view
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -49,8 +50,15 @@ internal fun SendFilesButton(
           context.startActivity(share)
         }
       }
+  val launchFailed = rememberLaunchFailure()
   Button(
-      onClick = { files.launch(arrayOf("*/*")) },
+      onClick = {
+        try {
+          files.launch(arrayOf("*/*"))
+        } catch (_: ActivityNotFoundException) {
+          launchFailed()
+        }
+      },
       modifier = modifier.heightIn(min = 50.dp),
       enabled = enabled,
   ) {

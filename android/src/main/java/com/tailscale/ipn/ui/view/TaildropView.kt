@@ -4,6 +4,7 @@
 package com.tailscale.ipn.ui.view
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.text.format.Formatter
 import androidx.compose.foundation.focusable
@@ -99,6 +100,7 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
   val replacement = remember {
     androidx.compose.runtime.mutableStateOf<Pair<String, String>?>(null)
   }
+  val launchFailed = rememberLaunchFailure()
   val chooseAgain =
       androidx.activity.compose.rememberLauncherForActivityResult(
           androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
@@ -141,7 +143,12 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
                     androidx.compose.material3.TextButton(
                         onClick = {
                           replacement.value = current.StableID to file.ID
-                          chooseAgain.launch(arrayOf("*/*"))
+                          try {
+                            chooseAgain.launch(arrayOf("*/*"))
+                          } catch (_: ActivityNotFoundException) {
+                            replacement.value = null
+                            launchFailed()
+                          }
                         },
                     ) {
                       Text(stringResource(R.string.tools_reselect))
