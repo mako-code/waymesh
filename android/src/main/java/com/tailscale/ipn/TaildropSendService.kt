@@ -17,8 +17,8 @@ import com.tailscale.ipn.util.TSLog
  * service keeps it alive for any number of files, whereas opening them all early can run out of
  * descriptors and makes cloud providers fetch every file at once.
  *
- * Sending needs the tunnel, so IPNService is in the foreground and Android does not stop this
- * service for running in the background.
+ * Sending needs the tunnel, which keeps the app out of the background, so Android does not stop
+ * this service: IPNService is in the foreground, or the system is bound to it for an always-on VPN.
  */
 class TaildropSendService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
