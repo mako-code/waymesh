@@ -54,6 +54,10 @@ class UserSwitcherViewModel(
   private val _loggedInUser = MutableStateFlow<IpnLocal.LoginProfile?>(null)
   val loggedInUser: StateFlow<IpnLocal.LoginProfile?> = _loggedInUser
 
+  // Null until the engine has said which profile is current. Empty for a blank profile.
+  private val _currentProfileId = MutableStateFlow<String?>(null)
+  val currentProfileId: StateFlow<String?> = _currentProfileId.asStateFlow()
+
   private val _loginProfiles = MutableStateFlow<List<IpnLocal.LoginProfile>?>(null)
   val loginProfiles: StateFlow<List<IpnLocal.LoginProfile>?> = _loginProfiles
 
@@ -88,8 +92,14 @@ class UserSwitcherViewModel(
         onCurrentProfile = { result ->
           if (request == profileRequest)
               result
-                  .onSuccess { _loggedInUser.value = if (it.isEmpty()) null else it }
-                  .onFailure { TSLog.e(tag, "Error loading current profile: ${it.message}") }
+                  .onSuccess {
+                    _loggedInUser.value = if (it.isEmpty()) null else it
+                    _currentProfileId.value = it.ID
+                  }
+                  .onFailure {
+                    _currentProfileId.value = null
+                    TSLog.e(tag, "Error loading current profile: ${it.message}")
+                  }
         },
     )
   }

@@ -71,6 +71,7 @@ fun UserSwitcherView(
 
   val users by userSwitcherViewModel.loginProfiles.collectAsStateWithLifecycle()
   val currentUser by userSwitcherViewModel.loggedInUser.collectAsStateWithLifecycle()
+  val currentProfileId by userSwitcherViewModel.currentProfileId.collectAsStateWithLifecycle()
   val netmapState by userSwitcherViewModel.netmap.collectAsStateWithLifecycle()
   val showErrorDialog by userSwitcherViewModel.errorDialog.collectAsStateWithLifecycle()
 
@@ -97,7 +98,7 @@ fun UserSwitcherView(
               users = users.orEmpty(),
               currentUser = currentUser,
               nextUserId = nextUserId,
-              canRemove = !MDMSettings.isMDMConfigured,
+              canRemove = !MDMSettings.isMDMConfigured && currentProfileId != null,
           ),
       toggleHeaderMenu = { menuExpanded = it },
       switchProfile = { profile ->
@@ -137,7 +138,7 @@ fun UserSwitcherView(
 
   // Removing the current account would disconnect it, so close if it becomes current.
   users
-      ?.find { it.ID == removeId && it.ID != currentUser?.ID }
+      ?.find { it.ID == removeId && currentProfileId != null && it.ID != currentProfileId }
       ?.let { profile ->
         AlertDialog(
             onDismissRequest = { removeId = null },

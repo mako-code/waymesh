@@ -6,11 +6,13 @@ package com.tailscale.ipn.ui.viewModel
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.ui.dataSource.LoginActionsDataSource
 import com.tailscale.ipn.ui.dataSource.UserSwitcherDataSource
+import com.tailscale.ipn.ui.dataSource.deleteInactiveProfile
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.IpnLocal.LoginProfile
 import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.util.LoadingIndicator
+import com.tailscale.ipn.util.TSLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -114,6 +116,53 @@ class AccountActionTest {
     } finally {
       vm.viewModelScope.cancel()
     }
+  }
+
+  @Test
+  fun currentProfileIsUnknownUntilItsReadSucceeds() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    val logs = TSLog.libtailscaleWrapper
+    TSLog.libtailscaleWrapper = mock()
+    val source = Source()
+    val vm = UserSwitcherViewModel(source, mock())
+    try {
+      runCurrent()
+      assertNull(vm.currentProfileId.value)
+      source.profileReads.last()(Result.success(first.copy(ID = "")))
+      assertEquals("", vm.currentProfileId.value)
+      source.profileReads.last()(Result.success(first))
+      assertEquals(first.ID, vm.currentProfileId.value)
+      source.profileReads.last()(Result.failure(IllegalStateException()))
+      assertNull(vm.currentProfileId.value)
+    } finally {
+      vm.viewModelScope.cancel()
+      TSLog.libtailscaleWrapper = logs
+    }
+  }
+
+  @Test
+  fun removalAsksTheEngineWhichAccountIsCurrent() {
+    var deletes = 0
+    var reply: Result<String>? = null
+    fun remove(id: String, current: Result<LoginProfile>) =
+        deleteInactiveProfile(
+            id,
+            { it(current) },
+            {
+              deletes++
+              it(Result.success(""))
+            },
+        ) {
+          reply = it
+        }
+    remove("one", Result.success(first))
+    assertTrue(reply!!.isFailure)
+    remove("two", Result.failure(IllegalStateException()))
+    assertTrue(reply!!.isFailure)
+    assertEquals(0, deletes)
+    remove("two", Result.success(first))
+    assertTrue(reply!!.isSuccess)
+    assertEquals(1, deletes)
   }
 
   @Test

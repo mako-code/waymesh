@@ -3,10 +3,12 @@
 
 package com.tailscale.ipn.ui.view
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -19,6 +21,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -67,8 +70,12 @@ fun UserView(
     actionState: UserActionState = UserActionState.NONE,
     onRemove: (() -> Unit)? = null,
 ) {
-  Box {
-    var modifier: Modifier = Modifier
+  // The remove button sits beside the clickable row. Inside it, a TV remote could not focus it.
+  Row(
+      modifier = Modifier.background(colors.containerColor),
+      verticalAlignment = Alignment.CenterVertically,
+  ) {
+    var modifier: Modifier = Modifier.weight(1f)
     onClick?.let { modifier = modifier.clickable { it() } }
     if (actionState == UserActionState.CURRENT) {
       modifier = modifier.semantics { selected = true }
@@ -120,25 +127,26 @@ fun UserView(
                       null,
                       Modifier.offset(x = 6.dp),
                   )
-              UserActionState.NONE ->
-                  if (onRemove != null)
-                      IconButton(
-                          onClick = onRemove,
-                          colors =
-                              IconButtonDefaults.iconButtonColors(
-                                  contentColor = MaterialTheme.colorScheme.error,
-                              ),
-                      ) {
-                        Icon(
-                            painterResource(R.drawable.xmark),
-                            contentDescription =
-                                stringResource(R.string.remove_account_named, accountName(profile)),
-                            modifier = Modifier.size(24.dp),
-                        )
-                      }
+              UserActionState.NONE -> {}
             }
           },
       )
+      if (onRemove != null && actionState == UserActionState.NONE)
+          IconButton(
+              onClick = onRemove,
+              modifier = Modifier.padding(end = 4.dp),
+              colors =
+                  IconButtonDefaults.iconButtonColors(
+                      contentColor = MaterialTheme.colorScheme.error,
+                  ),
+          ) {
+            Icon(
+                painterResource(R.drawable.xmark),
+                contentDescription =
+                    stringResource(R.string.remove_account_named, accountName(profile)),
+                modifier = Modifier.size(24.dp),
+            )
+          }
     }
         ?: run {
           ListItem(

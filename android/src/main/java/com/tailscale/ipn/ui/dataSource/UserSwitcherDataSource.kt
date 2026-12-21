@@ -121,12 +121,35 @@ class UserSwitcherDataSourceImpl : UserSwitcherDataSource {
       profile: IpnLocal.LoginProfile,
       completionHandler: (Result<String>) -> Unit,
   ) {
-    Client(scope).deleteProfile(profile, completionHandler)
+    val client = Client(scope)
+    deleteInactiveProfile(
+        profile.ID,
+        client::currentProfile,
+        { client.deleteProfile(profile, it) },
+        completionHandler,
+    )
   }
 
   override fun startVPN() {
     UninitializedApp.get().startVPN()
   }
+}
+
+// Deleting the current profile would disconnect the VPN. The screen can be out of date,
+// so ask the engine which profile is current.
+internal fun deleteInactiveProfile(
+    id: String,
+    currentProfile: ((Result<IpnLocal.LoginProfile>) -> Unit) -> Unit,
+    delete: ((Result<String>) -> Unit) -> Unit,
+    completionHandler: (Result<String>) -> Unit,
+) = currentProfile { current ->
+  current
+      .onFailure { completionHandler(Result.failure(it)) }
+      .onSuccess {
+        if (it.ID == id)
+            completionHandler(Result.failure(IllegalStateException("Account is in use")))
+        else delete(completionHandler)
+      }
 }
 
 // The backend publishes Stopped before engine reconfiguration finishes. Wait for
