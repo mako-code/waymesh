@@ -66,7 +66,7 @@ func shareFromProbe(t *testing.T, e *androidEnv, name, content string, copies in
 	t.Helper()
 	tailscale := appString(t, strAppName)
 	shareTitle := appString(t, strShare)
-	e.adb.startActivity(t, probePackage+"/.ShareFileActivity", "--es", "name", name, "--es", "content", content, "--ei", "copies", fmt.Sprint(copies))
+	e.adb.startActivity(t, probePackage+"/.ShareFileActivity", "--es", "name", "'"+name+"'", "--es", "content", content, "--ei", "copies", fmt.Sprint(copies))
 	var polls, tappedAt, misses int
 	pollUI(t, e.adb, "the tsnet peer on Tailscale's share screen", func(s uiScreen) bool {
 		polls++
