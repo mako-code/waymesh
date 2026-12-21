@@ -5,8 +5,8 @@ package com.tailscale.ipn.ui.view
 
 import android.os.Build
 import android.os.PowerManager
-import android.widget.Toast
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,12 +34,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -54,6 +52,7 @@ import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.theme.success
 import com.tailscale.ipn.ui.util.AndroidTVUtil.isAndroidTV
 import com.tailscale.ipn.ui.util.AppVersion
+import com.tailscale.ipn.ui.util.copyText
 import com.tailscale.ipn.ui.viewModel.HealthViewModel
 import com.tailscale.ipn.ui.viewModel.HealthViewModelFactory
 
@@ -159,7 +158,6 @@ private fun HealthScreen(
 private fun SummaryButton(connected: Boolean, warningCount: Int) {
   val context = LocalContext.current
   val resources = LocalResources.current
-  val clipboard = LocalClipboardManager.current
   var snapshot by remember { mutableStateOf<String?>(null) }
   OutlinedButton(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
@@ -222,9 +220,7 @@ private fun SummaryButton(connected: Boolean, warningCount: Int) {
         confirmButton = {
           TextButton(
               onClick = {
-                clipboard.setText(AnnotatedString(report))
-                if (Build.VERSION.SDK_INT < 33)
-                    Toast.makeText(context, R.string.copied, Toast.LENGTH_SHORT).show()
+                context.copyText(report)
                 snapshot = null
               },
           ) {
@@ -243,15 +239,13 @@ private fun HealthWarningView(
     warning: Health.UnhealthyState,
     isTv: Boolean,
 ) {
-  val localClipboardManager = LocalClipboardManager.current
   val context = LocalContext.current
-  val copiedText = stringResource(R.string.copied)
   var menuExpanded by remember { mutableStateOf(false) }
 
-  // Android TV has no clipboard.
+  // Android TV has no clipboard, but the list only scrolls to rows that take focus.
   val itemModifier =
       if (isTv) {
-        Modifier
+        Modifier.focusable()
       } else {
         Modifier.combinedClickable(
             onClick = { menuExpanded = true },
@@ -282,11 +276,7 @@ private fun HealthWarningView(
           },
           text = { Text(text = stringResource(R.string.copy)) },
           onClick = {
-            localClipboardManager.setText(AnnotatedString(warning.clipboardText))
-            // Android 13+ shows its own copy confirmation.
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-              Toast.makeText(context, copiedText, Toast.LENGTH_SHORT).show()
-            }
+            context.copyText(warning.clipboardText)
             menuExpanded = false
           },
       )

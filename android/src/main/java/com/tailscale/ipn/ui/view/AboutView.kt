@@ -4,6 +4,7 @@
 package com.tailscale.ipn.ui.view
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -23,10 +24,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -37,10 +37,11 @@ import com.tailscale.ipn.ui.Links
 import com.tailscale.ipn.ui.components.Header
 import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.AppVersion
+import com.tailscale.ipn.ui.util.copyText
 
 @Composable
 fun AboutView(backToSettings: () -> Unit) {
-  val localClipboardManager = LocalClipboardManager.current
+  val context = LocalContext.current
 
   Scaffold(
       topBar = {
@@ -75,10 +76,8 @@ fun AboutView(backToSettings: () -> Unit) {
         Text(
             modifier =
                 Modifier.clickable {
-                  localClipboardManager.setText(
-                      AnnotatedString(
-                          "Waymesh ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Tailscale ${BuildConfig.ENGINE_VERSION}",
-                      ),
+                  context.copyText(
+                      "Waymesh ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Tailscale ${BuildConfig.ENGINE_VERSION}",
                   )
                 },
             text = "${stringResource(R.string.version)} ${AppVersion.Short()}",
@@ -122,14 +121,25 @@ private fun LocalNotice(label: Int, document: Int) {
   TextButton(onClick = { visible = true }) { Text(title) }
   if (visible) {
     val resources = LocalResources.current
-    val body =
+    val isTv = AndroidTVUtil.isAndroidTV()
+    val paragraphs =
         remember(document, resources) {
-          resources.openRawResource(document).bufferedReader().use { it.readText() }
+          resources.openRawResource(document).bufferedReader().use {
+            it.readText().trim().split("\n\n")
+          }
         }
     AlertDialog(
         onDismissRequest = { visible = false },
         title = { Text(title) },
-        text = { Text(body, Modifier.verticalScroll(rememberScrollState())) },
+        text = {
+          // A remote scrolls by moving focus, so each paragraph takes it on TV.
+          Column(
+              Modifier.verticalScroll(rememberScrollState()),
+              verticalArrangement = Arrangement.spacedBy(16.dp),
+          ) {
+            for (paragraph in paragraphs) Text(paragraph, Modifier.focusable(isTv))
+          }
+        },
         confirmButton = {
           TextButton(onClick = { visible = false }) { Text(stringResource(android.R.string.ok)) }
         },
