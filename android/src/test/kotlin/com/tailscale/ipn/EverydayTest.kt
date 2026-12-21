@@ -3,6 +3,7 @@
 
 package com.tailscale.ipn
 
+import android.net.Network
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.view.RecoveryStep
 import com.tailscale.ipn.ui.view.recoveryStep
@@ -13,6 +14,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
+import org.mockito.kotlin.mock
 
 class EverydayTest {
   @Test
@@ -93,6 +95,20 @@ class EverydayTest {
     assertNull(networkAction(ToolsConfig(), true, true, null, false))
     assertNull(networkAction(rules, false, false, null, false))
     assertEquals(Event.CELLULAR, networkAction(rules, true, false, null, false))
+  }
+
+  @Test
+  fun networksPresentAtLaunchAreNotASwitch() {
+    val cellular = mock<Network>()
+    val wifi = mock<Network>()
+    Everyday.networkChanged(cellular)
+    Everyday.networkChanged(wifi)
+    assertNull(Everyday.changes.value)
+    // Nothing is reported while offline, so the first later network is a change.
+    Everyday.baselineSettled()
+    Everyday.networkChanged(cellular)
+    assertSame(cellular, Everyday.changes.value)
+    Everyday.cancelPendingConnection()
   }
 
   @Test
