@@ -243,6 +243,8 @@
     <string name="force_enabled_connection_toggle">Force enabled connection toggle</string>
     <string name="exit_node_id">Exit node ID</string>
     <string name="forces_the_tailscale_client_to_always_use_the_exit_node_with_the_given_id">Forces Waymesh to always use the exit node with the given ID.</string>
+    <string name="key_expiration_notice">Key expiration notice period</string>
+    <string name="key_expiration_notice_descr">How long before key expiry to warn the user, for example 24h or 1h30m. The default is 24h.</string>
     <string name="managed_by_organization_name">Managed by - organization name</string>
     <string name="managed_by_caption">Managed by - caption</string>
     <string name="managed_by_url">Managed by - URL</string>

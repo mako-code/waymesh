@@ -144,8 +144,9 @@ class Tailcfg {
         if (connectedOrSelfNode(nm)) R.string.connected else R.string.not_connected
 
     @Composable
-    fun connectedColor(nm: Netmap.NetworkMap?) =
-        if (connectedOrSelfNode(nm)) MaterialTheme.colorScheme.on else MaterialTheme.colorScheme.off
+    fun connectedColor(selfId: StableNodeID?) =
+        if (Online == true || StableID == selfId) MaterialTheme.colorScheme.on
+        else MaterialTheme.colorScheme.off
 
     val nameWithoutTrailingDot = Name.trimEnd('.')
 

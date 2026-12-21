@@ -35,7 +35,6 @@ import com.tailscale.ipn.ui.viewModel.ExitNodePickerNav
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModel
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModelFactory
 import com.tailscale.ipn.ui.viewModel.selected
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 @Composable
@@ -45,10 +44,11 @@ fun MullvadExitNodePickerListView(
 ) {
   val factory = remember(dataSource) { ExitNodePickerViewModelFactory(dataSource) }
   val exitNodePickerViewModel: ExitNodePickerViewModel = viewModel(factory = factory)
-  val mullvadExitNodes by
-      exitNodePickerViewModel.mullvadExitNodesByCountryCode.collectAsStateWithLifecycle()
+  val choices by exitNodePickerViewModel.choices.collectAsStateWithLifecycle()
   val sortedCountries =
-      mullvadExitNodes.entries.toList().sortedBy { it.value.first().country.lowercase() }
+      choices.mullvadNodesByCountryCode.entries.toList().sortedBy {
+        it.value.first().country.lowercase()
+      }
   val actionScope = rememberCoroutineScope()
   val reportFailure = rememberWriteFailure()
 
@@ -152,7 +152,7 @@ private fun MullvadExitNodePickerPreview() {
       ExitNode(
           id = "1",
           label = "Exit1",
-          online = MutableStateFlow(true),
+          online = true,
           selected = true,
           mullvad = true,
           priority = 0,
@@ -165,7 +165,7 @@ private fun MullvadExitNodePickerPreview() {
       ExitNode(
           id = "2",
           label = "Exit2",
-          online = MutableStateFlow(true),
+          online = true,
           selected = false,
           mullvad = false,
           priority = 0,

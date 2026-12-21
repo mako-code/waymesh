@@ -15,6 +15,12 @@
         android:title="@string/exit_node_id" />
 
     <restriction
+        android:description="@string/key_expiration_notice_descr"
+        android:key="KeyExpirationNotice"
+        android:restrictionType="string"
+        android:title="@string/key_expiration_notice" />
+
+    <restriction
         android:description="@string/shows_the_given_organization_name_in_the_client"
         android:key="ManagedByOrganizationName"
         android:restrictionType="string"

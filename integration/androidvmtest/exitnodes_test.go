@@ -141,11 +141,12 @@ func waitForExitNodeRow(t *testing.T, e *androidEnv, texts ...string) {
 func toggleLANAccess(t *testing.T, e *androidEnv, on bool) {
 	t.Helper()
 	openExitNodePicker(t, e)
-	waitForAppNode(t, e, "the Allow LAN access row", withText(appString(t, strAllowLANAccess)))
-	sw := waitForAppNode(t, e, "the Allow LAN access switch", func(n uiNode) bool { return n.Checkable })
+	// The exit node rows are checkable too.
+	label := withText(appString(t, strAllowLANAccess))
+	sw := waitForAppNode(t, e, "the Allow LAN access switch", func(n uiNode) bool { return n.Checkable && n.holds(label) })
 	if sw.Checked == on {
 		t.Fatalf("the Allow LAN access switch is already checked=%v", on)
 	}
 	tap(t, e.adb, sw)
-	waitForAppNode(t, e, fmt.Sprintf("the Allow LAN access switch checked=%v", on), func(n uiNode) bool { return n.Checkable && n.Checked == on })
+	waitForAppNode(t, e, fmt.Sprintf("the Allow LAN access switch checked=%v", on), func(n uiNode) bool { return n.Checkable && n.Checked == on && n.holds(label) })
 }

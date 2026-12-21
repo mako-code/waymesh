@@ -428,9 +428,10 @@ private fun ExitNodeStatus(navAction: () -> Unit, viewModel: MainViewModel) {
                   text =
                       when (nodeState) {
                         NodeState.NONE -> stringResource(id = R.string.none)
+                        NodeState.WAITING -> stringResource(R.string.wm_exit_waiting)
                         NodeState.RUNNING_AS_EXIT_NODE ->
                             stringResource(id = R.string.running_exit_node)
-                        else -> name ?: ""
+                        else -> name ?: stringResource(R.string.wm_exit_unavailable)
                       },
                   style = MaterialTheme.typography.bodyMedium,
                   maxLines = 1,
@@ -440,7 +441,8 @@ private fun ExitNodeStatus(navAction: () -> Unit, viewModel: MainViewModel) {
                   imageVector = Icons.Outlined.ArrowDropDown,
                   contentDescription = null,
                   tint =
-                      if (nodeState == NodeState.NONE) MaterialTheme.colorScheme.onSurfaceVariant
+                      if (nodeState == NodeState.NONE || nodeState == NodeState.WAITING)
+                          MaterialTheme.colorScheme.onSurfaceVariant
                       else MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f),
               )
             }
@@ -743,7 +745,7 @@ fun PeerList(
       if (searchTermStr.isBlank()) viewModel.homeDevices.collectAsStateWithLifecycle().value.groups
       else viewModel.searchViewPeers.collectAsStateWithLifecycle().value
   val expandedPeer by viewModel.expandedMenuPeer.collectAsStateWithLifecycle()
-  val netmap by viewModel.netmap.collectAsStateWithLifecycle()
+  val self by viewModel.selfNode.collectAsStateWithLifecycle()
   val showNoResults = searchTermStr.isNotEmpty() && peerList.isEmpty()
 
   // Restrict search to devices running API 33+ (see https://github.com/tailscale/corp/issues/27375)
@@ -802,7 +804,7 @@ fun PeerList(
                           Modifier.padding(top = 2.dp)
                               .size(10.dp)
                               .background(
-                                  color = peer.connectedColor(netmap),
+                                  color = peer.connectedColor(self?.StableID),
                                   shape = RoundedCornerShape(percent = 50),
                               ),
                   )
@@ -811,6 +813,7 @@ fun PeerList(
                       style = MaterialTheme.typography.titleMedium,
                   )
                   if (expandedPeer?.StableID == peer.StableID) {
+                    val netmap by viewModel.netmap.collectAsStateWithLifecycle()
                     DeviceDropdownMenu(
                         viewModel,
                         peer,

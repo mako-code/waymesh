@@ -101,6 +101,11 @@ class Ipn {
       get() {
         return if (ExitNodeID.isNullOrEmpty()) null else ExitNodeID
       }
+
+    // The engine stores this placeholder (ipn.UnresolvedExitNodeID) and blocks traffic until it
+    // can pick a node by itself.
+    val waitingForExitNode: Boolean
+      get() = ExitNodeID == "auto:any"
   }
 
   @Serializable

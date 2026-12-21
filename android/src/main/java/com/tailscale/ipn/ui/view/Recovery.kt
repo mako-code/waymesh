@@ -67,7 +67,7 @@ internal fun ConnectionCheck(
   val missing =
       id != null &&
           map != null &&
-          map?.Peers.orEmpty().none { it.StableID == id && it.Online != false }
+          map?.Peers.orEmpty().none { it.StableID == id && it.isExitNode && it.Online != false }
   var issue by remember(prefs?.ControlURL, state) { mutableStateOf<LoginStatus?>(null) }
   var busy by remember { mutableStateOf(false) }
   var tested by remember(state, prefs?.ControlURL) { mutableStateOf(false) }

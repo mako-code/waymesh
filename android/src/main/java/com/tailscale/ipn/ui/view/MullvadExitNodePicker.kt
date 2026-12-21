@@ -30,8 +30,8 @@ import com.tailscale.ipn.ui.util.flag
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerNav
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModel
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModelFactory
+import java.util.Locale
 import kotlin.String
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 @Composable
@@ -43,53 +43,51 @@ fun MullvadExitNodePickerView(
   val factory = remember(dataSource) { ExitNodePickerViewModelFactory(dataSource) }
   val exitNodePickerViewModel: ExitNodePickerViewModel = viewModel(factory = factory)
 
-  val mullvadExitNodes by
-      exitNodePickerViewModel.mullvadExitNodesByCountryCode.collectAsStateWithLifecycle()
-  val bestAvailableByCountry by
-      exitNodePickerViewModel.mullvadBestAvailableByCountry.collectAsStateWithLifecycle()
+  val choices by exitNodePickerViewModel.choices.collectAsStateWithLifecycle()
   val isRunningExitNode by exitNodePickerViewModel.isRunningExitNode.collectAsStateWithLifecycle()
   val forcedExitNodeId by MDMSettings.exitNodeID.flow.collectAsStateWithLifecycle()
   val actionScope = rememberCoroutineScope()
   val reportFailure = rememberWriteFailure()
 
-  mullvadExitNodes[countryCode]?.toList()?.let { nodes ->
-    LoadingIndicator.Wrap {
-      MullvadExitNodePickerScreen(
-          state =
-              MullvadExitNodePickerUIState(
-                  countryCode = countryCode,
-                  first = nodes.first(),
-                  best = bestAvailableByCountry[countryCode] ?: nodes.first(),
-                  nodes = nodes,
-                  forcedExitNodeId = forcedExitNodeId.value,
-                  isRunningExitNode = isRunningExitNode,
-              ),
-          setExitNode = { node ->
-            actionScope.launch {
-              if (!LoadingIndicator.tryStart()) return@launch
-              try {
-                if (exitNodePickerViewModel.setExitNode(node).isFailure) {
-                  reportFailure()
-                  return@launch
-                }
-              } finally {
-                LoadingIndicator.stop()
+  val nodes = choices.mullvadNodesByCountryCode[countryCode].orEmpty()
+  LoadingIndicator.Wrap {
+    MullvadExitNodePickerScreen(
+        state =
+            MullvadExitNodePickerUIState(
+                countryCode = countryCode,
+                country = nodes.firstOrNull()?.country ?: Locale("", countryCode).displayCountry,
+                best = choices.mullvadBestByCountry[countryCode],
+                nodes = nodes,
+                loaded = choices.loaded,
+                forcedExitNodeId = forcedExitNodeId.value,
+                isRunningExitNode = isRunningExitNode,
+            ),
+        setExitNode = { node ->
+          actionScope.launch {
+            if (!LoadingIndicator.tryStart()) return@launch
+            try {
+              if (exitNodePickerViewModel.setExitNode(node).isFailure) {
+                reportFailure()
+                return@launch
               }
-              exitNodePickerNav.onNavigateBackHome()
+            } finally {
+              LoadingIndicator.stop()
             }
-          },
-          nav = exitNodePickerNav,
-          isTv = AndroidTVUtil.isAndroidTV(),
-      )
-    }
+            exitNodePickerNav.onNavigateBackHome()
+          }
+        },
+        nav = exitNodePickerNav,
+        isTv = AndroidTVUtil.isAndroidTV(),
+    )
   }
 }
 
 private data class MullvadExitNodePickerUIState(
     val countryCode: String,
-    val first: ExitNode,
-    val best: ExitNode,
+    val country: String,
+    val best: ExitNode?,
     val nodes: List<ExitNode>,
+    val loaded: Boolean,
     val forcedExitNodeId: String?,
     val isRunningExitNode: Boolean,
 )
@@ -104,14 +102,17 @@ private fun MullvadExitNodePickerScreen(
   Scaffold(
       topBar = {
         Header(
-            title = { Text("${state.countryCode.flag()} ${state.first.country}") },
+            title = { Text("${state.countryCode.flag()} ${state.country}") },
             onBack = nav.onNavigateBackToMullvad,
             isTv = isTv,
         )
       },
   ) { innerPadding ->
     LazyColumn(modifier = Modifier.padding(innerPadding)) {
-      if (state.nodes.size > 1) {
+      if (state.loaded && state.nodes.isEmpty()) {
+        item { Hint(stringResource(R.string.tools_no_exits)) }
+      }
+      if (state.best != null && state.nodes.size > 1) {
         item {
           SettingsGroup(spaced = true) {
             ListItemExitNode(
@@ -150,7 +151,7 @@ private fun MullvadExitNodePickerPreview() {
       ExitNode(
           id = "1",
           label = "Exit1",
-          online = MutableStateFlow(true),
+          online = true,
           selected = true,
           mullvad = true,
           priority = 0,
@@ -163,7 +164,7 @@ private fun MullvadExitNodePickerPreview() {
       ExitNode(
           id = "2",
           label = "Exit2",
-          online = MutableStateFlow(true),
+          online = true,
           selected = false,
           mullvad = false,
           priority = 0,
@@ -177,9 +178,10 @@ private fun MullvadExitNodePickerPreview() {
         state =
             MullvadExitNodePickerUIState(
                 countryCode = "CA",
-                first = node1,
+                country = "Canada",
                 best = node2,
                 nodes = listOf(node1, node2),
+                loaded = true,
                 forcedExitNodeId = "1",
                 isRunningExitNode = true,
             ),

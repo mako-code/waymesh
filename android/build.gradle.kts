@@ -102,6 +102,7 @@ dependencies {
   implementation(libs.androidx.core)
   implementation(libs.androidx.coreKtx)
   implementation(libs.androidx.browser)
+  implementation(libs.androidx.documentfile)
   implementation(libs.androidx.security.crypto)
   implementation(libs.androidx.work.runtime)
   implementation(libs.androidx.work.runtimeKtx)
@@ -111,7 +112,6 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   runtimeOnly(libs.kotlinx.coroutines.android)
   implementation(libs.kotlin.stdlib)
-  implementation(libs.kotlin.reflect)
 
   // Compose dependencies.
   implementation(platform(libs.androidx.compose.bom))
@@ -128,7 +128,6 @@ dependencies {
 
   // Navigation dependencies.
   implementation(libs.androidx.navigation.compose)
-  implementation(libs.androidx.navigation.ui)
 
   // Supporting libraries.
   implementation(libs.coil.compose)
@@ -149,6 +148,7 @@ dependencies {
 
   // Unit tests.
   testImplementation(libs.junit)
+  testImplementation(libs.kotlin.reflect)
   testImplementation(libs.mockito.core)
   testImplementation(libs.mockito.kotlin)
   testImplementation(libs.kotlinx.coroutines.test)

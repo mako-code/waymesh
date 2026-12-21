@@ -24,7 +24,10 @@ export TS_USE_TOOLCHAIN=1
 #
 # As of 2026-04-15, we disable netmap caching on Android until we have UI
 # affordances for debugging it.
-GOMOBILE_BUILD_TAGS := ts_omit_cachenetmap
+#
+# Android does not let apps list open ports, so the portlist extension would
+# only run a one second ticker that never reports anything.
+GOMOBILE_BUILD_TAGS := ts_omit_cachenetmap,ts_omit_portlist
 
 # GOMOBILE_TARGET is the gomobile bind -target value. The default builds
 # libtailscale for all Android ABIs. CI jobs that only run the APK on an

@@ -45,6 +45,7 @@ import com.tailscale.ipn.ui.util.AppVersion
 import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.viewModel.AppViewModel
 import com.tailscale.ipn.ui.viewModel.DNSSettingsViewModel
+import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 import com.tailscale.ipn.ui.viewModel.SettingsNav
 import com.tailscale.ipn.ui.viewModel.SettingsViewModel
@@ -78,6 +79,7 @@ fun SettingsView(
   val dns by dnsModel.uiState.collectAsStateWithLifecycle()
   val isClientRemoteLoggingEnabled by
       settingsViewModel.isClientRemoteLoggingEnabled.collectAsStateWithLifecycle()
+  val exit by mainViewModel.exitStatus.collectAsStateWithLifecycle()
   val exitPolicy by MDMSettings.exitNodesPicker.flow.collectAsStateWithLifecycle()
   val isVPNPrepared by appViewModel.vpnPrepared.collectAsStateWithLifecycle()
   val showTailnetLock by MDMSettings.manageTailnetLock.flow.collectAsStateWithLifecycle()
@@ -98,6 +100,15 @@ fun SettingsView(
                   exitPolicy.value == ShowHide.Show &&
                       mainViewModel.ipnState.collectAsStateWithLifecycle().value ==
                           com.tailscale.ipn.ui.model.Ipn.State.Running,
+              exitDetail =
+                  when (exit?.state) {
+                    null -> null
+                    NodeState.OFFLINE_ENABLED,
+                    NodeState.OFFLINE_MDM -> stringResource(R.string.wm_exit_unavailable)
+                    NodeState.WAITING -> stringResource(R.string.wm_exit_waiting)
+                    NodeState.RUNNING_AS_EXIT_NODE -> stringResource(R.string.running_exit_node)
+                    else -> exit?.name ?: stringResource(R.string.none)
+                  },
               showTailnetLock = showTailnetLock.value == ShowHide.Show,
               showSubnetRouting = useTailscaleSubnets.value == AlwaysNeverUserDecides.UserDecides,
               isClientRemoteLoggingEnabled = isClientRemoteLoggingEnabled,
@@ -157,6 +168,7 @@ private data class SettingsUIState(
     val dnsTitle: Int,
     val isVPNPrepared: Boolean,
     val showExit: Boolean = false,
+    val exitDetail: String? = null,
     val showTailnetLock: Boolean,
     val showSubnetRouting: Boolean,
     val isClientRemoteLoggingEnabled: Boolean,
@@ -204,7 +216,8 @@ private fun SettingsScreen(
           SectionLabel(R.string.wm_connection)
           Panel(Modifier.liftIn(scene, .11f)) {
             WaymeshLink(R.drawable.wm_filter, R.string.tools_title, nav.controls)
-            if (state.showExit) WaymeshLink(R.drawable.globe, R.string.wm_exit, nav.exits)
+            if (state.showExit)
+                WaymeshLink(R.drawable.globe, R.string.wm_exit, nav.exits, state.exitDetail)
             WaymeshLink(
                 R.drawable.wm_route,
                 R.string.dns_settings,

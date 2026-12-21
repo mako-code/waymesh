@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.Icon
@@ -22,6 +23,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,6 +42,7 @@ import com.tailscale.ipn.ui.theme.listItem
 import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.util.LoadingIndicator
+import com.tailscale.ipn.ui.viewModel.ExitNodeChoices
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerNav
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModel
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModelFactory
@@ -47,7 +50,6 @@ import com.tailscale.ipn.ui.viewModel.selected
 import kotlin.String
 import kotlin.collections.component1
 import kotlin.collections.component2
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 @Composable
@@ -58,14 +60,7 @@ fun ExitNodePickerView(
   val factory = remember(dataSource) { ExitNodePickerViewModelFactory(dataSource) }
   val exitNodePickerViewModel: ExitNodePickerViewModel = viewModel(factory = factory)
 
-  val tailnetExitNodes by exitNodePickerViewModel.tailnetExitNodes.collectAsStateWithLifecycle()
-  val mullvadExitNodesByCountryCode by
-      exitNodePickerViewModel.mullvadExitNodesByCountryCode.collectAsStateWithLifecycle()
-  val mullvadExitNodeCount by
-      exitNodePickerViewModel.mullvadExitNodeCount.collectAsStateWithLifecycle()
-  val anyActive by exitNodePickerViewModel.anyActive.collectAsStateWithLifecycle()
-  val shouldShowMullvadInfo by
-      exitNodePickerViewModel.shouldShowMullvadInfo.collectAsStateWithLifecycle()
+  val choices by exitNodePickerViewModel.choices.collectAsStateWithLifecycle()
   val managedByOrgSetting by
       MDMSettings.managedByOrganizationName.flow.collectAsStateWithLifecycle()
   val isRunningExitNode by exitNodePickerViewModel.isRunningExitNode.collectAsStateWithLifecycle()
@@ -83,13 +78,9 @@ fun ExitNodePickerView(
             ExitNodePickerUIState(
                 forcedExitNodeId = forcedExitNodeId.value,
                 managedByOrganization = managedByOrgSetting.value,
-                anyActive = anyActive,
+                choices = choices,
                 isRunningExitNode = isRunningExitNode,
                 showRunAsExitNode = showRunAsExitNode.value == ShowHide.Show,
-                mullvadExitNodeCount = mullvadExitNodeCount,
-                mullvadExitNodesByCountryCode = mullvadExitNodesByCountryCode,
-                shouldShowMullvadInfo = shouldShowMullvadInfo,
-                tailnetExitNodes = tailnetExitNodes,
                 showLanAccess = !allowLanAccessMDMDisposition.value.hiddenFromUser,
                 allowLanAccess = allowLANAccess?.ExitNodeAllowLANAccess == true,
             ),
@@ -146,11 +137,52 @@ private fun MullvadItem(
         },
         trailingContent = {
           if (selected) {
-            Icon(Icons.Outlined.Check, null)
+            Icon(
+                Icons.Outlined.Check,
+                contentDescription = stringResource(R.string.selected_exit_node),
+            )
           }
         },
     )
   }
+}
+
+// Traffic stays blocked until another node or None is chosen, so keep the selection visible.
+@Composable
+private fun UnavailableExitItem(waiting: Boolean, managed: Boolean, organization: String?) {
+  ListItem(
+      modifier =
+          Modifier.selectable(
+              selected = true,
+              enabled = false,
+              role = Role.RadioButton,
+              onClick = {},
+          ),
+      headlineContent = {
+        Text(
+            stringResource(
+                if (waiting) R.string.wm_exit_waiting else R.string.wm_exit_unavailable,
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+      },
+      supportingContent =
+          if (waiting) null
+          else {
+            {
+              Text(
+                  when {
+                    !managed -> stringResource(R.string.tools_exit_problem)
+                    organization != null ->
+                        stringResource(R.string.exit_node_offline_mdm_orgname, organization)
+                    else -> stringResource(R.string.exit_node_offline_mdm)
+                  },
+                  style = MaterialTheme.typography.bodyMedium,
+              )
+            }
+          },
+      trailingContent = { Icon(Icons.Outlined.Check, null) },
+  )
 }
 
 @Composable
@@ -210,13 +242,9 @@ private fun RunAsExitNodeItem(
 private data class ExitNodePickerUIState(
     val forcedExitNodeId: String?,
     val managedByOrganization: String?,
-    val anyActive: Boolean,
+    val choices: ExitNodeChoices,
     val isRunningExitNode: Boolean,
     val showRunAsExitNode: Boolean,
-    val mullvadExitNodeCount: Int,
-    val mullvadExitNodesByCountryCode: Map<String, List<ExitNode>>,
-    val shouldShowMullvadInfo: Boolean,
-    val tailnetExitNodes: List<ExitNode>,
     val showLanAccess: Boolean,
     val allowLanAccess: Boolean,
 )
@@ -229,6 +257,7 @@ private fun ExitNodePickerScreen(
     nav: ExitNodePickerNav,
     isTv: Boolean,
 ) {
+  val choices = state.choices
   Scaffold(
       topBar = {
         Header(
@@ -249,17 +278,21 @@ private fun ExitNodePickerScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             val route =
-                state.tailnetExitNodes.firstOrNull { it.selected }
-                    ?: state.mullvadExitNodesByCountryCode.values.firstNotNullOfOrNull { nodes ->
+                choices.tailnetNodes.firstOrNull { it.selected }
+                    ?: choices.mullvadNodesByCountryCode.values.firstNotNullOfOrNull { nodes ->
                       nodes.firstOrNull { it.selected }
                     }
             com.tailscale.ipn.ui.components.RouteDiagram(
                 buildList {
                   add(R.drawable.wm_phone to stringResource(R.string.wm_this_device))
                   route?.let { add(R.drawable.wm_server to it.label) }
+                  if (choices.activeUnavailable)
+                      add(R.drawable.wm_server to stringResource(R.string.wm_exit_unavailable))
+                  if (choices.waiting)
+                      add(R.drawable.wm_server to stringResource(R.string.wm_exit_waiting))
                   add(R.drawable.globe to stringResource(R.string.wm_internet))
                 },
-                active = route?.online?.collectAsStateWithLifecycle()?.value != false,
+                active = !choices.activeUnavailable && !choices.waiting && route?.online != false,
             )
           }
       item(key = "header") {
@@ -280,8 +313,8 @@ private fun ExitNodePickerScreen(
                 node =
                     ExitNode(
                         label = stringResource(R.string.none),
-                        online = MutableStateFlow(true),
-                        selected = !state.anyActive,
+                        online = true,
+                        selected = !choices.anyActive,
                     ),
                 forcedExitNodeId = state.forcedExitNodeId,
                 isRunningExitNode = state.isRunningExitNode,
@@ -293,7 +326,7 @@ private fun ExitNodePickerScreen(
             RunAsExitNodeItem(
                 onNavigateToRunAsExitNode = nav.onNavigateToRunAsExitNode,
                 isRunningExitNode = state.isRunningExitNode,
-                anyActive = state.anyActive,
+                anyActive = choices.anyActive,
             )
           }
         }
@@ -301,7 +334,23 @@ private fun ExitNodePickerScreen(
 
       item(key = "divider1") { Lists.SectionDivider() }
 
-      items(state.tailnetExitNodes, key = { it.id!! }) { node ->
+      if (choices.activeUnavailable || choices.waiting) {
+        item(key = "unavailable") {
+          SettingsGroup(inset = false, spaced = true) {
+            UnavailableExitItem(
+                waiting = choices.waiting,
+                managed = state.forcedExitNodeId != null,
+                organization = state.managedByOrganization,
+            )
+          }
+        }
+      }
+
+      if (choices.loaded && choices.tailnetNodes.isEmpty() && choices.mullvadCount == 0) {
+        item(key = "empty") { Hint(stringResource(R.string.tools_no_exits)) }
+      }
+
+      items(choices.tailnetNodes, key = { it.id!! }) { node ->
         SettingsGroup(inset = false, spaced = true) {
           ListItemExitNode(
               node = node,
@@ -312,18 +361,18 @@ private fun ExitNodePickerScreen(
         }
       }
 
-      if (state.mullvadExitNodeCount > 0) {
+      if (choices.mullvadCount > 0) {
         item(key = "mullvad") {
           Lists.SectionDivider()
           SettingsGroup(inset = false) {
             MullvadItem(
                 onNavigateToMullvad = nav.onNavigateToMullvad,
-                count = state.mullvadExitNodesByCountryCode.size,
-                selected = state.mullvadExitNodesByCountryCode.selected,
+                count = choices.mullvadNodesByCountryCode.size,
+                selected = choices.mullvadNodesByCountryCode.selected,
             )
           }
         }
-      } else if (state.shouldShowMullvadInfo) {
+      } else if (choices.showMullvadInfo) {
         item(key = "mullvad_info") {
           Lists.SectionDivider()
           SettingsGroup(inset = false) {
@@ -356,7 +405,7 @@ private fun ExitNodePickerPreview() {
       ExitNode(
           id = "1",
           label = "Exit1",
-          online = MutableStateFlow(true),
+          online = true,
           selected = true,
           mullvad = true,
           priority = 0,
@@ -369,7 +418,7 @@ private fun ExitNodePickerPreview() {
       ExitNode(
           id = "2",
           label = "Exit2",
-          online = MutableStateFlow(true),
+          online = true,
           selected = false,
           mullvad = false,
           priority = 0,
@@ -384,13 +433,17 @@ private fun ExitNodePickerPreview() {
             ExitNodePickerUIState(
                 forcedExitNodeId = "1",
                 managedByOrganization = "Tails and Scales Inc.",
-                anyActive = true,
+                choices =
+                    ExitNodeChoices(
+                        loaded = true,
+                        tailnetNodes = listOf(node1, node2),
+                        mullvadNodesByCountryCode = mapOf(Pair("", listOf(node1))),
+                        mullvadCount = 10,
+                        anyActive = true,
+                        showMullvadInfo = true,
+                    ),
                 isRunningExitNode = false,
                 showRunAsExitNode = true,
-                mullvadExitNodeCount = 10,
-                mullvadExitNodesByCountryCode = mapOf(Pair("", listOf(node1))),
-                shouldShowMullvadInfo = true,
-                tailnetExitNodes = listOf(node1, node2),
                 showLanAccess = true,
                 allowLanAccess = true,
             ),

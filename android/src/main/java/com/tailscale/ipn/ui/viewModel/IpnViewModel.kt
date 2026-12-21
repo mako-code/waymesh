@@ -93,26 +93,46 @@ open class IpnViewModel(
     // Exit node selection is managed by an administrator, and last selected exit node is currently
     // offline
     OFFLINE_MDM,
+
+    // The engine picks the exit node and has not found one yet.
+    WAITING,
     RUNNING_AS_EXIT_NODE,
   }
 
   // Resolve the chosen peer once off the UI thread, only for visible consumers.
   // Derive both fields from the same preferences, including advertised routes.
-  private val exitStatus =
-      combine(prefs, runningMap, MDMSettings.exitNodeID.flow) { prefs, map, policy ->
-            resolveExitStatus(prefs, map, policy.value != null)
-          }
-          .flowOn(Dispatchers.Default)
-          .stateIn(viewModelScope, SharingStarted.WhileSubscribed(500, 0), NoExit)
+  // Seed on first use and keep the last value while unobserved, so no page shows None first.
+  // Null until the preferences and network map have loaded.
+  internal val exitStatus: StateFlow<ExitStatus?> by lazy {
+    combine(prefs, runningMap, MDMSettings.exitNodeID.flow) { prefs, map, policy ->
+          resolveExitStatus(prefs, map, policy.value != null)
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(500),
+            resolveExitStatus(
+                prefs.value,
+                netmap.value.takeIf { Notifier.state.value == Ipn.State.Running },
+                MDMSettings.exitNodeID.flow.value.value != null,
+            ),
+        )
+  }
 
-  val nodeState: StateFlow<NodeState> =
-      exitStatus
-          .map { it.state }
-          .stateIn(viewModelScope, SharingStarted.WhileSubscribed(500, 0), NodeState.NONE)
-  val exitNodeName: StateFlow<String?> =
-      exitStatus
-          .map { it.name }
-          .stateIn(viewModelScope, SharingStarted.WhileSubscribed(500, 0), null)
+  val nodeState: StateFlow<NodeState> by lazy {
+    exitStatus
+        .map { it?.state ?: NodeState.NONE }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(500),
+            exitStatus.value?.state ?: NodeState.NONE,
+        )
+  }
+  val exitNodeName: StateFlow<String?> by lazy {
+    exitStatus
+        .map { it?.name }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(500), exitStatus.value?.name)
+  }
 
   init {
     // A single transition can publish state and identity together. Refresh once,
@@ -234,27 +254,32 @@ internal fun Tailcfg.Node?.sameDeviceRow(next: Tailcfg.Node?): Boolean {
 internal data class ExitStatus(val state: IpnViewModel.NodeState, val name: String? = null)
 
 private val NoExit = ExitStatus(IpnViewModel.NodeState.NONE)
+private val WaitingExit = ExitStatus(IpnViewModel.NodeState.WAITING)
 private val AdvertisingExit = ExitStatus(IpnViewModel.NodeState.RUNNING_AS_EXIT_NODE)
 
 internal fun resolveExitStatus(
     prefs: Ipn.Prefs?,
     map: Netmap.NetworkMap?,
     managed: Boolean,
-): ExitStatus {
-  if (prefs == null || map == null) return NoExit
+): ExitStatus? {
+  if (prefs == null || map == null) return null
+  if (prefs.waitingForExitNode) return WaitingExit
   val active = prefs.activeExitNodeID
   val peer =
       (active ?: prefs.selectedExitNodeID)?.let { id -> map.Peers?.find { it.StableID == id } }
-  if (peer == null) {
+  // The engine keeps blocking traffic when the active node is gone or stops being an exit node.
+  val lost = active != null && peer?.isExitNode != true
+  if (peer == null && !lost) {
     return if (AdvertisedRoutesHelper.exitNodeOnFromPrefs(prefs)) AdvertisingExit else NoExit
   }
+  val offline = lost || peer?.Online == false
   val state =
       when {
-        peer.Online == false && managed -> IpnViewModel.NodeState.OFFLINE_MDM
-        peer.Online == false && active != null -> IpnViewModel.NodeState.OFFLINE_ENABLED
-        peer.Online == false -> IpnViewModel.NodeState.OFFLINE_DISABLED
+        offline && managed -> IpnViewModel.NodeState.OFFLINE_MDM
+        offline && active != null -> IpnViewModel.NodeState.OFFLINE_ENABLED
+        offline -> IpnViewModel.NodeState.OFFLINE_DISABLED
         active != null -> IpnViewModel.NodeState.ACTIVE_AND_RUNNING
         else -> IpnViewModel.NodeState.ACTIVE_NOT_RUNNING
       }
-  return ExitStatus(state, if (active == null) null else peer.exitNodeName)
+  return ExitStatus(state, if (active == null) null else peer?.exitNodeName)
 }
