@@ -57,6 +57,13 @@ func TestAndroidSmoke(t *testing.T) {
 		recordScreen(t, e.adb)
 		taildropSend(t, e)
 	})
+	t.Run("Taildrop Send Several Files And Leave", func(t *testing.T) {
+		if !loggedIn {
+			t.Skip("needs Log in to a custom control server to pass")
+		}
+		recordScreen(t, e.adb)
+		taildropSendAndLeave(t, e)
+	})
 	t.Run("Taildrop receive", func(t *testing.T) {
 		if !loggedIn {
 			t.Skip("needs Log in to a custom control server to pass")

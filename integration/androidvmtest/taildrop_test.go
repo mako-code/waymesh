@@ -22,9 +22,32 @@ import (
 
 func taildropSend(t *testing.T, e *androidEnv) {
 	name, content := taildropFile(t, "send", 4<<10)
-	shareFromProbe(t, e, name, content)
+	// These characters have a meaning in the URLs the name travels in.
+	name = "50% off #1 " + name
+	shareFromProbe(t, e, name, content, 1)
 	waitForPeerFile(t, e, name)
 	e.checkPeerFile(t, name, []byte(content))
+}
+
+// taildropSendAndLeave closes the share screen while the first of several files is still being
+// opened. Android then drops the access that came with the share.
+func taildropSendAndLeave(t *testing.T, e *androidEnv) {
+	const copies = 3
+	name, content := taildropFile(t, "slow", 4<<10)
+	shareFromProbe(t, e, name, content, copies)
+	time.Sleep(time.Second)
+	e.adb.shell(t, "input", "keyevent", "BACK")
+	for i := range copies {
+		file := fmt.Sprintf("%d-%s", i, name)
+		deadline := time.Now().Add(30 * time.Second)
+		for !e.peerHasFile(t, file) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the tsnet peer never received %q after the share screen closed", file)
+			}
+			time.Sleep(time.Second)
+		}
+		e.checkPeerFile(t, file, []byte(content))
+	}
 }
 
 func taildropReceive(t *testing.T, e *androidEnv) {
@@ -39,11 +62,11 @@ func taildropReceive(t *testing.T, e *androidEnv) {
 	checkDeviceFile(t, e, "/sdcard/Documents/"+name, content)
 }
 
-func shareFromProbe(t *testing.T, e *androidEnv, name, content string) {
+func shareFromProbe(t *testing.T, e *androidEnv, name, content string, copies int) {
 	t.Helper()
 	tailscale := appString(t, strAppName)
 	shareTitle := appString(t, strShare)
-	e.adb.startActivity(t, probePackage+"/.ShareFileActivity", "--es", "name", name, "--es", "content", content)
+	e.adb.startActivity(t, probePackage+"/.ShareFileActivity", "--es", "name", name, "--es", "content", content, "--ei", "copies", fmt.Sprint(copies))
 	var polls, tappedAt, misses int
 	pollUI(t, e.adb, "the tsnet peer on Tailscale's share screen", func(s uiScreen) bool {
 		polls++
