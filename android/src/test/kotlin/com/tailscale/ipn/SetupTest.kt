@@ -75,6 +75,21 @@ class SetupTest {
   }
 
   @Test
+  fun aRunningStateFromThePreviousSessionDoesNotHideASignInFailure() = runTest {
+    val applied = Job()
+    val (state, session) = session(State.Running, applied)
+    runCurrent()
+    state.value = State.Stopped
+    runCurrent()
+    applied.complete()
+    state.value = State.Starting
+    runCurrent()
+    state.value = State.NeedsLogin
+    advanceTimeBy(2_001)
+    assertTrue(session.await())
+  }
+
+  @Test
   fun aStartBeforeSignInWaitsForIt() = runTest {
     val (state, session) = session(State.NeedsLogin)
     advanceTimeBy(600_000)

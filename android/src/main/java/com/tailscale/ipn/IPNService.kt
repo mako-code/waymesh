@@ -445,18 +445,21 @@ private const val SESSION_END_GRACE_MILLIS = 2_000L
 
 // Waits until the engine ends the session. Returns true if it never ran because it needs a sign-in.
 //
-// A start can be delivered while the state still belongs to the previous session, so Stopped counts
-// only if it outlasts this start's own edit (applied). The TV starts the service before sign-in, so
-// ignore a NeedsLogin that was already current (initial). Temporary transitions such as a DNS or
-// network refresh never end a session.
+// A start can be delivered while the state still belongs to the previous session, so Stopped and
+// Running count only if they outlast this start's own edit (applied). The TV starts the service
+// before sign-in, so ignore a NeedsLogin that was already current (initial). Temporary transitions
+// such as a DNS or network refresh never end a session.
 @OptIn(ExperimentalCoroutinesApi::class)
 internal suspend fun Flow<Ipn.State>.awaitSessionEnd(initial: Ipn.State, applied: Job?): Boolean {
   var moved = false
   var ran = false
   return transformLatest { state ->
     if (state != initial) moved = true
-    if (state == Ipn.State.Running) ran = true
     when (state) {
+      Ipn.State.Running -> {
+        applied?.join()
+        ran = true
+      }
       Ipn.State.Stopped -> {
         applied?.join()
         delay(SESSION_END_GRACE_MILLIS)

@@ -11,8 +11,7 @@ internal fun connectionStart(previous: Long?, state: Ipn.State, active: Boolean,
     if (active && state == Ipn.State.Running) previous ?: now else null
 
 // Null while the engine has not reported yet. Keep the stored answer then, because a service
-// restart
-// after process death reads it before the first real state arrives.
+// restart after process death reads it before the first real state arrives.
 internal fun ableToStartVpn(state: Ipn.State): Boolean? =
     if (state == Ipn.State.NoState) null else state > Ipn.State.NeedsMachineAuth
 
