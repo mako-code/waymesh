@@ -713,6 +713,12 @@ open class UninitializedApp : Application() {
   internal fun startAutomaticVPN(deadline: Long = 0) = sendVpnStart(deadline)
 
   private fun sendVpnStart(deadline: Long?) {
+    // Android accepts a tunnel only from the app that prepared last. Every connect passes here,
+    // so no caller can forget it. Only an activity can show the prompt when consent is missing.
+    if (android.net.VpnService.prepare(this) != null) {
+      notifyStartFailure()
+      return
+    }
     val intent =
         Intent(this, IPNService::class.java).apply {
           action = IPNService.ACTION_START_VPN
