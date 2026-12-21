@@ -75,6 +75,9 @@ object TimeUtil {
   // Returns null if the input string is not a valid Go duration or contains
   // units other than y,w,d,h,m,s (ms and us are explicitly not supported).
   fun duration(goDuration: String): Duration? {
+    // Go accepts a bare zero, but no other number without a unit.
+    if (goDuration == "0") return Duration.ZERO
+    if (goDuration.isBlank()) return null
     if (goDuration.contains("ms") || goDuration.contains("us")) {
       return null
     }
@@ -107,6 +110,10 @@ object TimeUtil {
         }
         valStr = ""
       }
+    }
+    if (valStr.isNotEmpty()) {
+      TSLog.e(TAG, "Invalid duration string: $goDuration")
+      return null
     }
     return Duration.ofSeconds(duration.toLong())
   }
