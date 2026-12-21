@@ -3,12 +3,15 @@
 
 package com.tailscale.ipn.ui.dataSource
 
+import com.tailscale.ipn.App
 import com.tailscale.ipn.UninitializedApp
 import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Ipn
+import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.model.deepCopy
 import com.tailscale.ipn.util.TSLog
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 interface LoginActionsDataSource {
   fun login(
@@ -44,7 +47,7 @@ class LoginActionsDataSourceImpl :
       authKey: String,
       completionHandler: (Result<Unit>) -> Unit,
   ) {
-    login(scope, maskedPrefs = null, authKey, completionHandler)
+    loginToNewAccount(scope, maskedPrefs = null, authKey, completionHandler)
   }
 
   override fun loginWithCustomControlURL(
@@ -53,7 +56,31 @@ class LoginActionsDataSourceImpl :
       completionHandler: (Result<Unit>) -> Unit,
   ) {
     val prefs = Ipn.MaskedPrefs().apply { ControlURL = controlURL }
-    login(scope, prefs, authKey = null, completionHandler)
+    loginToNewAccount(scope, prefs, authKey = null, completionHandler)
+  }
+
+  private fun loginToNewAccount(
+      scope: CoroutineScope,
+      maskedPrefs: Ipn.MaskedPrefs?,
+      authKey: String?,
+      completionHandler: (Result<Unit>) -> Unit,
+  ) {
+    // Finish adding the account if the user leaves the form mid-request.
+    // Only the UI callback belongs to the screen.
+    val appScope = App.get().applicationScope
+    val client = Client(appScope)
+    val done = { result: Result<Unit> ->
+      scope.launch { completionHandler(result) }
+      Unit
+    }
+    useBlankProfile(client::currentProfile, client::addProfile) { result ->
+      result
+          .onFailure {
+            TSLog.e(tag, "Preparing a new account failed: ${it.message}")
+            done(Result.failure(it))
+          }
+          .onSuccess { login(appScope, maskedPrefs, authKey, done) }
+    }
   }
 
   override fun login(
@@ -99,4 +126,19 @@ class LoginActionsDataSourceImpl :
           }
     }
   }
+}
+
+// A login replaces the account in the current profile, so a signed-in one needs a new profile
+// first. A blank profile is reused, because it may already hold the server for this login.
+internal fun useBlankProfile(
+    currentProfile: ((Result<IpnLocal.LoginProfile>) -> Unit) -> Unit,
+    addProfile: ((Result<String>) -> Unit) -> Unit,
+    completionHandler: (Result<Unit>) -> Unit,
+) = currentProfile { current ->
+  current
+      .onFailure { completionHandler(Result.failure(it)) }
+      .onSuccess { profile ->
+        if (profile.isEmpty()) completionHandler(Result.success(Unit))
+        else addProfile { added -> completionHandler(added.map {}) }
+      }
 }
