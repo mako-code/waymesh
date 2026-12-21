@@ -3,6 +3,7 @@
 
 package com.tailscale.ipn.ui.view
 
+import android.content.ActivityNotFoundException
 import android.net.Uri
 import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.foundation.layout.Column
@@ -27,18 +28,30 @@ import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.util.friendlyDirName
 import com.tailscale.ipn.ui.viewModel.PermissionsViewModel
+import com.tailscale.ipn.util.ShareFileHelper
+
+// Some TV builds have no folder picker.
+internal fun ActivityResultLauncher<Uri?>.pickTaildropDir(onUnavailable: () -> Unit) {
+  try {
+    launch(null)
+  } catch (_: ActivityNotFoundException) {
+    ShareFileHelper.cancelDirectoryPicker()
+    onUnavailable()
+  }
+}
 
 @Composable
 fun TaildropDirView(
-    backToPermissionsView: () -> Unit,
+    onBack: () -> Unit,
     openDirectoryLauncher: ActivityResultLauncher<Uri?>,
     permissionsViewModel: PermissionsViewModel,
 ) {
+  val launchFailed = rememberLaunchFailure()
   Scaffold(
       topBar = {
         Header(
             titleRes = R.string.taildrop_dir_access,
-            onBack = backToPermissionsView,
+            onBack = onBack,
             isTv = AndroidTVUtil.isAndroidTV(),
         )
       },
@@ -83,7 +96,7 @@ fun TaildropDirView(
                   Text(text = displayPath, style = MaterialTheme.typography.bodyMedium)
                   Button(
                       colors = MaterialTheme.colorScheme.exitNodeToggleButton,
-                      onClick = { openDirectoryLauncher.launch(null) },
+                      onClick = { openDirectoryLauncher.pickTaildropDir(launchFailed) },
                       modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                   ) {
                     Text(

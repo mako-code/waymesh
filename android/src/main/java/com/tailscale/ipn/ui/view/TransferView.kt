@@ -19,7 +19,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.tailscale.ipn.App
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ShareActivity
 import com.tailscale.ipn.ui.components.*
@@ -63,7 +62,7 @@ internal fun SendFilesButton(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TransferView(vm: MainViewModel, back: () -> Unit) {
+fun TransferView(vm: MainViewModel, openDirectory: () -> Unit, back: () -> Unit) {
   val pending by vm.pendingTaildrop.pendingItems.collectAsStateWithLifecycle()
   val reported by Notifier.outgoingFiles.collectAsStateWithLifecycle()
   val failed by TaildropDataSourceImpl.failedSends.collectAsStateWithLifecycle()
@@ -128,7 +127,7 @@ fun TransferView(vm: MainViewModel, back: () -> Unit) {
         WaymeshLink(
             R.drawable.baseline_folder_open_24,
             R.string.taildrop_dir,
-            { App.get().getAppScopedViewModel().requestDirectoryPicker() },
+            openDirectory,
         )
         WaymeshLink(
             R.drawable.baseline_notifications_none_24,
