@@ -73,9 +73,13 @@ internal fun SendFilesButton(
 fun TransferView(vm: MainViewModel, openDirectory: () -> Unit, back: () -> Unit) {
   val pending by vm.pendingTaildrop.pendingItems.collectAsStateWithLifecycle()
   val reported by Notifier.outgoingFiles.collectAsStateWithLifecycle()
-  val failed by TaildropDataSourceImpl.failedSends.collectAsStateWithLifecycle()
+  val failed by TaildropDataSourceImpl.failedSends.sends.collectAsStateWithLifecycle()
+  val netmap by Notifier.netmap.collectAsStateWithLifecycle()
+  val sender = netmap?.SelfNode?.StableID
   val outgoing =
-      remember(reported, failed) { withFailedSends(reported.orEmpty(), failed).takeLast(10) }
+      remember(reported, failed, sender) {
+        withFailedSends(reported.orEmpty(), failed, sender).takeLast(10)
+      }
   val active by vm.isVpnActive.collectAsStateWithLifecycle()
   val context = LocalContext.current
   SettingsPage(R.string.wm_taildrop, back) {

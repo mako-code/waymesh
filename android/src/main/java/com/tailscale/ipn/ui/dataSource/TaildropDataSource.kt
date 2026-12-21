@@ -65,10 +65,8 @@ class TaildropDataSourceImpl(
     private val applicationScope: CoroutineScope,
 ) : TaildropDataSource {
   companion object {
-    private val _failedSends = MutableStateFlow<List<Ipn.OutgoingFile>>(emptyList())
-    // Outlives the share screen. The backend reports a send the receiver refused as successful, and
-    // does not know about files that could not be opened.
-    val failedSends: StateFlow<List<Ipn.OutgoingFile>> = _failedSends
+    // Outlives the share screen.
+    internal val failedSends = FailedSends()
   }
 
   private val appContext = context.applicationContext
@@ -109,6 +107,7 @@ class TaildropDataSourceImpl(
       completionHandler: (String, Result<String>) -> Unit,
   ) {
     val uris = files.filter { it.inlineShare == null }.map { it.uri }
+    val sender = Notifier.netmap.value?.SelfNode?.StableID
     val releaseAccess = TaildropSendService.holdAccess(appContext, uris)
     applicationScope.launch(kotlinx.coroutines.Dispatchers.IO) {
       try {
@@ -119,18 +118,11 @@ class TaildropDataSourceImpl(
         var recorded = false
         for (file in files) {
           val result =
-              com.tailscale.ipn.awaitSingleCallback<String> { done ->
-                client.putTaildropFiles(appContext, peer.StableID, listOf(file), done)
+              failedSends.track(sender, file) {
+                com.tailscale.ipn.awaitSingleCallback { done ->
+                  client.putTaildropFiles(appContext, peer.StableID, listOf(file), done)
+                }
               }
-          if (result.isFailure) {
-            val failed =
-                file.copy(
-                    Started = java.time.Instant.now().toString(),
-                    Finished = true,
-                    Succeeded = false,
-                )
-            _failedSends.update { it + failed }
-          }
           completionHandler(file.ID, result)
           if (result.isSuccess && !recorded) {
             recorded = true
@@ -154,18 +146,58 @@ class TaildropDataSourceImpl(
   }
 }
 
-// Combines what the backend reports with the failures only the app knows about.
+/** [sender] is this device's node ID, which differs per account. */
+internal data class FailedSend(val sender: String?, val file: Ipn.OutgoingFile)
+
+/**
+ * The backend reports a send the receiver refused as successful, and does not know about files that
+ * could not be opened.
+ */
+internal class FailedSends {
+  private val _sends = MutableStateFlow<List<FailedSend>>(emptyList())
+  val sends: StateFlow<List<FailedSend>> = _sends
+
+  suspend fun track(
+      sender: String?,
+      file: Ipn.OutgoingFile,
+      send: suspend () -> Result<String>,
+  ): Result<String> {
+    val result = send()
+    if (result.isFailure) {
+      val failed =
+          file.copy(
+              Started = java.time.Instant.now().toString(),
+              Finished = true,
+              Succeeded = false,
+          )
+      _sends.update { (it + FailedSend(sender, failed)).takeLast(MAX) }
+    }
+    return result
+  }
+
+  companion object {
+    // More than the Taildrop page lists, because these also correct rows from the backend.
+    const val MAX = 100
+  }
+}
+
+// Combines what the backend reports with the failures only the app knows about. The backend can
+// still report files of the previous account after a switch, so those are corrected too, but only
+// failures of the current one add rows.
 internal fun withFailedSends(
     reported: List<Ipn.OutgoingFile>,
-    failed: List<Ipn.OutgoingFile>,
+    failed: List<FailedSend>,
+    sender: String?,
 ): List<Ipn.OutgoingFile> {
   if (failed.isEmpty()) return reported
-  val failedIds = failed.mapTo(mutableSetOf()) { it.ID }
+  val failedIds = failed.mapTo(mutableSetOf()) { it.file.ID }
   val reportedIds = reported.mapTo(mutableSetOf()) { it.ID }
   val rows = reported.map {
     if (it.ID in failedIds) it.copy(Finished = true, Succeeded = false) else it
   }
-  return (rows + failed.filter { it.ID !in reportedIds }).sortedBy {
+  val unreported =
+      failed.filter { it.sender == sender && it.file.ID !in reportedIds }.map { it.file }
+  return (rows + unreported).sortedBy {
     runCatching { java.time.OffsetDateTime.parse(it.Started).toInstant() }
         .getOrDefault(java.time.Instant.MIN)
   }
