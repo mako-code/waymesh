@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -63,6 +64,16 @@ func (ops *androidFileOps) Remove(baseName string) error {
 	helper, err := ops.shareFileHelper()
 	if err != nil {
 		return err
+	}
+	// GetFileURI asks for a folder and waits if there is none, and its error for
+	// a missing file is not one the taildrop package recognizes, so it would
+	// retry the removal forever.
+	names, err := ops.ListFiles()
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(names, baseName) {
+		return os.ErrNotExist
 	}
 	uri, err := helper.GetFileURI(baseName)
 	if err != nil {
