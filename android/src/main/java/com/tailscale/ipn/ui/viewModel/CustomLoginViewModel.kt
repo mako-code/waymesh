@@ -29,15 +29,18 @@ internal class TrackedLoginDataSource(
       scope: CoroutineScope,
       authKey: String,
       completionHandler: (Result<Unit>) -> Unit,
-  ) = browserLogin.submit(completionHandler) { authKeyLogin.loginWithAuthKey(scope, authKey, it) }
+  ) =
+      browserLogin.submit(scope, completionHandler) { loginScope, done ->
+        authKeyLogin.loginWithAuthKey(loginScope, authKey, done)
+      }
 
   override fun loginWithCustomControlURL(
       scope: CoroutineScope,
       controlURL: String,
       completionHandler: (Result<Unit>) -> Unit,
   ) =
-      browserLogin.submit(completionHandler) {
-        controlURLLogin.loginWithCustomControlURL(scope, controlURL, it)
+      browserLogin.submit(scope, completionHandler) { loginScope, done ->
+        controlURLLogin.loginWithCustomControlURL(loginScope, controlURL, done)
       }
 }
 

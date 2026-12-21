@@ -100,16 +100,18 @@ internal class BrowserLogin(
   }
 
   // Submitting a form replaces a pending attempt. The form gets its own reply, because
-  // opening the browser ends the attempt before the request returns.
+  // opening the browser ends the attempt before the request returns. Only that reply belongs
+  // to the form: the attempt continues if the user leaves it.
   fun submit(
+      formScope: CoroutineScope,
       completionHandler: (Result<Unit>) -> Unit,
-      request: ((Result<Unit>) -> Unit) -> Unit,
+      request: (CoroutineScope, (Result<Unit>) -> Unit) -> Unit,
   ) {
     finish()
     start { completion ->
-      request { result ->
+      request(scope) { result ->
         completion(result)
-        completionHandler(result)
+        formScope.launch { completionHandler(result) }
       }
     }
   }
