@@ -275,7 +275,9 @@ object Notifier {
                   // already reports that login succeeded.
                   if (notify.LoginFinished != null) browseToURL.value = null
                   else notify.BrowseToURL?.let(browseToURL::set)
-                  notify.OutgoingFiles?.let(outgoingFiles::set)
+                  notify.OutgoingFiles?.let { files ->
+                    outgoingFiles.set(files.map { it.withUnescapedName() })
+                  }
                   notify.IncomingFiles?.let(incomingFiles::set)
                   notify.Health?.let(health::set)
                 }

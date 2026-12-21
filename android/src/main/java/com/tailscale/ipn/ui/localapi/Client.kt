@@ -184,7 +184,7 @@ class Client(
       files: Collection<Ipn.OutgoingFile>,
       responseHandler: (Result<String>) -> Unit,
   ) {
-    val manifest = Json.encodeToString(files)
+    val manifest = Json.encodeToString(files.map { it.withEscapedName() })
     val manifestPart = FilePart()
     manifestPart.body = InputStreamAdapter(manifest.byteInputStream(Charset.defaultCharset()))
     manifestPart.filename = "manifest.json"
@@ -199,7 +199,7 @@ class Client(
                 ?: throw Exception("Error opening file stream")
 
         val part = FilePart()
-        part.filename = file.Name
+        part.filename = file.withEscapedName().Name
         part.contentLength = file.DeclaredSize
         part.body = InputStreamAdapter(stream)
         parts.add(part)
