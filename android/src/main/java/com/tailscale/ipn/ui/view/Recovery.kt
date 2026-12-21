@@ -89,7 +89,7 @@ internal fun ConnectionCheck(
           RecoveryStep.WAIT -> stringResource(R.string.tools_wait)
           RecoveryStep.REVIEW -> stringResource(R.string.tools_warnings)
           RecoveryStep.CLEAR ->
-              stringResource(if (tested) R.string.tools_checked else R.string.tools_check_hint)
+              stringResource(if (tested) R.string.tools_checked else R.string.tools_no_issues)
         },
     )
     Row(Modifier.padding(horizontal = 8.dp)) {

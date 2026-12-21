@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -27,19 +28,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.components.SettingsPage
+import com.tailscale.ipn.ui.components.WaymeshProgress
 import com.tailscale.ipn.ui.components.deviceIcon
 import com.tailscale.ipn.ui.dataSource.PeerDetailsDataSource
 import com.tailscale.ipn.ui.model.Tailcfg
@@ -49,10 +51,12 @@ import com.tailscale.ipn.ui.theme.on
 import com.tailscale.ipn.ui.theme.short
 import com.tailscale.ipn.ui.util.AndroidTVUtil.isAndroidTV
 import com.tailscale.ipn.ui.util.Lists
+import com.tailscale.ipn.ui.util.copyText
 import com.tailscale.ipn.ui.util.itemsWithDividers
 import com.tailscale.ipn.ui.viewModel.PeerDetailsViewModel
 import com.tailscale.ipn.ui.viewModel.PeerDetailsViewModelFactory
 import com.tailscale.ipn.ui.viewModel.PingViewModel
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,11 +78,24 @@ fun PeerDetailsView(
   val selected by peerDetailsViewModel.selection.collectAsStateWithLifecycle()
   val current = selected
   if (current == null) {
-    Column(Modifier.padding(24.dp)) {
-      Text(stringResource(R.string.wm_unavailable))
-      androidx.compose.material3.TextButton(onClick = onNavigateBack) {
-        Text(stringResource(R.string.back))
-      }
+    val hasMap by peerDetailsViewModel.hasMap.collectAsStateWithLifecycle()
+    SettingsPage(R.string.wm_details, onNavigateBack, isTv = isAndroidTV()) {
+      // The map can take a moment after a restart, and never arrives while disconnected.
+      val timedOut by
+          produceState(false) {
+            delay(12_000)
+            value = true
+          }
+      if (hasMap) Text(stringResource(R.string.wm_unavailable), Modifier.padding(24.dp))
+      else
+          Column(
+              Modifier.fillMaxSize(),
+              verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+              horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            WaymeshProgress(Modifier.size(58.dp), animate = !timedOut)
+            if (timedOut) Text(stringResource(R.string.not_connected))
+          }
     }
     return
   }
@@ -118,14 +135,14 @@ fun PeerDetailsView(
 
 @Composable
 private fun AddressRow(address: String, type: String, isTv: Boolean) {
-  val localClipboardManager = LocalClipboardManager.current
+  val context = LocalContext.current
 
   // Android TV doesn't have a clipboard, nor any way to use the values, so visible only.
   val modifier =
       if (isTv) {
         Modifier.focusable(false)
       } else {
-        Modifier.clickable { localClipboardManager.setText(AnnotatedString(address)) }
+        Modifier.clickable { context.copyText(address) }
       }
 
   ValueRow(address, type, modifier, copy = !isTv)

@@ -3,6 +3,7 @@
 package com.tailscale.ipn.ui.view
 
 import android.os.Build
+import androidx.annotation.StringRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,14 +21,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Lock
@@ -37,14 +41,17 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,11 +63,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -104,6 +112,7 @@ import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.util.LoadingIndicator
 import com.tailscale.ipn.ui.util.PeerSet
 import com.tailscale.ipn.ui.util.PeerSet.Companion.FAVORITES_ID
+import com.tailscale.ipn.ui.util.copyText
 import com.tailscale.ipn.ui.util.itemsWithDividers
 import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
@@ -263,7 +272,19 @@ fun MainView(
                 )
           }
           Ipn.State.NoState,
-          Ipn.State.Starting -> StartingView()
+          Ipn.State.Starting -> {
+            val stalled by viewModel.startStalled.collectAsStateWithLifecycle()
+            StartingView(
+                connecting = state == Ipn.State.Starting,
+                stalled = stalled,
+                onHealth = navigation.onNavigateToHealth,
+                onDisconnect =
+                    if (disableToggle.value) null
+                    else {
+                      { viewModel.toggleVpn(false) }
+                    },
+            )
+          }
           else -> {
             val isPrepared by viewModel.isVpnPrepared.collectAsStateWithLifecycle()
             val self by viewModel.selfNode.collectAsStateWithLifecycle()
@@ -316,7 +337,7 @@ fun MainView(
 
 @Composable
 fun TaildropDirectoryPickerPrompt() {
-  val uriHandler = LocalUriHandler.current
+  val openUrl = rememberUrlOpener()
   Column(
       verticalArrangement = Arrangement.spacedBy(8.dp),
       horizontalAlignment = Alignment.Start,
@@ -324,7 +345,7 @@ fun TaildropDirectoryPickerPrompt() {
     Text(text = stringResource(id = R.string.taildrop_directory_picker_body))
     Text(
         text = stringResource(id = R.string.taildrop_directory_picker_info),
-        modifier = Modifier.clickable { uriHandler.openUri(Links.TAILDROP_KB_URL) },
+        modifier = Modifier.clickable { openUrl(Links.TAILDROP_KB_URL) },
         color = MaterialTheme.colorScheme.primary,
         textDecoration = TextDecoration.Underline,
     )
@@ -443,7 +464,7 @@ private fun ExitNodeStatus(navAction: () -> Unit, viewModel: MainViewModel) {
                   tint =
                       if (nodeState == NodeState.NONE || nodeState == NodeState.WAITING)
                           MaterialTheme.colorScheme.onSurfaceVariant
-                      else MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f),
+                      else LocalContentColor.current,
               )
             }
           },
@@ -494,13 +515,47 @@ private fun SettingsButton(action: () -> Unit) {
 }
 
 @Composable
-private fun StartingView() {
+private fun StartingView(
+    connecting: Boolean,
+    stalled: Boolean,
+    onHealth: () -> Unit,
+    onDisconnect: (() -> Unit)?,
+) {
   Column(
-      modifier = Modifier.fillMaxSize(),
+      modifier =
+          Modifier.fillMaxSize()
+              .navigationBarsPadding()
+              .verticalScroll(rememberScrollState())
+              .padding(24.dp),
       verticalArrangement = Arrangement.Center,
       horizontalAlignment = Alignment.CenterHorizontally,
   ) {
-    WaymeshProgress(Modifier.size(58.dp))
+    // The ring redraws on every frame. Do not keep it running for an endless wait.
+    WaymeshProgress(Modifier.size(58.dp), animate = !stalled)
+    // Without a state from the engine there is no connection attempt to describe or stop.
+    if (!connecting && !stalled) return@Column
+    Spacer(Modifier.height(20.dp))
+    Text(
+        stringResource(if (connecting && stalled) R.string.starting_stalled else R.string.starting),
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.titleMedium,
+        textAlign = TextAlign.Center,
+    )
+    if (!stalled) return@Column
+    if (connecting) {
+      Spacer(Modifier.height(8.dp))
+      Text(
+          stringResource(R.string.starting_stalled_detail),
+          Modifier.widthIn(max = 330.dp),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          textAlign = TextAlign.Center,
+      )
+    }
+    Spacer(Modifier.height(24.dp))
+    FilledTonalButton(onClick = onHealth) { Text(stringResource(R.string.wm_health)) }
+    if (connecting && onDisconnect != null)
+        TextButton(onClick = onDisconnect) { Text(stringResource(R.string.disconnect)) }
   }
 }
 
@@ -741,11 +796,17 @@ fun PeerList(
     onSearchBarClick: () -> Unit,
 ) {
   val searchTermStr by viewModel.searchTerm.collectAsStateWithLifecycle()
+  val self by viewModel.selfNode.collectAsStateWithLifecycle()
   val peerList =
-      if (searchTermStr.isBlank()) viewModel.homeDevices.collectAsStateWithLifecycle().value.groups
+      if (searchTermStr.isBlank())
+          viewModel.homeDevices
+              .collectAsStateWithLifecycle()
+              .value
+              .takeIf { it.selfId == self?.StableID }
+              ?.groups
+              .orEmpty()
       else viewModel.searchViewPeers.collectAsStateWithLifecycle().value
   val expandedPeer by viewModel.expandedMenuPeer.collectAsStateWithLifecycle()
-  val self by viewModel.selfNode.collectAsStateWithLifecycle()
   val showNoResults = searchTermStr.isNotEmpty() && peerList.isEmpty()
 
   // Restrict search to devices running API 33+ (see https://github.com/tailscale/corp/issues/27375)
@@ -844,7 +905,6 @@ fun DeviceDropdownMenu(
     peer: Tailcfg.Node,
     netmap: Netmap.NetworkMap?,
 ) {
-  val localClipboardManager = LocalClipboardManager.current
   val favorites by viewModel.favorites.collectAsStateWithLifecycle()
   val isFavorite = favorites?.isFavoriteDevice(peer.StableID) == true
 
@@ -869,45 +929,9 @@ fun DeviceDropdownMenu(
         )
       }
     }
-    DropdownMenuItem(
-        leadingIcon = {
-          Icon(
-              painter = painterResource(R.drawable.clipboard),
-              contentDescription = null,
-          )
-        },
-        text = { Text(text = stringResource(R.string.copy_magic_dns_address)) },
-        onClick = {
-          viewModel.copyMagicDNSAddress(peer, localClipboardManager)
-          viewModel.hidePeerDropdownMenu()
-        },
-    )
-    DropdownMenuItem(
-        leadingIcon = {
-          Icon(
-              painter = painterResource(R.drawable.clipboard),
-              contentDescription = null,
-          )
-        },
-        text = { Text(text = stringResource(R.string.copy_ipv4_address)) },
-        onClick = {
-          viewModel.copyIPV4Address(peer, localClipboardManager)
-          viewModel.hidePeerDropdownMenu()
-        },
-    )
-    DropdownMenuItem(
-        leadingIcon = {
-          Icon(
-              painter = painterResource(R.drawable.clipboard),
-              contentDescription = null,
-          )
-        },
-        text = { Text(text = stringResource(R.string.copy_ipv6_address)) },
-        onClick = {
-          viewModel.copyIPV6Address(peer, localClipboardManager)
-          viewModel.hidePeerDropdownMenu()
-        },
-    )
+    CopyMenuItem(viewModel, R.string.copy_magic_dns_address, peer.magicDNSAddress)
+    CopyMenuItem(viewModel, R.string.copy_ipv4_address, peer.primaryIPv4Address)
+    CopyMenuItem(viewModel, R.string.copy_ipv6_address, peer.primaryIPv6Address)
 
     HorizontalDivider()
 
@@ -929,6 +953,20 @@ fun DeviceDropdownMenu(
         },
     )
   }
+}
+
+@Composable
+private fun CopyMenuItem(viewModel: MainViewModel, @StringRes label: Int, address: String?) {
+  if (address == null) return
+  val context = LocalContext.current
+  DropdownMenuItem(
+      leadingIcon = { Icon(painterResource(R.drawable.clipboard), contentDescription = null) },
+      text = { Text(stringResource(label)) },
+      onClick = {
+        context.copyText(address)
+        viewModel.hidePeerDropdownMenu()
+      },
+  )
 }
 
 @Composable

@@ -20,7 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
@@ -47,7 +46,7 @@ fun SubnetRoutingView(
     backToSettings: () -> Unit,
     dataSource: SubnetRoutingDataSource,
 ) {
-  val uriHandler = LocalUriHandler.current
+  val openUrl = rememberUrlOpener()
 
   val factory = remember(dataSource) { SubnetRoutingViewModelFactory(dataSource) }
   val subnetRoutingViewModel: SubnetRoutingViewModel = viewModel(factory = factory)
@@ -64,7 +63,7 @@ fun SubnetRoutingView(
               useSubnets = useSubnets,
               subnetRoutes = subnetRoutes,
           ),
-      openSubnetRouter = { uriHandler.openUri(SUBNET_ROUTERS_KB_URL) },
+      openSubnetRouter = { openUrl(SUBNET_ROUTERS_KB_URL) },
       onErrorDismissed = subnetRoutingViewModel::onErrorDismissed,
       toggleUseSubnets = subnetRoutingViewModel::toggleUseSubnets,
       startEditingRoute = subnetRoutingViewModel::startEditingRoute,
@@ -109,6 +108,10 @@ private fun SubnetRoutingScreen(
     onBack: () -> Unit,
     isTv: Boolean,
 ) {
+  // Outside the list, which only composes the items near the scroll position.
+  state.currentError?.let {
+    ErrorDialog(title = R.string.failed_to_save, message = it, onDismiss = onErrorDismissed)
+  }
   Scaffold(
       topBar = {
         Header(
@@ -128,15 +131,6 @@ private fun SubnetRoutingScreen(
   ) { innerPadding ->
     LoadingIndicator.Wrap {
       LazyColumn(modifier = Modifier.padding(innerPadding)) {
-        state.currentError?.let {
-          item("error") {
-            ErrorDialog(
-                title = R.string.failed_to_save,
-                message = it,
-                onDismiss = onErrorDismissed,
-            )
-          }
-        }
         if (!isTv) item("art") { com.tailscale.ipn.ui.components.NetworkHero(R.drawable.wm_route) }
         item("subnetsToggle") {
           SettingsGroup() {

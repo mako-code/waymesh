@@ -191,6 +191,36 @@ class DNSSettingsViewModelTest {
   }
 
   @Test
+  fun reopeningAfterAFailedLookupFetchesAgainOnce() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    val source = FakeDNSSettingsDataSource()
+    val vm = DNSSettingsViewModel(source)
+    backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+    try {
+      runCurrent()
+      // Opening the page while the first request is pending must not repeat it.
+      vm.retryFailedFetch()
+      runCurrent()
+      source.requests.removeFirst()(Result.failure(Exception("503 no netmap")))
+      runCurrent()
+      assertEquals(0, source.requests.size)
+      assertEquals(DNSEnablementState.UNKNOWN, vm.uiState.value.enablementState)
+
+      vm.retryFailedFetch()
+      runCurrent()
+      source.requests.removeFirst()(Result.success(Tailcfg.DNSConfig()))
+      runCurrent()
+      assertEquals(DNSEnablementState.ENABLED, vm.uiState.value.enablementState)
+
+      vm.retryFailedFetch()
+      runCurrent()
+      assertEquals(0, source.requests.size)
+    } finally {
+      vm.viewModelScope.cancel()
+    }
+  }
+
+  @Test
   fun preferenceDoesNotImplyWorkingDns() = runTest {
     val (source, vm) = startWith(Tailcfg.DNSConfig())
     try {

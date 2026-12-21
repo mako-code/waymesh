@@ -41,6 +41,7 @@ import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.theme.motionAllowed
 import com.tailscale.ipn.ui.util.DisplayAddress
+import com.tailscale.ipn.ui.util.copyText
 import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.ui.viewModel.CONTROL_HOST
 import com.tailscale.ipn.ui.viewModel.DeviceOrder
@@ -136,7 +137,7 @@ internal fun ApprovalLanding(self: Tailcfg.Node?, openAdmin: (String) -> Unit) {
     )
     if (isTailscaleControl(prefs?.ControlURL)) {
       Spacer(Modifier.height(28.dp))
-      Box(Modifier.liftIn(scene, .24f)) {
+      Box(Modifier.widthIn(max = 440.dp).liftIn(scene, .24f)) {
         PrimaryActionButton(
             { openAdmin(self?.nodeAdminUrl ?: com.tailscale.ipn.ui.Links.ADMIN_URL + "/machines") },
         ) {
@@ -210,7 +211,7 @@ internal fun ConnectionLanding(
       )
     }
     Spacer(Modifier.height(30.dp))
-    Box(Modifier.fillMaxWidth().liftIn(scene, .27f)) {
+    Box(Modifier.widthIn(max = 440.dp).fillMaxWidth().liftIn(scene, .27f)) {
       if (waiting) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 52.dp),
@@ -270,19 +271,7 @@ internal fun CopyAddress(node: Tailcfg.Node, address: String?, modifier: Modifie
   if (address == null) return
   val context = LocalContext.current
   IconButton(
-      onClick = {
-        context
-            .getSystemService(android.content.ClipboardManager::class.java)
-            ?.setPrimaryClip(android.content.ClipData.newPlainText(node.displayName, address))
-        // Android 13 and later show their own clipboard confirmation.
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU)
-            android.widget.Toast.makeText(
-                    context,
-                    R.string.copied,
-                    android.widget.Toast.LENGTH_SHORT,
-                )
-                .show()
-      },
+      onClick = { context.copyText(address, label = node.displayName) },
       modifier = modifier,
   ) {
     Icon(
@@ -350,13 +339,18 @@ internal fun WaymeshHome(
   // Keep showing the previous rows while a device update or new query recomputes them.
   val browsed by
       produceState<DeviceRows?>(null, current, active, term, onlineOnly, order) {
-        if (plain || current == null) return@produceState
+        if (current == null) return@produceState
+        // The next search starts from the full list, not from the last results.
+        if (plain) {
+          value = DeviceRows(peers)
+          return@produceState
+        }
         if (term.isNotEmpty() && current.all.size > 100) delay(85)
         value = withContext(Dispatchers.Default) { current.browse(term, onlineOnly, order, active) }
       }
-  val rows = if (plain) DeviceRows(peers) else browsed
-  val results = rows?.nodes.orEmpty()
-  val exact = rows?.exact.orEmpty()
+  val rows = if (plain) DeviceRows(peers) else browsed ?: DeviceRows(peers)
+  val results = rows.nodes
+  val exact = rows.exact
   val pinned = current?.pinned.orEmpty()
   expanded?.let { menu ->
     LaunchedEffect(results, menu.StableID) {
@@ -394,6 +388,7 @@ internal fun WaymeshHome(
       Modifier.fillMaxSize().navigationBarsPadding().imePadding(),
       state = list,
       contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
   ) {
     item("globe", contentType = "globe") {
       val chosen = selection.value
@@ -452,8 +447,9 @@ internal fun WaymeshHome(
               }
             }
           }
+          val switchLabel = stringResource(R.string.wm_connection)
           Switch(
-              modifier = Modifier.semantics { contentDescription = status },
+              modifier = Modifier.semantics { contentDescription = switchLabel },
               checked = active,
               onCheckedChange = vm::toggleVpn,
               enabled = allowToggle,
@@ -521,7 +517,7 @@ internal fun WaymeshHome(
           Modifier.background(colors.background).liftIn(scene, .20f),
       )
     }
-    if (rows != null && results.isEmpty())
+    if (current != null && results.isEmpty())
         item("empty") {
           Column(Modifier.fillMaxWidth().padding(12.dp)) {
             Text(

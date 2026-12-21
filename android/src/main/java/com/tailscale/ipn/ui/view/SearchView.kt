@@ -275,7 +275,9 @@ private fun SearchResult(
       )
       val secondary = MaterialTheme.typography.bodyMedium
       Text(owner, style = secondary, color = colors.onSurfaceVariant)
-      if (address != null) Text(address, style = secondary, color = colors.onSurfaceVariant)
+      val offline = if (connected) null else stringResource(R.string.offline)
+      val detail = listOfNotNull(address, offline).joinToString(" · ")
+      if (detail.isNotEmpty()) Text(detail, style = secondary, color = colors.onSurfaceVariant)
     }
   }
 }

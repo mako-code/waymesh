@@ -44,6 +44,7 @@ fun Avatar(
   val isFocused = remember { mutableStateOf(false) }
   val focusManager = LocalFocusManager.current
   val isIconLoaded = remember { mutableStateOf(false) }
+  val interactionSource = remember { MutableInteractionSource() }
 
   // Outer Box for the larger focusable and clickable area
   Box(
@@ -61,13 +62,19 @@ fun Avatar(
                   if (isFocused.value) MaterialTheme.colorScheme.surface else Color.Transparent,
               )
               .onFocusChanged { focusState -> isFocused.value = focusState.isFocused }
-              .focusable() // Make this outer Box focusable (after onFocusChanged)
-              .clickable(
-                  interactionSource = remember { MutableInteractionSource() },
-                  indication = ripple(bounded = true), // Apply ripple effect inside circular bounds
-                  onClick = {
-                    action?.invoke()
-                    focusManager.clearFocus() // Clear focus after clicking the avatar
+              // Without an action, leave taps and focus to the row around the avatar.
+              .conditional(
+                  action != null,
+                  {
+                    focusable() // Make this outer Box focusable (after onFocusChanged)
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = ripple(bounded = true), // Ripple inside circular bounds
+                            onClick = {
+                              action?.invoke()
+                              focusManager.clearFocus() // Clear focus after clicking the avatar
+                            },
+                        )
                   },
               ),
   ) {
@@ -80,7 +87,7 @@ fun Avatar(
       if (!isIconLoaded.value) {
         Icon(
             imageVector = Icons.Default.Person,
-            contentDescription = stringResource(R.string.settings_title),
+            contentDescription = action?.let { stringResource(R.string.settings_title) },
             modifier =
                 Modifier.conditional(
                         isTv,

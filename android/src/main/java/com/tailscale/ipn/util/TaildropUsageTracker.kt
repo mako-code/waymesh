@@ -19,9 +19,6 @@ object TaildropUsageTracker {
   private val serializer =
       MapSerializer(String.serializer(), MapSerializer(String.serializer(), Long.serializer()))
 
-  fun getLastUsed(context: Context, userID: Long, stableID: String): Long? =
-      loadAll(context)[userID.toString()]?.get(stableID)
-
   @Synchronized
   fun updateLastUsed(context: Context, userID: Long, stableID: String) {
     val all = loadAll(context).toMutableMap()
@@ -49,12 +46,6 @@ object TaildropUsageTracker {
             .let { if (it < 0) sorted.size else it }
     return sorted.subList(0, pivot).toList() to sorted.subList(pivot, sorted.size).toList()
   }
-
-  fun sortPeers(
-      context: Context,
-      userID: Long,
-      peers: List<Tailcfg.Node>,
-  ): List<Tailcfg.Node> = sortPeers(peers, loadAll(context)[userID.toString()].orEmpty())
 
   private fun sortPeers(
       peers: List<Tailcfg.Node>,

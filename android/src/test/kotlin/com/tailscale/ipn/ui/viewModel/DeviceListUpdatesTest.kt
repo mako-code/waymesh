@@ -3,6 +3,9 @@
 
 package com.tailscale.ipn.ui.viewModel
 
+import androidx.lifecycle.viewModelScope
+import com.tailscale.ipn.ui.dataSource.PeerDetailsDataSource
+import com.tailscale.ipn.ui.model.Favorites
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.Tailcfg
@@ -10,15 +13,24 @@ import com.tailscale.ipn.ui.util.PeerSet
 import com.tailscale.ipn.ui.util.flag
 import com.tailscale.ipn.ui.util.withPinnedSection
 import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.*
 import org.junit.Test
+import org.mockito.kotlin.mock
 
 class DeviceListUpdatesTest {
   private val self = Tailcfg.Node(ID = 1, StableID = "self")
@@ -151,6 +163,74 @@ class DeviceListUpdatesTest {
     assertFalse(switched.selectionFor(peer.StableID)!!.sameOwner)
     assertNull(switched.copy(Peers = emptyList()).selectionFor(peer.StableID))
     assertNull(null.selectionFor(peer.StableID))
+  }
+
+  @Test
+  @OptIn(ExperimentalCoroutinesApi::class)
+  fun homeKeepsItsRowsWhileTheAppIsInTheBackground() = runTest {
+    val rows = MutableStateFlow("rows").stateIn(backgroundScope, RetainedDevices, "")
+    val screen = launch { rows.collect {} }
+    runCurrent()
+    screen.cancel()
+    advanceTimeBy(60_000)
+    runCurrent()
+    assertEquals("rows", rows.value)
+  }
+
+  @Test
+  @OptIn(ExperimentalCoroutinesApi::class)
+  fun stalledStartIsForgottenOnceTheEngineMovesOn() = runTest {
+    val state = MutableStateFlow(Ipn.State.Starting)
+    val stalled = state.startStalled().stateIn(backgroundScope, SharingStarted.Eagerly, false)
+    advanceTimeBy(11_999)
+    runCurrent()
+    assertFalse(stalled.value)
+    advanceTimeBy(1)
+    runCurrent()
+    assertTrue(stalled.value)
+    state.value = Ipn.State.Running
+    runCurrent()
+    assertFalse(stalled.value)
+    advanceTimeBy(60_000)
+    assertFalse(stalled.value)
+    // The next start gets its own full wait.
+    state.value = Ipn.State.Starting
+    advanceTimeBy(11_999)
+    runCurrent()
+    assertFalse(stalled.value)
+    advanceTimeBy(1)
+    runCurrent()
+    assertTrue(stalled.value)
+  }
+
+  @Test
+  @OptIn(ExperimentalCoroutinesApi::class)
+  fun missingDeviceIsNotReportedBeforeTheMapArrives() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    val map = MutableStateFlow<Netmap.NetworkMap?>(null)
+    val source =
+        object : PeerDetailsDataSource {
+          override val netmap = map
+          override val favorites = MutableStateFlow<Favorites?>(null)
+          override val isWritingFavorites = MutableStateFlow(false)
+
+          override fun toggleFavorite(id: String) = Unit
+        }
+    val vm = PeerDetailsViewModel(peer.StableID, mock(), source)
+    try {
+      assertNull(vm.selection.value)
+      assertFalse(vm.hasMap.value)
+      map.value = initial
+      runCurrent()
+      assertEquals(peer, vm.selection.value?.node)
+      map.value = initial.copy(Peers = emptyList())
+      runCurrent()
+      assertNull(vm.selection.value)
+      assertTrue(vm.hasMap.value)
+    } finally {
+      vm.viewModelScope.cancel()
+      Dispatchers.resetMain()
+    }
   }
 
   @Test

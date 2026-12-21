@@ -262,7 +262,7 @@ private fun NetworkRules(key: String) {
         onDismissRequest = { setting = false },
         title = { Text(stringResource(R.string.tools_except)) },
         text = {
-          Column {
+          Column(Modifier.verticalScroll(rememberScrollState())) {
             OutlinedTextField(
                 value,
                 { value = it.take(64) },

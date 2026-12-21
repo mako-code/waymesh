@@ -8,8 +8,6 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.ClipboardManager
-import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -75,6 +73,12 @@ internal data class HomeDevices(
 }
 
 internal data class SmartMatches(val self: String, val query: String, val nodes: List<Tailcfg.Node>)
+
+// MainActivity keeps Home ready across destinations. A short grace period
+// bridges activity recreation, then the service can run without updating a
+// second device list when the app is in the background. Keep the last list, so
+// Home returns to the same rows and scroll position.
+internal val RetainedDevices = SharingStarted.WhileSubscribed(stopTimeoutMillis = 500)
 
 private class DeviceIndex(val selfId: String, val categorizer: PeerCategorizer)
 
@@ -154,6 +158,10 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
   // The current state of the IPN for determining view visibility
   val ipnState = Notifier.state
 
+  // Kept here because Home leaves the composition while another page is open.
+  val startStalled: StateFlow<Boolean> =
+      Notifier.state.startStalled().stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
   private val favoritesManager = App.get().favoritesManager
   val favorites: StateFlow<Favorites?> = favoritesManager.favorites
   val isWritingFavorites: StateFlow<Boolean> = favoritesManager.writing
@@ -212,18 +220,6 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
     expandedMenuPeer.set(null)
   }
 
-  fun copyIPV4Address(peer: Tailcfg.Node, clipboardManager: ClipboardManager) {
-    clipboardManager.setText(AnnotatedString(peer.primaryIPv4Address ?: ""))
-  }
-
-  fun copyIPV6Address(peer: Tailcfg.Node, clipboardManager: ClipboardManager) {
-    clipboardManager.setText(AnnotatedString(peer.primaryIPv6Address ?: ""))
-  }
-
-  fun copyMagicDNSAddress(peer: Tailcfg.Node, clipboardManager: ClipboardManager) {
-    clipboardManager.setText(AnnotatedString(peer.magicDNSAddress ?: ""))
-  }
-
   fun togglePin(peer: Tailcfg.Node) {
     favoritesManager.toggleDevice(peer.StableID)
   }
@@ -243,12 +239,6 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
     return v != null && v != ""
   }
 
-  // MainActivity keeps Home ready across destinations. A short grace
-  // period bridges activity recreation, then the service can run without
-  // maintaining a second device list when the app is in the background.
-  private val visible =
-      SharingStarted.WhileSubscribed(stopTimeoutMillis = 500, replayExpirationMillis = 0)
-
   private val index =
       combine(runningMap.deviceListUpdates(), MDMSettings.hiddenNetworkDevices.flow) { map, _ ->
             map?.let {
@@ -259,7 +249,7 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
             }
           }
           .flowOn(Dispatchers.Default)
-          .stateIn(viewModelScope, visible, null)
+          .stateIn(viewModelScope, RetainedDevices, null)
 
   internal val homeDevices: StateFlow<HomeDevices> =
       combine(index, favorites) { current, pins ->
@@ -271,7 +261,7 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
             )
           }
           .flowOn(Dispatchers.Default)
-          .stateIn(viewModelScope, visible, HomeDevices(null, emptyList()))
+          .stateIn(viewModelScope, RetainedDevices, HomeDevices(null, emptyList()))
 
   internal val smartMatches =
       combine(index, _searchTerm.debounce { if (it.isBlank()) 0L else 120L }, isVpnActive) {
@@ -297,7 +287,12 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
             current?.categorizer?.groupedAndFilteredPeers(term.trim()).orEmpty()
           }
           .flowOn(Dispatchers.Default)
-          .stateIn(viewModelScope, visible, emptyList())
+          .stateIn(
+              viewModelScope,
+              // Reopening search must not show the results of the last query.
+              SharingStarted.WhileSubscribed(stopTimeoutMillis = 500, replayExpirationMillis = 0),
+              emptyList(),
+          )
 
   init {
     viewModelScope.launch {
@@ -421,6 +416,17 @@ internal fun Flow<Netmap.NetworkMap?>.deviceListUpdates(): Flow<Netmap.NetworkMa
 
 // The switch can show on before a connection is up, and turning it off must cancel that.
 internal fun State.canStopVpn() = this == State.Running || this == State.Starting
+
+// The engine stays in Starting for as long as it cannot reach the network. A normal
+// start needs no explanation, so report only a wait that has become unusual.
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun Flow<State>.startStalled(): Flow<Boolean> = transformLatest { state ->
+  emit(false)
+  if (state == State.NoState || state == State.Starting) {
+    delay(12_000)
+    emit(true)
+  }
+}
 
 internal suspend fun awaitVpnToggle(
     desired: Boolean,

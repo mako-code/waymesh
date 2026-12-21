@@ -90,7 +90,10 @@ internal fun DeviceBookmarks(node: Tailcfg.Node) {
         onDismissRequest = { adding = false },
         title = { Text(stringResource(R.string.tools_add_link)) },
         text = {
-          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Column(
+              Modifier.verticalScroll(rememberScrollState()),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
             OutlinedTextField(
                 name,
                 { name = it.take(48) },

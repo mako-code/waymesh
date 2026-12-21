@@ -98,13 +98,12 @@ private fun LoginQRScreen(
             )
           }
         }
-        Text(
-            text = stringResource(R.string.enter_code_to_connect_to_tailnet),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-
         state.numCode?.let {
+          Text(
+              text = stringResource(R.string.enter_code_to_connect_to_tailnet),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurface,
+          )
           Box(
               modifier =
                   Modifier.clip(RoundedCornerShape(6.dp))
