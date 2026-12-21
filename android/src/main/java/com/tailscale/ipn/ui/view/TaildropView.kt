@@ -4,6 +4,7 @@
 package com.tailscale.ipn.ui.view
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.text.format.Formatter
 import androidx.compose.foundation.focusable
@@ -22,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +53,8 @@ import com.tailscale.ipn.ui.viewModel.TaildropViewModelFactory
 import com.tailscale.ipn.util.InlineShare
 import com.tailscale.ipn.util.TSLog
 import kotlin.Boolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
@@ -64,7 +68,7 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
   val requestedTransfers by dataSource.requestedTransfers.collectAsStateWithLifecycle()
   val transfers by taildropViewModel.transfers.collectAsStateWithLifecycle()
   val showDialog by taildropViewModel.showDialog.collectAsStateWithLifecycle()
-  val state by taildropViewModel.state.collectAsStateWithLifecycle()
+  val ready by taildropViewModel.ready.collectAsStateWithLifecycle()
   val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
   LaunchedEffect(lifecycle, taildropViewModel) {
     lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
@@ -75,7 +79,7 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
   val other by taildropViewModel.otherPeers.collectAsStateWithLifecycle()
   val failed by taildropViewModel.loadFailed.collectAsStateWithLifecycle()
   val loading by taildropViewModel.loading.collectAsStateWithLifecycle()
-  if (state == Ipn.State.Running && (failed || loading)) {
+  if (ready && (failed || loading)) {
     if (failed)
         androidx.compose.material3.TextButton(onClick = taildropViewModel::retryDiscovery) {
           Text(stringResource(R.string.wm_share_error) + " " + stringResource(R.string.try_again))
@@ -96,6 +100,7 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
   val replacement = remember {
     androidx.compose.runtime.mutableStateOf<Pair<String, String>?>(null)
   }
+  val launchFailed = rememberLaunchFailure()
   val chooseAgain =
       androidx.activity.compose.rememberLauncherForActivityResult(
           androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
@@ -138,7 +143,12 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
                     androidx.compose.material3.TextButton(
                         onClick = {
                           replacement.value = current.StableID to file.ID
-                          chooseAgain.launch(arrayOf("*/*"))
+                          try {
+                            chooseAgain.launch(arrayOf("*/*"))
+                          } catch (_: ActivityNotFoundException) {
+                            replacement.value = null
+                            launchFailed()
+                          }
                         },
                     ) {
                       Text(stringResource(R.string.tools_reselect))
@@ -157,7 +167,7 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
   TaildropScreen(
       state =
           TaildropUIState(
-              running = state == Ipn.State.Running,
+              running = ready,
               requestedTransfers = requestedTransfers,
               totalSize = taildropViewModel.totalSize,
               recent = if (chosen == null) recent else listOf(chosen),
@@ -191,12 +201,15 @@ private fun TrailingContentForPeer(status: TaildropViewModel.PeerTransferStatus)
             stringResource(id = R.string.taildrop_sending),
             style = MaterialTheme.typography.bodyMedium,
         )
-        val progress by
-            androidx.compose.animation.core.animateFloatAsState(
-                status.progress.toFloat(),
-                label = "Transfer progress",
-            )
-        androidx.compose.material3.CircularProgressIndicator(progress = { progress })
+        if (status.progress == null) androidx.compose.material3.CircularProgressIndicator()
+        else {
+          val progress by
+              androidx.compose.animation.core.animateFloatAsState(
+                  status.progress.toFloat(),
+                  label = "Transfer progress",
+              )
+          androidx.compose.material3.CircularProgressIndicator(progress = { progress })
+        }
       }
       TransferState.SENT -> CheckedIndicator()
       TransferState.FAILED ->
@@ -279,7 +292,7 @@ private fun FileShareConnectView(onToggle: () -> Unit) {
 @Composable
 private fun FileShareHeader(
     fileTransfers: List<Ipn.OutgoingFile>,
-    totalSize: Long,
+    totalSize: Long?,
     getType: (Uri) -> String?,
 ) {
   Column(modifier = Modifier.padding(horizontal = 12.dp)) {
@@ -302,14 +315,14 @@ private fun FileShareHeader(
               )
           fileTransfers.size == 1 -> {
             Text(fileTransfers[0].Name, style = MaterialTheme.typography.titleMedium)
-            FileSizeText(totalSize)
+            totalSize?.let { FileSizeText(it) }
           }
           else -> {
             Text(
                 stringResource(R.string.file_count, fileTransfers.size),
                 style = MaterialTheme.typography.titleMedium,
             )
-            FileSizeText(totalSize)
+            totalSize?.let { FileSizeText(it) }
           }
         }
       }
@@ -352,22 +365,24 @@ private fun IconForTransfer(
         return
       }
       // Show a thumbnail for single image shares.
-      getType(only.uri)?.let {
-        if (it.startsWith("image/")) {
+      // The sending app answers this, so it can be slow or fail.
+      val type by
+          produceState<String?>(null, only.uri) {
+            value = null
+            value = withContext(Dispatchers.IO) { runCatching { getType(only.uri) }.getOrNull() }
+          }
+      if (type?.startsWith("image/") == true)
           AsyncImage(
               model = only.uri,
               contentDescription = "one file",
               modifier = Modifier.size(40.dp),
           )
-          return
-        }
-
-        Icon(
-            painter = painterResource(R.drawable.single_file),
-            contentDescription = "files",
-            modifier = Modifier.size(40.dp),
-        )
-      }
+      else
+          Icon(
+              painter = painterResource(R.drawable.single_file),
+              contentDescription = "files",
+              modifier = Modifier.size(40.dp),
+          )
     }
     else ->
         Icon(
@@ -381,7 +396,7 @@ private fun IconForTransfer(
 private data class TaildropUIState(
     val running: Boolean,
     val requestedTransfers: List<Ipn.OutgoingFile>,
-    val totalSize: Long,
+    val totalSize: Long?,
     val recent: List<Tailcfg.Node>,
     val other: List<Tailcfg.Node>,
     val transfers: List<Ipn.OutgoingFile>,

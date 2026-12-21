@@ -66,6 +66,16 @@ class PendingFileQueueTest {
   }
 
   @Test
+  fun sharedTextTooLargeToPreviewShowsAsAFile() {
+    val text = file.copy(Name = "0".repeat(32) + ".txt", DeclaredSize = -1, Received = 64 * 1024)
+    queue.observe(listOf(text))
+    assertTrue(queue.pending.value.isEmpty())
+    val large = text.copy(Received = 64 * 1024 + 1)
+    queue.observe(listOf(large))
+    assertEquals(listOf(large), queue.pending.value)
+  }
+
+  @Test
   fun progressInlineAndPartialFilesStayOutOfTheFileQueue() {
     queue.observe(
         listOf(

@@ -3,6 +3,7 @@
 
 package com.tailscale.ipn.ui.view
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -19,10 +20,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.tailscale.ipn.App
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ShareActivity
 import com.tailscale.ipn.ui.components.*
+import com.tailscale.ipn.ui.dataSource.TaildropDataSourceImpl
+import com.tailscale.ipn.ui.dataSource.withFailedSends
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 
@@ -48,8 +50,15 @@ internal fun SendFilesButton(
           context.startActivity(share)
         }
       }
+  val launchFailed = rememberLaunchFailure()
   Button(
-      onClick = { files.launch(arrayOf("*/*")) },
+      onClick = {
+        try {
+          files.launch(arrayOf("*/*"))
+        } catch (_: ActivityNotFoundException) {
+          launchFailed()
+        }
+      },
       modifier = modifier.heightIn(min = 50.dp),
       enabled = enabled,
   ) {
@@ -61,9 +70,16 @@ internal fun SendFilesButton(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TransferView(vm: MainViewModel, back: () -> Unit) {
+fun TransferView(vm: MainViewModel, openDirectory: () -> Unit, back: () -> Unit) {
   val pending by vm.pendingTaildrop.pendingItems.collectAsStateWithLifecycle()
-  val outgoing by Notifier.outgoingFiles.collectAsStateWithLifecycle()
+  val reported by Notifier.outgoingFiles.collectAsStateWithLifecycle()
+  val failed by TaildropDataSourceImpl.failedSends.sends.collectAsStateWithLifecycle()
+  val netmap by Notifier.netmap.collectAsStateWithLifecycle()
+  val sender = netmap?.SelfNode?.StableID
+  val outgoing =
+      remember(reported, failed, sender) {
+        withFailedSends(reported.orEmpty(), failed, sender).takeLast(10)
+      }
   val active by vm.isVpnActive.collectAsStateWithLifecycle()
   val context = LocalContext.current
   SettingsPage(R.string.wm_taildrop, back) {
@@ -79,10 +95,10 @@ fun TransferView(vm: MainViewModel, back: () -> Unit) {
                 enabled = false,
             )
           }
-      if (!outgoing.isNullOrEmpty()) {
+      if (outgoing.isNotEmpty()) {
         SectionLabel(R.string.taildrop_file_transfers)
         Panel {
-          outgoing.orEmpty().takeLast(10).forEach { file ->
+          outgoing.forEach { file ->
             ListItem(
                 headlineContent = {
                   Text(file.Name, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -123,7 +139,7 @@ fun TransferView(vm: MainViewModel, back: () -> Unit) {
         WaymeshLink(
             R.drawable.baseline_folder_open_24,
             R.string.taildrop_dir,
-            { App.get().getAppScopedViewModel().requestDirectoryPicker() },
+            openDirectory,
         )
         WaymeshLink(
             R.drawable.baseline_notifications_none_24,

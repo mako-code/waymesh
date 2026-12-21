@@ -4,6 +4,7 @@
 package libtailscale
 
 import (
+	"os"
 	"testing"
 	"time"
 )
@@ -36,5 +37,42 @@ func TestAndroidFileOpsUsesHelperSetAfterCreation(t *testing.T) {
 	}
 	if got.Name() != "draft.pdf.partial" {
 		t.Fatalf("Stat name = %q, want %q", got.Name(), "draft.pdf.partial")
+	}
+}
+
+// testFolder fails the test if a missing file is looked up, since the lookup
+// can prompt for a folder and block.
+type testFolder struct {
+	ShareFileHelper
+	t       *testing.T
+	names   string
+	deleted string
+}
+
+func (f *testFolder) ListFilesJSON(string) (string, error) { return f.names, nil }
+
+func (f *testFolder) GetFileURI(name string) (string, error) {
+	if f.names == "[]" {
+		f.t.Errorf("GetFileURI(%q) called for a missing file", name)
+	}
+	return "content://" + name, nil
+}
+
+func (f *testFolder) DeleteFile(uri string) error {
+	f.deleted = uri
+	return nil
+}
+
+func TestAndroidFileRemove(t *testing.T) {
+	missing := &testFolder{t: t, names: "[]"}
+	if err := newAndroidFileOps(missing).Remove("a.partial"); !os.IsNotExist(err) {
+		t.Errorf("Remove of a missing file = %v, want a not-exist error", err)
+	}
+	present := &testFolder{t: t, names: `["a.partial"]`}
+	if err := newAndroidFileOps(present).Remove("a.partial"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "content://a.partial"; present.deleted != want {
+		t.Errorf("deleted %q, want %q", present.deleted, want)
 	}
 }

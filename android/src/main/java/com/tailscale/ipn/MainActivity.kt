@@ -144,6 +144,8 @@ import com.tailscale.ipn.ui.view.TaildropDirView
 import com.tailscale.ipn.ui.view.TaildropDirectoryPickerPrompt
 import com.tailscale.ipn.ui.view.TailnetLockSetupView
 import com.tailscale.ipn.ui.view.UserSwitcherView
+import com.tailscale.ipn.ui.view.pickTaildropDir
+import com.tailscale.ipn.ui.view.rememberLaunchFailure
 import com.tailscale.ipn.ui.viewModel.AppViewModel
 import com.tailscale.ipn.ui.viewModel.CustomLoginNav
 import com.tailscale.ipn.ui.viewModel.DNSSettingsViewModel
@@ -351,6 +353,7 @@ class MainActivity : ComponentActivity() {
       // The request is delivered once, so keep it when the activity is recreated.
       var showDialog by rememberSaveable { mutableStateOf(false) }
       val loginQRDataSource = remember { LoginQRDataSourceImpl() }
+      val launchFailed = rememberLaunchFailure()
 
       LaunchedEffect(Unit) { appViewModel.triggerDirectoryPicker.collect { showDialog = true } }
 
@@ -369,7 +372,7 @@ class MainActivity : ComponentActivity() {
                 PrimaryActionButton(
                     onClick = {
                       showDialog = false
-                      directoryPickerLauncher.launch(null)
+                      directoryPickerLauncher.pickTaildropDir(launchFailed)
                     },
                 ) {
                   Text(text = stringResource(id = R.string.taildrop_directory_picker_button))
@@ -535,7 +538,9 @@ class MainActivity : ComponentActivity() {
               composable<PlacesRoute> { com.tailscale.ipn.ui.view.PlacesView { popPage() } }
               composable<AppearanceRoute> { com.tailscale.ipn.ui.view.AppearanceView { popPage() } }
               composable<TransferRoute> {
-                com.tailscale.ipn.ui.view.TransferView(viewModel) { popPage() }
+                com.tailscale.ipn.ui.view.TransferView(viewModel, { openPage(TaildropDirRoute) }) {
+                  popPage()
+                }
               }
               composable<SettingsRoute> { entry ->
                 val dataSource = remember { SettingsDataSourceImpl() }
@@ -665,7 +670,7 @@ class MainActivity : ComponentActivity() {
               }
               composable<TaildropDirRoute> {
                 TaildropDirView(
-                    backTo<PermissionsRoute>(),
+                    ::popPage,
                     directoryPickerLauncher,
                     permissionsViewModel,
                 )

@@ -10,8 +10,10 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.util.Patterns
 import android.webkit.MimeTypeMap
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -23,24 +25,25 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.tailscale.ipn.ui.dataSource.TaildropDataSourceImpl
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.theme.configureWaymeshWindow
-import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.ui.util.universalFit
 import com.tailscale.ipn.ui.view.TaildropView
+import com.tailscale.ipn.ui.viewModel.ShareRequestViewModel
 import com.tailscale.ipn.util.InlineShare
 import com.tailscale.ipn.util.TSLog
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -52,22 +55,26 @@ class ShareActivity : ComponentActivity() {
     val PREFERRED_PEER = "app.waymesh.android.PREFERRED_PEER." + java.util.UUID.randomUUID()
   }
 
-  private val preferred = androidx.compose.runtime.mutableStateOf<String?>(null)
-  private var fileJob: kotlinx.coroutines.Job? = null
+  private val request: ShareRequestViewModel by viewModels()
   private val TAG = ShareActivity::class.simpleName
-
-  private val requestedTransfers: StateFlow<List<Ipn.OutgoingFile>> = MutableStateFlow(emptyList())
 
   @OptIn(ExperimentalMaterial3Api::class)
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     App.get()
-    readRequest(intent)
+    // After a configuration change the request is already here, and reading it again would drop the
+    // status of running transfers.
+    if (!request.hasRequest) readRequest(intent)
+    lifecycleScope.launch {
+      request.nothingToSend.first { it }
+      Toast.makeText(this@ShareActivity, R.string.wm_missing_file, Toast.LENGTH_LONG).show()
+      finish()
+    }
     configureWaymeshWindow()
     setContent {
       val dataSource = remember {
         TaildropDataSourceImpl(
-            requestedTransfers = requestedTransfers,
+            requestedTransfers = request.files,
             context = applicationContext,
             applicationScope = (application as App).applicationScope,
         )
@@ -95,7 +102,8 @@ class ShareActivity : ComponentActivity() {
                   modifier = Modifier.padding(innerPadding),
                   color = MaterialTheme.colorScheme.background,
               ) {
-                TaildropView(dataSource, preferred.value)
+                val preferred by request.preferredPeer.collectAsStateWithLifecycle()
+                TaildropView(dataSource, preferred)
               }
             }
           }
@@ -110,29 +118,16 @@ class ShareActivity : ComponentActivity() {
     readRequest(intent)
   }
 
-  private fun readRequest(request: Intent) {
-    fileJob?.cancel()
-    preferred.value = request.getStringExtra(PREFERRED_PEER)
-    requestedTransfers.set(emptyList())
-    fileJob = lifecycleScope.launch {
-      val files =
-          withContext(Dispatchers.IO) {
-            try {
-              loadFiles(request)
-            } catch (e: Exception) {
-              TSLog.w("ShareActivity", "Could not open share: " + e.javaClass.simpleName)
-              emptyList()
-            }
-          }
-      if (files.isEmpty()) {
-        android.widget.Toast.makeText(
-                this@ShareActivity,
-                R.string.wm_missing_file,
-                android.widget.Toast.LENGTH_LONG,
-            )
-            .show()
-        finish()
-      } else requestedTransfers.set(files)
+  private fun readRequest(intent: Intent) {
+    request.read(intent.getStringExtra(PREFERRED_PEER)) {
+      withContext(Dispatchers.IO) {
+        try {
+          loadFiles(intent)
+        } catch (e: Exception) {
+          TSLog.w("ShareActivity", "Could not open share: " + e.javaClass.simpleName)
+          emptyList()
+        }
+      }
     }
   }
 

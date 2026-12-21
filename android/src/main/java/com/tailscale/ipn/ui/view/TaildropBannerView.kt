@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -42,8 +44,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailscale.ipn.R
-import com.tailscale.ipn.ui.theme.onWarning
-import com.tailscale.ipn.ui.theme.warning
+import com.tailscale.ipn.ui.theme.onWarningContainer
+import com.tailscale.ipn.ui.theme.warningContainer
 import com.tailscale.ipn.ui.viewModel.PendingTaildropViewModel
 import com.tailscale.ipn.util.InlineShare
 import kotlin.math.abs
@@ -94,8 +96,8 @@ fun TaildropBannerView(viewModel: PendingTaildropViewModel) {
                 )
               },
       shape = RoundedCornerShape(10.dp),
-      color = MaterialTheme.colorScheme.warning,
-      contentColor = MaterialTheme.colorScheme.onWarning,
+      color = MaterialTheme.colorScheme.warningContainer,
+      contentColor = MaterialTheme.colorScheme.onWarningContainer,
   ) {
     Row(
         modifier =
@@ -122,6 +124,15 @@ fun TaildropBannerView(viewModel: PendingTaildropViewModel) {
           Icon(
               painter = painterResource(id = R.drawable.baseline_folder_open_24),
               contentDescription = stringResource(R.string.taildrop_open_folder),
+              tint = LocalContentColor.current,
+          )
+        }
+      }
+      if (onlyItem != null) {
+        IconButton(onClick = { viewModel.dismiss(context, onlyItem) }) {
+          Icon(
+              imageVector = Icons.Outlined.Close,
+              contentDescription = stringResource(R.string.taildrop_dismiss),
               tint = LocalContentColor.current,
           )
         }

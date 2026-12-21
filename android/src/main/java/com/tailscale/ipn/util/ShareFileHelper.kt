@@ -43,9 +43,6 @@ internal fun InputStream.readPreview(limit: Int): ByteArray? {
 }
 
 object ShareFileHelper : libtailscale.ShareFileHelper {
-  // Cap on reading a received file back to decode it for the notification preview.
-  private const val MAX_INLINE_SHARE_BYTES = 64 * 1024
-
   private var appContext: Context? = null
   // Both the readiness gate and every file op read this, so a transfer can't pass the gate and then
   // resolve against a different root.
@@ -216,7 +213,9 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
       dest.delete()
       throw e
     }
-    ctx.contentResolver.delete(srcUri, null, null)
+    // The file has arrived, so a leftover partial must not fail the transfer.
+    runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, srcUri) }
+        .onFailure { TSLog.w("renameFile", "could not delete partial: ${it.message}") }
     runCatching { maybeNotifyInlineShare(ctx, dest.uri.toString(), targetName) }
     return dest.uri.toString()
   }
@@ -227,15 +226,13 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
     if (!InlineShare.matches(targetName)) return
     val parsed = runCatching { uri.toUri() }.getOrNull() ?: return
     val size = runCatching { lengthOfUri(ctx, parsed) }.getOrDefault(-1L)
-    if (size > MAX_INLINE_SHARE_BYTES) {
+    if (size > InlineShare.MAX_BYTES) {
       TSLog.w("ShareFileHelper", "inline share $targetName too large to decode ($size bytes)")
       return
     }
     val bytes =
         runCatching {
-          ctx.contentResolver.openInputStream(parsed)?.use {
-            it.readPreview(MAX_INLINE_SHARE_BYTES)
-          }
+          ctx.contentResolver.openInputStream(parsed)?.use { it.readPreview(InlineShare.MAX_BYTES) }
         }
             .onFailure { TSLog.w("ShareFileHelper", "inline share read failed: $it") }
             .getOrNull() ?: return
