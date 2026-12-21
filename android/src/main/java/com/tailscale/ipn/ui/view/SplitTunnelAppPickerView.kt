@@ -48,6 +48,10 @@ fun SplitTunnelAppPickerView(
   var confirmSwitch by rememberSaveable { mutableStateOf(false) }
   var confirmDiscard by rememberSaveable { mutableStateOf(false) }
   val leave: () -> Unit = { if (dirty) confirmDiscard = true else backToSettings() }
+  val apply: () -> Unit = {
+    model.save()
+    backToSettings()
+  }
   BackHandler(enabled = dirty, onBack = leave)
   if (confirmSwitch)
       SwitchAlertDialog(
@@ -80,12 +84,18 @@ fun SplitTunnelAppPickerView(
             }
           },
       )
+  val isTv = AndroidTVUtil.isAndroidTV()
   Scaffold(
       topBar = {
         Header(
             titleRes = R.string.split_tunneling,
             onBack = leave,
-            isTv = AndroidTVUtil.isAndroidTV(),
+            isTv = isTv,
+            actions = {
+              // A remote reaches the button below the list only after every app.
+              if (isTv && dirty && rules.valid)
+                  TextButton(onClick = apply) { Text(stringResource(R.string.wm_apply)) }
+            },
         )
       },
   ) { padding ->
@@ -203,10 +213,7 @@ fun SplitTunnelAppPickerView(
         if (!rules.valid)
             Text(stringResource(R.string.wm_select_one), Modifier.padding(horizontal = 20.dp))
         Button(
-            onClick = {
-              model.save()
-              backToSettings()
-            },
+            onClick = apply,
             enabled = rules.valid,
             modifier = Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 50.dp),
         ) {
