@@ -20,6 +20,7 @@ import com.tailscale.ipn.ui.theme.success
 import com.tailscale.ipn.util.TSLog
 import kotlin.coroutines.resume
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -52,10 +53,14 @@ class DNSSettingsViewModel(
 ) : ViewModel() {
   private val TAG = "DNSSettingsViewModel"
   private var lastNodeID: StableNodeID? = null
+  private var fetchFailed = false
+  private val retries = MutableStateFlow(0)
 
   @OptIn(ExperimentalCoroutinesApi::class)
   private val dnsConfig: StateFlow<Tailcfg.DNSConfig?> =
-      combine(dataSource.state, dataSource.selfNodeUpdate) { state, update -> state to update }
+      combine(dataSource.state, dataSource.selfNodeUpdate, retries) { state, update, _ ->
+            state to update
+          }
           .flatMapLatest { (state, update) ->
             val nodeID = update?.stableID
             flow {
@@ -68,12 +73,23 @@ class DNSSettingsViewModel(
                 lastNodeID = nodeID
                 emit(null)
               }
+              fetchFailed = false
               fetchDNSConfig()
                   .onSuccess { emit(it) }
-                  .onFailure { TSLog.w(TAG, "Failed to fetch DNS configuration: $it") }
+                  .onFailure {
+                    fetchFailed = true
+                    TSLog.w(TAG, "Failed to fetch DNS configuration: $it")
+                  }
             }
           }
           .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+  // Settings keeps this model alive, so reopening the page alone does not fetch again.
+  fun retryFailedFetch() {
+    if (!fetchFailed) return
+    fetchFailed = false
+    retries.value++
+  }
 
   private suspend fun fetchDNSConfig(): Result<Tailcfg.DNSConfig> =
       suspendCancellableCoroutine { cont ->
