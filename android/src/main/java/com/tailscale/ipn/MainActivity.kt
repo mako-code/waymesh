@@ -189,6 +189,7 @@ class MainActivity : ComponentActivity() {
   companion object {
     private const val TAG = "Main Activity"
     private const val START_AT_ROOT = "startAtRoot"
+    private const val PENDING_DEEP_LINK = "pendingDeepLink"
 
     // Only the latest browser handoff should bring the app back after authentication.
     private var loginReturn: Job? = null
@@ -252,11 +253,10 @@ class MainActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
 
     // The activity keeps its launch intent. Don't follow the link again after recreation
-    // or when reopened from recents.
-    if (
-        savedInstanceState == null &&
-            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
-    )
+    // or when reopened from recents, unless it was still waiting for its device.
+    if (savedInstanceState != null)
+        pendingDeepLink = savedInstanceState.getString(PENDING_DEEP_LINK)?.toUri()
+    else if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0)
         pendingDeepLink = deepLinkUri(intent)
 
     // grab app to make sure it initializes
@@ -389,11 +389,11 @@ class MainActivity : ComponentActivity() {
           val nav = DeepLinkNavigator(navController)
           deepLinkNavigator = nav
           pendingDeepLink?.let {
-            pendingDeepLink = null
             when {
               showIntro -> TSLog.d(TAG, "Deep link dropped, intro not viewed: $it")
               !nav.handleOnLaunch(it) -> TSLog.d(TAG, "Deep link handler returned false for $it")
             }
+            pendingDeepLink = null
           }
         }
 
@@ -763,6 +763,11 @@ class MainActivity : ComponentActivity() {
     return AndroidTVUtil.isAndroidTV()
   }
 
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    outState.putString(PENDING_DEEP_LINK, pendingDeepLink?.toString())
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     if (intent.getBooleanExtra(START_AT_ROOT, false)) {
@@ -778,6 +783,7 @@ class MainActivity : ComponentActivity() {
     deepLinkUri(intent)?.let { uri ->
       val nav = deepLinkNavigator
       if (nav != null) {
+        pendingDeepLink = null
         if (!nav.handle(uri)) {
           TSLog.d(TAG, "Deep link handler returned false for $uri")
         }
