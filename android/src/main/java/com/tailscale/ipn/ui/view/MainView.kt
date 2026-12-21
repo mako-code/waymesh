@@ -732,7 +732,7 @@ fun PeerList(
       if (searchTermStr.isBlank()) viewModel.homeDevices.collectAsStateWithLifecycle().value.groups
       else viewModel.searchViewPeers.collectAsStateWithLifecycle().value
   val expandedPeer by viewModel.expandedMenuPeer.collectAsStateWithLifecycle()
-  val netmap by viewModel.netmap.collectAsStateWithLifecycle()
+  val self by viewModel.selfNode.collectAsStateWithLifecycle()
   val showNoResults = searchTermStr.isNotEmpty() && peerList.isEmpty()
 
   // Restrict search to devices running API 33+ (see https://github.com/tailscale/corp/issues/27375)
@@ -791,7 +791,7 @@ fun PeerList(
                           Modifier.padding(top = 2.dp)
                               .size(10.dp)
                               .background(
-                                  color = peer.connectedColor(netmap),
+                                  color = peer.connectedColor(self?.StableID),
                                   shape = RoundedCornerShape(percent = 50),
                               ),
                   )
@@ -800,6 +800,7 @@ fun PeerList(
                       style = MaterialTheme.typography.titleMedium,
                   )
                   if (expandedPeer?.StableID == peer.StableID) {
+                    val netmap by viewModel.netmap.collectAsStateWithLifecycle()
                     DeviceDropdownMenu(
                         viewModel,
                         peer,
