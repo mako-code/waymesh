@@ -59,4 +59,12 @@ class VpnTransitionsTest {
     assertEquals(0L, expiryWarningDelay(expiry, null, now))
     assertEquals(3600000L, expiryWarningDelay(expiry, "2h", now))
   }
+
+  @Test
+  fun turningOffWorksWhileStillConnecting() {
+    assertEquals(
+        setOf(State.Starting, State.Running),
+        State.entries.filter { it.canStopVpn() }.toSet(),
+    )
+  }
 }

@@ -356,7 +356,7 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
         when {
           desiredState && (currentState != State.Running || !isVpnActive.value) ->
               showVPNPermissionLauncherIfUnauthorized()
-          !desiredState && currentState == State.Running -> stopVPN()
+          !desiredState && currentState.canStopVpn() -> stopVPN()
           else -> return@launch
         }
         // Launching a service merely schedules the change. Ignore rapid
@@ -418,6 +418,9 @@ internal suspend fun awaitVpnToggle(
     state: StateFlow<State>,
     active: StateFlow<Boolean>,
 ) {
+// The switch can show on before a connection is up, and turning it off must cancel that.
+internal fun State.canStopVpn() = this == State.Running || this == State.Starting
+
   withTimeoutOrNull(5_000) {
     combine(state, active) { current, installed ->
           installed == desired || current == State.NeedsLogin || current == State.NeedsMachineAuth
