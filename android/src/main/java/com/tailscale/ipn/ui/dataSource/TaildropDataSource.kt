@@ -4,6 +4,7 @@
 package com.tailscale.ipn.ui.dataSource
 
 import android.content.Context
+import com.tailscale.ipn.TaildropSendService
 import com.tailscale.ipn.UninitializedApp
 import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Ipn
@@ -13,9 +14,11 @@ import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.util.TaildropUsageTracker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class TaildropPeers(
@@ -56,6 +59,13 @@ class TaildropDataSourceImpl(
     context: Context,
     private val applicationScope: CoroutineScope,
 ) : TaildropDataSource {
+  companion object {
+    private val _failedSends = MutableStateFlow<List<Ipn.OutgoingFile>>(emptyList())
+    // Outlives the share screen. The backend reports a send the receiver refused as successful, and
+    // does not know about files that could not be opened.
+    val failedSends: StateFlow<List<Ipn.OutgoingFile>> = _failedSends
+  }
+
   private val appContext = context.applicationContext
 
   override val peerChanges = Notifier.netmap.fileTargetChanges()
@@ -92,28 +102,60 @@ class TaildropDataSourceImpl(
       files: List<Ipn.OutgoingFile>,
       completionHandler: (String, Result<String>) -> Unit,
   ) {
+    val uris = files.filter { it.inlineShare == null }.map { it.uri }
+    val releaseAccess = TaildropSendService.holdAccess(appContext, uris)
     applicationScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-      // The multipart endpoint keys its manifest by name and can report successful
-      // progress even when the receiver returns an HTTP error. Serialize independent
-      // requests so each file gets an authoritative response, including duplicate names.
-      val client = Client(applicationScope)
-      var recorded = false
-      for (file in files) {
-        val result =
-            com.tailscale.ipn.awaitSingleCallback<String> { done ->
-              client.putTaildropFiles(appContext, peer.StableID, listOf(file), done)
-            }
-        completionHandler(file.ID, result)
-        if (result.isSuccess && !recorded) {
-          recorded = true
-          val userID = Notifier.netmap.value?.SelfNode?.User ?: 0L
-          TaildropUsageTracker.updateLastUsed(appContext, userID, peer.StableID)
+      try {
+        // The multipart endpoint keys its manifest by name and can report successful
+        // progress even when the receiver returns an HTTP error. Serialize independent
+        // requests so each file gets an authoritative response, including duplicate names.
+        val client = Client(applicationScope)
+        var recorded = false
+        for (file in files) {
+          val result =
+              com.tailscale.ipn.awaitSingleCallback<String> { done ->
+                client.putTaildropFiles(appContext, peer.StableID, listOf(file), done)
+              }
+          if (result.isFailure) {
+            val failed =
+                file.copy(
+                    Started = java.time.Instant.now().toString(),
+                    Finished = true,
+                    Succeeded = false,
+                )
+            _failedSends.update { it + failed }
+          }
+          completionHandler(file.ID, result)
+          if (result.isSuccess && !recorded) {
+            recorded = true
+            val userID = Notifier.netmap.value?.SelfNode?.User ?: 0L
+            TaildropUsageTracker.updateLastUsed(appContext, userID, peer.StableID)
+          }
         }
+      } finally {
+        releaseAccess()
       }
     }
   }
 
   override fun startVPN() {
     UninitializedApp.get().startVPN()
+  }
+}
+
+// Combines what the backend reports with the failures only the app knows about.
+internal fun withFailedSends(
+    reported: List<Ipn.OutgoingFile>,
+    failed: List<Ipn.OutgoingFile>,
+): List<Ipn.OutgoingFile> {
+  if (failed.isEmpty()) return reported
+  val failedIds = failed.mapTo(mutableSetOf()) { it.ID }
+  val reportedIds = reported.mapTo(mutableSetOf()) { it.ID }
+  val rows = reported.map {
+    if (it.ID in failedIds) it.copy(Finished = true, Succeeded = false) else it
+  }
+  return (rows + failed.filter { it.ID !in reportedIds }).sortedBy {
+    runCatching { java.time.OffsetDateTime.parse(it.Started).toInstant() }
+        .getOrDefault(java.time.Instant.MIN)
   }
 }

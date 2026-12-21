@@ -187,6 +187,7 @@
             tools:ignore="ForegroundServicePermission"
             android:foregroundServiceType="systemExempted"
             tools:node="merge" />
+        <service android:name=".TaildropSendService" android:exported="false" />
         <service
             android:name=".QuickToggleService"
             android:exported="true"

@@ -23,6 +23,8 @@ import com.tailscale.ipn.App
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ShareActivity
 import com.tailscale.ipn.ui.components.*
+import com.tailscale.ipn.ui.dataSource.TaildropDataSourceImpl
+import com.tailscale.ipn.ui.dataSource.withFailedSends
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 
@@ -63,7 +65,10 @@ internal fun SendFilesButton(
 @Composable
 fun TransferView(vm: MainViewModel, back: () -> Unit) {
   val pending by vm.pendingTaildrop.pendingItems.collectAsStateWithLifecycle()
-  val outgoing by Notifier.outgoingFiles.collectAsStateWithLifecycle()
+  val reported by Notifier.outgoingFiles.collectAsStateWithLifecycle()
+  val failed by TaildropDataSourceImpl.failedSends.collectAsStateWithLifecycle()
+  val outgoing =
+      remember(reported, failed) { withFailedSends(reported.orEmpty(), failed).takeLast(10) }
   val active by vm.isVpnActive.collectAsStateWithLifecycle()
   val context = LocalContext.current
   SettingsPage(R.string.wm_taildrop, back) {
@@ -79,10 +84,10 @@ fun TransferView(vm: MainViewModel, back: () -> Unit) {
                 enabled = false,
             )
           }
-      if (!outgoing.isNullOrEmpty()) {
+      if (outgoing.isNotEmpty()) {
         SectionLabel(R.string.taildrop_file_transfers)
         Panel {
-          outgoing.orEmpty().takeLast(10).forEach { file ->
+          outgoing.forEach { file ->
             ListItem(
                 headlineContent = {
                   Text(file.Name, maxLines = 2, overflow = TextOverflow.Ellipsis)
