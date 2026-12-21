@@ -3,9 +3,9 @@
 
 package com.tailscale.ipn.ui.components
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.Icon
@@ -13,10 +13,9 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.model.ExitNode
 import com.tailscale.ipn.ui.theme.disabledListItem
@@ -30,12 +29,18 @@ fun ListItemExitNode(
     isRunningExitNode: Boolean,
     setExitNode: (ExitNode) -> Unit,
 ) {
-  val online by node.online.collectAsState()
+  val online = node.online
   val enabled = online && !isRunningExitNode && forcedExitNodeId == null
 
   Box {
     ListItem(
-        modifier = Modifier.clickable(enabled = enabled) { setExitNode(node) },
+        modifier =
+            Modifier.selectable(
+                selected = node.selected,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = { setExitNode(node) },
+            ),
         colors =
             if (online && !isRunningExitNode) MaterialTheme.colorScheme.listItem
             else MaterialTheme.colorScheme.disabledListItem,

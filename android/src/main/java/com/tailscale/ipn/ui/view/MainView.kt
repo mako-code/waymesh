@@ -420,7 +420,7 @@ private fun ExitNodeStatus(navAction: () -> Unit, viewModel: MainViewModel) {
                         NodeState.NONE -> stringResource(id = R.string.none)
                         NodeState.RUNNING_AS_EXIT_NODE ->
                             stringResource(id = R.string.running_exit_node)
-                        else -> name ?: ""
+                        else -> name ?: stringResource(R.string.wm_exit_unavailable)
                       },
                   style = MaterialTheme.typography.bodyMedium,
                   maxLines = 1,

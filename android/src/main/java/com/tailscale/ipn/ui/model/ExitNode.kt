@@ -3,12 +3,10 @@
 
 package com.tailscale.ipn.ui.model
 
-import kotlinx.coroutines.flow.StateFlow
-
 data class ExitNode(
     val id: StableNodeID? = null,
     val label: String,
-    val online: StateFlow<Boolean>,
+    val online: Boolean,
     val selected: Boolean,
     val mullvad: Boolean = false,
     val priority: Int = 0,

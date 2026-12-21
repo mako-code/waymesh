@@ -109,6 +109,8 @@ class DeviceListUpdatesTest {
 
   @Test
   fun exitLabelsAndStateFollowActivePriorManagedAndMissingPeers() {
+    val peer = peer.copy(AllowedIPs = listOf("0.0.0.0/0", "::/0"))
+    val initial = initial.copy(Peers = listOf(peer))
     val active = Ipn.Prefs(ExitNodeID = peer.StableID)
     val prior = Ipn.Prefs(InternalExitNodePrior = peer.StableID)
     val offline = initial.copy(Peers = listOf(peer.copy(Online = false)))
@@ -121,6 +123,13 @@ class DeviceListUpdatesTest {
     assertEquals(NodeState.OFFLINE_DISABLED, resolveExitStatus(prior, offline, false).state)
     assertEquals(NodeState.OFFLINE_MDM, resolveExitStatus(active, offline, true).state)
     assertEquals(ExitStatus(NodeState.NONE), resolveExitStatus(active, null, false))
+    val gone = initial.copy(Peers = emptyList())
+    val revoked = initial.copy(Peers = listOf(peer.copy(AllowedIPs = null)))
+    for (lost in listOf(gone, revoked)) {
+      assertEquals(NodeState.OFFLINE_ENABLED, resolveExitStatus(active, lost, false).state)
+      assertEquals(NodeState.OFFLINE_MDM, resolveExitStatus(active, lost, true).state)
+    }
+    assertEquals(ExitStatus(NodeState.NONE), resolveExitStatus(prior, gone, false))
     val advertising = Ipn.Prefs(AdvertiseRoutes = listOf("0.0.0.0/0", "::/0"))
     assertEquals(
         ExitStatus(NodeState.RUNNING_AS_EXIT_NODE),

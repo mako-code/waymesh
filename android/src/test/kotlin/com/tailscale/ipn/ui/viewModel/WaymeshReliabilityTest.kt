@@ -183,9 +183,9 @@ class WaymeshReliabilityTest {
         }
     val vm = ExitNodePickerViewModel(source)
     try {
-      val result = vm.setExitNode(ExitNode("id", "label", MutableStateFlow(true), false))
+      val result = vm.setExitNode(ExitNode("id", "label", true, false))
       assertEquals("rejected", result.exceptionOrNull()?.message)
-      assertFalse(vm.anyActive.value)
+      assertFalse(vm.choices.value.anyActive)
       assertTrue(vm.toggleAllowLANAccess().isFailure)
     } finally {
       vm.viewModelScope.cancel()

@@ -9,17 +9,16 @@ import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.ui.dataSource.ExitNodePickerDataSource
 import com.tailscale.ipn.ui.model.ExitNode
 import com.tailscale.ipn.ui.model.Ipn
+import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.util.AdvertisedRoutesHelper
-import java.util.TreeMap
 import kotlin.coroutines.resume
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 data class ExitNodePickerNav(
@@ -43,109 +42,33 @@ class ExitNodePickerViewModelFactory(private val dataSource: ExitNodePickerDataS
   }
 }
 
+data class ExitNodeChoices(
+    val loaded: Boolean = false,
+    val tailnetNodes: List<ExitNode> = emptyList(),
+    val mullvadNodesByCountryCode: Map<String, List<ExitNode>> = emptyMap(),
+    val mullvadBestByCountry: Map<String, ExitNode> = emptyMap(),
+    val mullvadCount: Int = 0,
+    val anyActive: Boolean = false,
+    // The active node left the network or is no longer an exit node. Traffic stays blocked.
+    val activeUnavailable: Boolean = false,
+    val showMullvadInfo: Boolean = false,
+)
+
 class ExitNodePickerViewModel(private val dataSource: ExitNodePickerDataSource) : ViewModel() {
-  private val _tailnetExitNodes = MutableStateFlow<List<ExitNode>>(emptyList())
-  val tailnetExitNodes: StateFlow<List<ExitNode>> = _tailnetExitNodes.asStateFlow()
-  private val _mullvadExitNodesByCountryCode =
-      MutableStateFlow<Map<String, List<ExitNode>>>(TreeMap())
-  val mullvadExitNodesByCountryCode: StateFlow<Map<String, List<ExitNode>>> =
-      _mullvadExitNodesByCountryCode.asStateFlow()
-  private val _mullvadBestAvailableByCountry = MutableStateFlow<Map<String, ExitNode>>(TreeMap())
-  val mullvadBestAvailableByCountry: StateFlow<Map<String, ExitNode>> =
-      _mullvadBestAvailableByCountry.asStateFlow()
-  private val _mullvadExitNodeCount = MutableStateFlow(0)
-  val mullvadExitNodeCount: StateFlow<Int> = _mullvadExitNodeCount.asStateFlow()
-  private val _anyActive = MutableStateFlow(false)
-  val anyActive: StateFlow<Boolean> = _anyActive.asStateFlow()
-  private val _shouldShowMullvadInfo = MutableStateFlow(false)
-  val shouldShowMullvadInfo: StateFlow<Boolean> = _shouldShowMullvadInfo.asStateFlow()
+  // Start from the current map, so the first frame never claims that no exit node is in use.
+  val choices: StateFlow<ExitNodeChoices> =
+      combine(dataSource.netmap.deviceListUpdates(), dataSource.prefs, ::exitNodeChoices)
+          .flowOn(Dispatchers.Default)
+          .stateIn(
+              viewModelScope,
+              SharingStarted.WhileSubscribed(5_000),
+              exitNodeChoices(dataSource.netmap.value, dataSource.prefs.value),
+          )
 
   val isRunningExitNode: StateFlow<Boolean> =
       dataSource.prefs
           .map { prefs -> prefs?.let { AdvertisedRoutesHelper.exitNodeOnFromPrefs(it) } ?: false }
           .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
-
-  init {
-    viewModelScope.launch {
-      combine(dataSource.netmap, dataSource.prefs) { netmap, prefs -> netmap to prefs }
-          .collect { (netmap, prefs) ->
-            val exitNodeId = prefs?.activeExitNodeID
-            netmap?.Peers.orEmpty().let { peers ->
-              val allNodes =
-                  peers
-                      .filter { it.isExitNode && it.StableID.isNotBlank() }
-                      .distinctBy { it.StableID }
-                      .map {
-                        ExitNode(
-                            id = it.StableID,
-                            label = it.displayName,
-                            online = MutableStateFlow(it.Online ?: false),
-                            selected = it.StableID == exitNodeId,
-                            mullvad = it.Name.endsWith(".mullvad.ts.net."),
-                            priority = it.Hostinfo.Location?.Priority ?: 0,
-                            countryCode = it.Hostinfo.Location?.CountryCode ?: "",
-                            country = it.Hostinfo.Location?.Country ?: "",
-                            city = it.Hostinfo.Location?.City ?: "",
-                        )
-                      }
-
-              val tailnetNodes = allNodes.filter { !it.mullvad }
-              _tailnetExitNodes.value = tailnetNodes.sortedWith { a, b ->
-                a.label.compareTo(b.label)
-              }
-
-              val allMullvadExitNodes = allNodes.filter { node ->
-                // Pick all mullvad nodes that are online or the currently selected
-                val online = node.online.value
-                node.mullvad && (node.selected || online)
-              }
-              val mullvadExitNodes =
-                  allMullvadExitNodes
-                      .groupBy {
-                        // Group by countryCode
-                        it.countryCode
-                      }
-                      .mapValues { (_, nodes) ->
-                        // Group by city
-                        nodes
-                            .groupBy { it.city }
-                            .mapValues { (_, nodes) ->
-                              // Pick one node per city, either the selected one or the best
-                              // available
-                              nodes
-                                  .sortedWith { a, b ->
-                                    if (a.selected && !b.selected) {
-                                      -1
-                                    } else if (b.selected && !a.selected) {
-                                      1
-                                    } else {
-                                      b.priority.compareTo(a.priority)
-                                    }
-                                  }
-                                  .first()
-                            }
-                            .values
-                            .sortedBy { it.city.lowercase() }
-                      }
-              _mullvadExitNodesByCountryCode.value = mullvadExitNodes
-              _mullvadExitNodeCount.value = allMullvadExitNodes.size
-
-              val bestAvailableByCountry = mullvadExitNodes.mapValues { (_, nodes) ->
-                nodes.minByOrNull { -1 * it.priority }!!
-              }
-              _mullvadBestAvailableByCountry.value = bestAvailableByCountry
-              _anyActive.value = allNodes.any { it.selected }
-
-              prefs?.let { prefs ->
-                // Only show the Mullvad info view if the user is an admin and is using a Tailscale
-                // control server, as it wouldn't be actionable information otherwise.
-                _shouldShowMullvadInfo.value =
-                    netmap?.SelfNode?.isAdmin == true && prefs.ControlURL.endsWith(".tailscale.com")
-              }
-            }
-          }
-    }
-  }
 
   suspend fun setExitNode(node: ExitNode): Result<Ipn.Prefs> {
     val prefsOut = Ipn.MaskedPrefs()
@@ -166,6 +89,59 @@ class ExitNodePickerViewModel(private val dataSource: ExitNodePickerDataSource) 
       dataSource.editPrefs(viewModelScope, prefsOut) { result -> continuation.resume(result) }
     }
   }
+}
+
+internal fun exitNodeChoices(netmap: Netmap.NetworkMap?, prefs: Ipn.Prefs?): ExitNodeChoices {
+  val activeId = prefs?.activeExitNodeID
+  val nodes =
+      netmap
+          ?.Peers
+          .orEmpty()
+          .filter { it.isExitNode && it.StableID.isNotBlank() }
+          .distinctBy { it.StableID }
+          .map {
+            ExitNode(
+                id = it.StableID,
+                label = it.displayName,
+                online = it.Online ?: false,
+                selected = it.StableID == activeId,
+                mullvad = it.Name.endsWith(".mullvad.ts.net."),
+                priority = it.Hostinfo.Location?.Priority ?: 0,
+                countryCode = it.Hostinfo.Location?.CountryCode ?: "",
+                country = it.Hostinfo.Location?.Country ?: "",
+                city = it.Hostinfo.Location?.City ?: "",
+            )
+          }
+  // Pick all mullvad nodes that are online or the currently selected
+  val mullvadNodes = nodes.filter { it.mullvad && (it.selected || it.online) }
+  // One node per city, either the selected one or the best available
+  val mullvadByCountry =
+      mullvadNodes
+          .groupBy { it.countryCode }
+          .mapValues { (_, country) ->
+            country
+                .groupBy { it.city }
+                .values
+                .map { city ->
+                  city.firstOrNull { it.selected } ?: city.maxBy { node -> node.priority }
+                }
+                .sortedBy { it.city.lowercase() }
+          }
+  return ExitNodeChoices(
+      loaded = netmap != null,
+      tailnetNodes = nodes.filter { !it.mullvad }.sortedBy { it.label },
+      mullvadNodesByCountryCode = mullvadByCountry,
+      mullvadBestByCountry =
+          mullvadByCountry.mapValues { (_, nodes) -> nodes.maxBy { it.priority } },
+      mullvadCount = mullvadNodes.size,
+      anyActive = activeId != null,
+      activeUnavailable = netmap != null && activeId != null && nodes.none { it.selected },
+      // Only show the Mullvad info view if the user is an admin and is using a Tailscale
+      // control server, as it wouldn't be actionable information otherwise.
+      showMullvadInfo =
+          netmap?.SelfNode?.isAdmin == true &&
+              prefs?.ControlURL?.endsWith(".tailscale.com") == true,
+  )
 }
 
 val List<ExitNode>.selected
