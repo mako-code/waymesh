@@ -28,6 +28,9 @@ data class InlineShare(
       }
 
   companion object {
+    // Anything larger is not decoded on receipt and stays an ordinary file.
+    const val MAX_BYTES = 64 * 1024
+
     private val finalNameRegex = Regex("^[0-9a-f]{32}\\.(txt|url)$", RegexOption.IGNORE_CASE)
 
     fun matches(filename: String): Boolean = finalNameRegex.matches(filename)

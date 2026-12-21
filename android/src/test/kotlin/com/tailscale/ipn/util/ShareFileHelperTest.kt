@@ -7,6 +7,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
@@ -25,6 +26,7 @@ import org.junit.Test
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.mock
 
 class ShareFileHelperTest {
@@ -91,6 +93,53 @@ class ShareFileHelperTest {
       assertEquals(pickedDir, rootAtWake)
       assertTrue("openFileWriter: ${result.exceptionOrNull()}", result.isSuccess)
     } finally {
+      docs.close()
+      uris.close()
+      logs.close()
+      TSLog.libtailscaleWrapper = logWrapper
+    }
+  }
+
+  // DocumentsProvider.delete always throws, so only DocumentsContract can remove the partial.
+  @Test
+  fun receiveSucceedsWhenTheProviderCannotRename() {
+    val src = fakeUri("$pickedDir/document/a.partial")
+    val destUri = fakeUri("$pickedDir/document/a.pdf")
+    val saved = java.io.ByteArrayOutputStream()
+    val resolver =
+        mock<ContentResolver> {
+          on { openInputStream(src) } doReturn "data".byteInputStream()
+          on { openOutputStream(destUri, "w") } doReturn saved
+          on { delete(src, null, null) } doThrow
+              UnsupportedOperationException("Delete not supported")
+        }
+    val ctx = mock<Context> { on { contentResolver } doReturn resolver }
+    val dest = mock<DocumentFile> { on { uri } doReturn destUri }
+    val dir = mock<DocumentFile> { on { createFile(any(), any()) } doReturn dest }
+    val logWrapper = TSLog.libtailscaleWrapper
+    TSLog.libtailscaleWrapper = mock()
+    setStatic(ShareFileHelper::class.java, "appContext", ctx)
+    setStatic(ShareFileHelper::class.java, "savedUri", pickedDir)
+    val logs = mockStatic(Log::class.java)
+    val uris = mockStatic(Uri::class.java)
+    val docs = mockStatic(DocumentFile::class.java)
+    val contract = mockStatic(DocumentsContract::class.java)
+    try {
+      uris
+          .`when`<Uri> { Uri.parse(any()) }
+          .thenAnswer {
+            if (it.getArgument<String>(0) == src.toString()) src else fakeUri(it.getArgument(0))
+          }
+      docs.`when`<DocumentFile> { DocumentFile.fromTreeUri(any(), any()) }.thenReturn(dir)
+      contract
+          .`when`<Uri> { DocumentsContract.renameDocument(any(), any(), any()) }
+          .thenThrow(UnsupportedOperationException("Rename not supported"))
+
+      assertEquals(destUri.toString(), ShareFileHelper.renameFile(src.toString(), "a.pdf"))
+      assertEquals("data", saved.toString())
+      contract.verify { DocumentsContract.deleteDocument(resolver, src) }
+    } finally {
+      contract.close()
       docs.close()
       uris.close()
       logs.close()
