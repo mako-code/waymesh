@@ -6,6 +6,7 @@ package com.tailscale.ipn.ui.viewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.tailscale.ipn.App
 import com.tailscale.ipn.awaitSingleCallback
 import com.tailscale.ipn.ui.dataSource.LoginActionsDataSource
 import com.tailscale.ipn.ui.dataSource.UserSwitcherDataSource
@@ -13,6 +14,7 @@ import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.util.LoadingIndicator
 import com.tailscale.ipn.ui.view.ErrorDialogType
 import com.tailscale.ipn.util.TSLog
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +45,7 @@ class UserSwitcherViewModelFactory(
 class UserSwitcherViewModel(
     private val dataSource: UserSwitcherDataSource,
     private val loginActions: LoginActionsDataSource,
+    private val appScope: () -> CoroutineScope = { App.get().applicationScope },
 ) : ViewModel() {
 
   private val tag = this::class.simpleName
@@ -138,10 +141,13 @@ class UserSwitcherViewModel(
 
   fun addProfile(completionHandler: (Result<String>) -> Unit) {
     perform(completion = completionHandler) { done ->
-      dataSource.addProfile(viewModelScope) { result ->
+      // The engine changes profile at once. Start the sign-in even if the user leaves
+      // this screen mid-request, or they would be left on a blank account.
+      val scope = appScope()
+      dataSource.addProfile(scope) { result ->
         result.fold(
             onSuccess = { profile ->
-              loginActions.login(viewModelScope) { login -> done(login.map { profile }) }
+              loginActions.login(scope) { login -> done(login.map { profile }) }
             },
             onFailure = { done(Result.failure(it)) },
         )

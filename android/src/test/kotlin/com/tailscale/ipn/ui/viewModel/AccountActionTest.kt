@@ -4,6 +4,7 @@
 package com.tailscale.ipn.ui.viewModel
 
 import androidx.lifecycle.viewModelScope
+import com.tailscale.ipn.ui.dataSource.LoginActionsDataSource
 import com.tailscale.ipn.ui.dataSource.UserSwitcherDataSource
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.IpnLocal.LoginProfile
@@ -36,6 +37,8 @@ class AccountActionTest {
     val profileReads = mutableListOf<(Result<LoginProfile>) -> Unit>()
     val switches = mutableListOf<(Result<String>) -> Unit>()
     var adds = 0
+    var addReply: ((Result<String>) -> Unit)? = null
+    var addScope: CoroutineScope? = null
 
     override fun loadProfiles(
         scope: CoroutineScope,
@@ -55,6 +58,8 @@ class AccountActionTest {
 
     override fun addProfile(scope: CoroutineScope, completionHandler: (Result<String>) -> Unit) {
       adds++
+      addReply = completionHandler
+      addScope = scope
     }
   }
 
@@ -109,5 +114,32 @@ class AccountActionTest {
     } finally {
       vm.viewModelScope.cancel()
     }
+  }
+
+  @Test
+  fun leavingWhileAddingAnAccountStillStartsItsSignIn() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    val source = Source()
+    val logins = mutableListOf<CoroutineScope>()
+    val actions =
+        object : LoginActionsDataSource {
+          override fun login(
+              scope: CoroutineScope,
+              maskedPrefs: Ipn.MaskedPrefs?,
+              authKey: String?,
+              completionHandler: (Result<Unit>) -> Unit,
+          ) {
+            logins.add(scope)
+          }
+        }
+    val vm = UserSwitcherViewModel(source, actions) { backgroundScope }
+    vm.addProfile { fail() }
+    runCurrent()
+    vm.viewModelScope.cancel()
+    runCurrent()
+    assertSame(backgroundScope, source.addScope)
+    source.addReply!!(Result.success(""))
+    assertSame(backgroundScope, logins.single())
+    assertFalse(LoadingIndicator.isBusy)
   }
 }
