@@ -38,6 +38,16 @@ class EverydayTest {
   }
 
   @Test
+  fun anUpdateReconnectsOnlyAnUninterruptedTunnel() {
+    assertTrue(canReconnectAfterUpdate(true, true, false, 0, false))
+    assertFalse(canReconnectAfterUpdate(false, true, false, 0, false))
+    assertFalse(canReconnectAfterUpdate(true, false, false, 0, false))
+    assertFalse(canReconnectAfterUpdate(true, true, true, 0, false))
+    assertFalse(canReconnectAfterUpdate(true, true, false, 55, false))
+    assertFalse(canReconnectAfterUpdate(true, true, false, 0, true))
+  }
+
+  @Test
   fun onlyCurrentPausedAccountMayResume() {
     assertTrue(canResume(55, 55, "work", "work", Ipn.State.Stopped))
     assertFalse(canResume(55, 56, "work", "work", Ipn.State.Stopped))

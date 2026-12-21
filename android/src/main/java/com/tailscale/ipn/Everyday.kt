@@ -121,6 +121,14 @@ internal fun canResume(
 internal fun allowAutomaticStart(held: Boolean, deadline: Long, expected: Long) =
     !held && expected >= 0 && deadline == expected
 
+internal fun canReconnectAfterUpdate(
+    wasActive: Boolean,
+    ready: Boolean,
+    held: Boolean,
+    deadline: Long,
+    otherVpn: Boolean,
+) = wasActive && ready && !otherVpn && allowAutomaticStart(held, deadline, 0)
+
 internal object Everyday {
   private const val WORK = "waymesh-resume"
   private val json = Json { ignoreUnknownKeys = true }
@@ -368,6 +376,20 @@ internal object Everyday {
     log(event)
     application.startAutomaticVPN(expected)
     return true
+  }
+
+  // Android stops the tunnel to replace the package, and restarts it only for an always-on VPN.
+  fun reconnectAfterUpdate(app: UninitializedApp) {
+    if (
+        canReconnectAfterUpdate(
+            app.tunnelWasActive,
+            app.isAbleToStartVPN(),
+            held(),
+            deadline(),
+            app.isAnotherVpnActive(),
+        ) && VpnService.prepare(app) == null
+    )
+        app.startAutomaticVPN()
   }
 }
 
