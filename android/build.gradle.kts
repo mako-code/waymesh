@@ -111,7 +111,6 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   runtimeOnly(libs.kotlinx.coroutines.android)
   implementation(libs.kotlin.stdlib)
-  implementation(libs.kotlin.reflect)
 
   // Compose dependencies.
   implementation(platform(libs.androidx.compose.bom))
@@ -149,6 +148,7 @@ dependencies {
 
   // Unit tests.
   testImplementation(libs.junit)
+  testImplementation(libs.kotlin.reflect)
   testImplementation(libs.mockito.core)
   testImplementation(libs.mockito.kotlin)
   testImplementation(libs.kotlinx.coroutines.test)

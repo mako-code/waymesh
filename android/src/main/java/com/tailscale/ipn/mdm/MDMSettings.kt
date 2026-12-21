@@ -8,10 +8,6 @@ import android.content.RestrictionsManager
 import android.content.SharedPreferences
 import android.os.Bundle
 import com.tailscale.ipn.App
-import kotlin.reflect.KVisibility
-import kotlin.reflect.full.declaredMemberProperties
-import kotlin.reflect.full.isSubclassOf
-import kotlin.reflect.jvm.jvmErasure
 
 /**
  * The MDM policy settings the client understands, and the values currently in effect for each.
@@ -92,7 +88,7 @@ object MDMSettings {
   val hiddenNetworkDevices =
       StringArrayListMDMSetting("HiddenNetworkDevices", "Hidden Network Device Categories")
 
-  // Unused on Android
+  // Handled on the backend
   val allowIncomingConnections =
       AlwaysNeverUserDecidesMDMSetting("AllowIncomingConnections", "Allow Incoming Connections")
 
@@ -123,7 +119,7 @@ object MDMSettings {
   val useTailscaleDNSSettings =
       AlwaysNeverUserDecidesMDMSetting("UseTailscaleDNSSettings", "Use Tailscale DNS Settings")
 
-  // Unused on Android
+  // Enforced by the backend. Also hides Subnet routing in Settings unless users may decide.
   val useTailscaleSubnets =
       AlwaysNeverUserDecidesMDMSetting("UseTailscaleSubnets", "Use Tailscale Subnets")
 
@@ -156,23 +152,45 @@ object MDMSettings {
   // Handled on the backend
   val authKey = StringMDMSetting("AuthKey", "Auth Key for login")
 
-  val authKeyConnectAutomatically =
-      BooleanMDMSetting("AuthKey.ConnectAutomatically", "Auth Key Connect Automatically")
-
   // Overrides the value provided by os.Hostname() in Go
   val hostname = StringMDMSetting("Hostname", "Device Hostname")
 
   // Allows admins to skip the get started intro screen
   val onboardingFlow = ShowHideMDMSetting("OnboardingFlow", "Suppress the intro screen")
 
-  val allSettings by lazy {
-    MDMSettings::class
-        .declaredMemberProperties
-        .filter {
-          it.visibility == KVisibility.PUBLIC &&
-              it.returnType.jvmErasure.isSubclassOf(MDMSetting::class)
-        }
-        .map { it.call(MDMSettings) as MDMSetting<*> }
+  // Listed by hand, since finding these through reflection slows every process start.
+  val allSettings: List<MDMSetting<*>> by lazy {
+    listOf(
+        forceEnabled,
+        exitNodeID,
+        keyExpirationNotice,
+        loginURL,
+        managedByCaption,
+        managedByOrganizationName,
+        managedByURL,
+        tailnet,
+        hiddenNetworkDevices,
+        allowIncomingConnections,
+        detectThirdPartyAppConflicts,
+        exitNodeAllowLANAccess,
+        postureChecking,
+        deviceSerialNumber,
+        useTailscaleDNSSettings,
+        useTailscaleSubnets,
+        exitNodesPicker,
+        manageTailnetLock,
+        resetToDefaults,
+        runExitNode,
+        testMenu,
+        updateMenu,
+        allowedSuggestedExitNodes,
+        excludedPackages,
+        includedPackages,
+        authKey,
+        hostname,
+        onboardingFlow,
+        hardwareAttestation,
+    )
   }
 
   val hardwareAttestation =
