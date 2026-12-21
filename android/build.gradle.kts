@@ -66,7 +66,7 @@ android {
     warningsAsErrors = true
     // Dependabot proposes dependency updates. A new upstream release must not fail an
     // unrelated build.
-    informational += "GradleDependency"
+    informational += listOf("GradleDependency", "NewerVersionAvailable")
   }
 
   buildFeatures {
