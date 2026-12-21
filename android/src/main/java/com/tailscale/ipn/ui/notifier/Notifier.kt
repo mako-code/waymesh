@@ -323,6 +323,12 @@ object Notifier {
     val cur = _netmap.value
 
     // InitialStatus is a snapshot of the current backend state, not a delta.
+    // The engine enters NoState when the profile changes. It sends no self node with it, and the
+    // new profile may never deliver one, so drop the previous account's devices here.
+    if (notify.State == Ipn.State.NoState.value && notify.InitialStatus == null) {
+      userProfiles.clear()
+      _netmap.value = null
+    }
     // Replace the previous map even if the snapshot has no self node, which can
     // happen before login or after logout.
     var next =
