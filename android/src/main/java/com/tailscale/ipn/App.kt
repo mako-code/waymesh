@@ -598,6 +598,7 @@ open class UninitializedApp : Application() {
     const val START_FAILURE_NOTIFICATION_ID = 4
     const val STATUS_CHANNEL_ID = "tailscale-status"
     const val LIVE_CHANNEL_ID = "waymesh-connected"
+    private const val FAILURE_CHANNEL_ID = "start_vpn_channel"
     // Key for shared preference that tracks whether or not we're able to start
     // the VPN (i.e. we're logged in and machine is authorized).
     private const val ABLE_TO_START_VPN_KEY = "ableToStartVPN"
@@ -812,6 +813,43 @@ open class UninitializedApp : Application() {
       return
     }
     notificationManager.notify(id, notification)
+  }
+
+  /** Creates the channel for failures that need the user, and returns its ID. */
+  fun failureChannel(): String {
+    createNotificationChannel(
+        FAILURE_CHANNEL_ID,
+        getString(R.string.vpn_start),
+        getString(
+            R.string
+                .notifications_delivered_when_user_interaction_is_required_to_establish_the_vpn_tunnel,
+        ),
+        NotificationManagerCompat.IMPORTANCE_HIGH,
+    )
+    return FAILURE_CHANNEL_ID
+  }
+
+  /** Tells the user to open the app, which handles sign-in and VPN consent. */
+  fun notifyStartFailure() {
+    val intent =
+        Intent(this, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+    val pendingIntent =
+        PendingIntent.getActivity(
+            this,
+            START_FAILURE_NOTIFICATION_ID,
+            intent,
+            PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    notifyStatus(
+        NotificationCompat.Builder(this, failureChannel())
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(getString(R.string.title_connection_failed))
+            .setContentText(getString(R.string.body_open_tailscale))
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .build(),
+        START_FAILURE_NOTIFICATION_ID,
+    )
   }
 
   fun buildStatusNotification(
