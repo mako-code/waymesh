@@ -152,6 +152,10 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
   // The current state of the IPN for determining view visibility
   val ipnState = Notifier.state
 
+  // Kept here because Home leaves the composition while another page is open.
+  val startStalled: StateFlow<Boolean> =
+      Notifier.state.startStalled().stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
   private val favoritesManager = App.get().favoritesManager
   val favorites: StateFlow<Favorites?> = favoritesManager.favorites
   val isWritingFavorites: StateFlow<Boolean> = favoritesManager.writing
@@ -401,6 +405,17 @@ internal fun Flow<Netmap.NetworkMap?>.deviceListUpdates(): Flow<Netmap.NetworkMa
     if (initial || !previous.sameDeviceList(current)) emit(current)
     previous = current
     initial = false
+  }
+}
+
+// The engine stays in Starting for as long as it cannot reach the network. A normal
+// start needs no explanation, so report only a wait that has become unusual.
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun Flow<State>.startStalled(): Flow<Boolean> = transformLatest { state ->
+  emit(false)
+  if (state == State.NoState || state == State.Starting) {
+    delay(12_000)
+    emit(true)
   }
 }
 

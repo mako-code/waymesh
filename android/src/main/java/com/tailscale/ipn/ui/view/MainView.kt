@@ -58,7 +58,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -119,7 +118,6 @@ import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import com.tailscale.ipn.ui.viewModel.LoginStatus
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 import com.tailscale.ipn.util.FeatureFlags
-import kotlinx.coroutines.delay
 
 // Navigation actions for the MainView
 data class MainViewNavigation(
@@ -268,16 +266,19 @@ fun MainView(
                 )
           }
           Ipn.State.NoState,
-          Ipn.State.Starting ->
-              StartingView(
-                  connecting = state == Ipn.State.Starting,
-                  onHealth = navigation.onNavigateToHealth,
-                  onDisconnect =
-                      if (disableToggle.value) null
-                      else {
-                        { viewModel.toggleVpn(false) }
-                      },
-              )
+          Ipn.State.Starting -> {
+            val stalled by viewModel.startStalled.collectAsStateWithLifecycle()
+            StartingView(
+                connecting = state == Ipn.State.Starting,
+                stalled = stalled,
+                onHealth = navigation.onNavigateToHealth,
+                onDisconnect =
+                    if (disableToggle.value) null
+                    else {
+                      { viewModel.toggleVpn(false) }
+                    },
+            )
+          }
           else -> {
             val isPrepared by viewModel.isVpnPrepared.collectAsStateWithLifecycle()
             val self by viewModel.selfNode.collectAsStateWithLifecycle()
@@ -502,16 +503,13 @@ private fun SettingsButton(action: () -> Unit) {
   }
 }
 
-// The engine stays in Starting for as long as it cannot reach the network. A normal
-// start needs no explanation, so offer one only after the wait becomes unusual.
 @Composable
-private fun StartingView(connecting: Boolean, onHealth: () -> Unit, onDisconnect: (() -> Unit)?) {
-  // Survives a visit to Network health.
-  var stalled by rememberSaveable(connecting) { mutableStateOf(false) }
-  LaunchedEffect(connecting) {
-    delay(12_000)
-    stalled = true
-  }
+private fun StartingView(
+    connecting: Boolean,
+    stalled: Boolean,
+    onHealth: () -> Unit,
+    onDisconnect: (() -> Unit)?,
+) {
   Column(
       modifier =
           Modifier.fillMaxSize()
@@ -523,26 +521,29 @@ private fun StartingView(connecting: Boolean, onHealth: () -> Unit, onDisconnect
   ) {
     // The ring redraws on every frame. Do not keep it running for an endless wait.
     WaymeshProgress(Modifier.size(58.dp), animate = !stalled)
-    if (!connecting) return@Column
+    // Without a state from the engine there is no connection attempt to describe or stop.
+    if (!connecting && !stalled) return@Column
     Spacer(Modifier.height(20.dp))
     Text(
-        stringResource(if (stalled) R.string.starting_stalled else R.string.starting),
+        stringResource(if (connecting && stalled) R.string.starting_stalled else R.string.starting),
         Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         style = MaterialTheme.typography.titleMedium,
         textAlign = TextAlign.Center,
     )
     if (!stalled) return@Column
-    Spacer(Modifier.height(8.dp))
-    Text(
-        stringResource(R.string.starting_stalled_detail),
-        Modifier.widthIn(max = 330.dp),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = TextAlign.Center,
-    )
+    if (connecting) {
+      Spacer(Modifier.height(8.dp))
+      Text(
+          stringResource(R.string.starting_stalled_detail),
+          Modifier.widthIn(max = 330.dp),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          textAlign = TextAlign.Center,
+      )
+    }
     Spacer(Modifier.height(24.dp))
     FilledTonalButton(onClick = onHealth) { Text(stringResource(R.string.wm_health)) }
-    if (onDisconnect != null)
+    if (connecting && onDisconnect != null)
         TextButton(onClick = onDisconnect) { Text(stringResource(R.string.disconnect)) }
   }
 }

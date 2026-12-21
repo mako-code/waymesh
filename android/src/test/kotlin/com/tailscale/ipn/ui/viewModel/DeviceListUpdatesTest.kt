@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.toList
@@ -161,6 +162,32 @@ class DeviceListUpdatesTest {
     advanceTimeBy(60_000)
     runCurrent()
     assertEquals("rows", rows.value)
+  }
+
+  @Test
+  @OptIn(ExperimentalCoroutinesApi::class)
+  fun stalledStartIsForgottenOnceTheEngineMovesOn() = runTest {
+    val state = MutableStateFlow(Ipn.State.Starting)
+    val stalled = state.startStalled().stateIn(backgroundScope, SharingStarted.Eagerly, false)
+    advanceTimeBy(11_999)
+    runCurrent()
+    assertFalse(stalled.value)
+    advanceTimeBy(1)
+    runCurrent()
+    assertTrue(stalled.value)
+    state.value = Ipn.State.Running
+    runCurrent()
+    assertFalse(stalled.value)
+    advanceTimeBy(60_000)
+    assertFalse(stalled.value)
+    // The next start gets its own full wait.
+    state.value = Ipn.State.Starting
+    advanceTimeBy(11_999)
+    runCurrent()
+    assertFalse(stalled.value)
+    advanceTimeBy(1)
+    runCurrent()
+    assertTrue(stalled.value)
   }
 
   @Test
