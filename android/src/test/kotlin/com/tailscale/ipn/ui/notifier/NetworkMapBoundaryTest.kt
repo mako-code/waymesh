@@ -26,6 +26,9 @@ import org.mockito.kotlin.whenever
 class NetworkMapBoundaryTest {
   private val scope = CoroutineScope(Job() + Dispatchers.IO)
   private lateinit var logs: TSLog.LibtailscaleWrapper
+  private val appField =
+      UninitializedApp::class.java.getDeclaredField("appInstance").apply { isAccessible = true }
+  private var savedApp: Any? = null
   private lateinit var bus: NotificationCallback
 
   @Before
@@ -36,10 +39,8 @@ class NetworkMapBoundaryTest {
     val app = mock<App>()
     val prefs = mock<SharedPreferences>()
     whenever(app.getEncryptedPrefs()).thenReturn(prefs)
-    UninitializedApp::class.java.getDeclaredField("appInstance").apply {
-      isAccessible = true
-      set(null, app)
-    }
+    savedApp = appField.get(null)
+    appField.set(null, app)
     val backend = mock<libtailscale.Application>()
     whenever(backend.watchNotifications(any(), any())).thenReturn(mock())
     Notifier.setApp(backend)
@@ -51,8 +52,11 @@ class NetworkMapBoundaryTest {
 
   @After
   fun tearDown() {
+    // Notifier outlives this test, so leave it without a map.
+    send("""{"State":0}""")
     Notifier.stop()
     scope.cancel()
+    appField.set(null, savedApp)
     TSLog.libtailscaleWrapper = logs
   }
 
