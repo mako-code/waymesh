@@ -5,16 +5,22 @@ package com.tailscale.ipn
 
 import android.app.AppOpsManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.VpnService
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.mockito.Mockito.mockConstruction
+import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
 
 class VpnConsentTest {
   @Test
@@ -53,6 +59,25 @@ class VpnConsentTest {
             on { getSystemService(Context.CONNECTIVITY_SERVICE) } doReturn connectivity
           }
       assertEquals(vpn, context.isAnotherVpnActive())
+    }
+  }
+
+  @Test
+  fun connectPreparesTheVpnBeforeStartingIt() {
+    for ((ready, consent) in listOf(true to true, true to false, false to true)) {
+      val context = mock<Context>()
+      val app = mock<UninitializedApp> { on { isAbleToStartVPN() } doReturn ready }
+      val prompt = mock<Intent>()
+      mockStatic(VpnService::class.java).use { vpn ->
+        vpn.`when`<Intent?> { VpnService.prepare(context) }
+            .thenReturn(if (consent) null else prompt)
+        mockConstruction(Intent::class.java).use { context.connectOrOpenApp(app) }
+        // prepare() disconnects another VPN, so call it only when about to connect.
+        vpn.verify({ VpnService.prepare(context) }, times(if (ready) 1 else 0))
+      }
+      val connects = ready && consent
+      verify(app, times(if (connects) 1 else 0)).startVPN()
+      verify(context, times(if (connects) 0 else 1)).startActivity(any())
     }
   }
 }

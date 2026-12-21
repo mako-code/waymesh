@@ -27,6 +27,15 @@ class LogoutTest {
       }
 
   @Test
+  fun anAccountSwitchReconnectsOnlyItsOwnTunnel() {
+    for (session in listOf(Ipn.State.Running, Ipn.State.Starting)) {
+      assertTrue(reconnectAfterSwitch(session, ownTunnel = true))
+      assertFalse(reconnectAfterSwitch(session, ownTunnel = false))
+    }
+    assertFalse(reconnectAfterSwitch(Ipn.State.Stopped, ownTunnel = true))
+  }
+
+  @Test
   fun stoppedNotificationDoesNotMeanTheTunnelHasClosed() = runTest {
     val result = async {
       signOut {

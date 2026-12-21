@@ -5,9 +5,12 @@ package com.tailscale.ipn
 
 import android.app.AppOpsManager
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.VpnService
 import android.os.Build
+import com.tailscale.ipn.util.TSLog
 
 // AppOpsManager.OPSTR_ACTIVATE_VPN is not in the public SDK.
 private const val ACTIVATE_VPN = "android:activate_vpn"
@@ -36,4 +39,22 @@ internal fun Context.isAnotherVpnActive(): Boolean {
   return connectivity
       .getNetworkCapabilities(network)
       ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+}
+
+/**
+ * Connects on a user's request when the VPN is ready and consent is already granted. Otherwise (not
+ * set up, or consent not yet granted) opens the app, which handles login and the consent prompt.
+ */
+internal fun Context.connectOrOpenApp(app: UninitializedApp = UninitializedApp.get()) {
+  if (app.isAbleToStartVPN() && VpnService.prepare(this) == null) {
+    app.startVPN()
+    return
+  }
+  val intent =
+      Intent(this, MainActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+  try {
+    startActivity(intent)
+  } catch (e: Exception) {
+    TSLog.e("VpnConsent", "Failed to launch MainActivity: $e")
+  }
 }

@@ -93,10 +93,15 @@ class UserSwitcherDataSourceImpl : UserSwitcherDataSource {
       profile: IpnLocal.LoginProfile,
       completionHandler: (Result<String>) -> Unit,
   ) {
-    val reconnect = state.value == Ipn.State.Running || state.value == Ipn.State.Starting
+    val app = App.get()
+    val reconnect =
+        reconnectAfterSwitch(
+            state.value,
+            app.getAppScopedViewModel().vpnActive.value || app.tunnelRequested.value,
+        )
     // Finish the pause/switch pair if the user leaves this screen mid-request.
     // Only the UI callback belongs to the screen.
-    val client = Client(App.get().applicationScope)
+    val client = Client(app.applicationScope)
     client.editPrefs(Ipn.MaskedPrefs().apply { WantRunning = false }) { result ->
       result
           .onSuccess {
@@ -128,6 +133,11 @@ class UserSwitcherDataSourceImpl : UserSwitcherDataSource {
     UninitializedApp.get().startVPN()
   }
 }
+
+// The engine can run without a tunnel while another VPN is active. Switching accounts must not take
+// over from that VPN.
+internal fun reconnectAfterSwitch(state: Ipn.State, ownTunnel: Boolean): Boolean =
+    ownTunnel && (state == Ipn.State.Running || state == Ipn.State.Starting)
 
 // The backend publishes Stopped before engine reconfiguration finishes. Wait for
 // both the preference reply and Android's descriptor release before revoking
