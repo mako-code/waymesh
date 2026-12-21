@@ -357,7 +357,8 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
         when {
           desiredState && (currentState != State.Running || !isVpnActive.value) ->
               showVPNPermissionLauncherIfUnauthorized()
-          !desiredState && currentState.canStopVpn() -> stopVPN()
+          !desiredState && currentState.canStopVpn(Notifier.prefs.value?.WantRunning == true) ->
+              stopVPN()
           else -> return@launch
         }
         // Launching a service merely schedules the change. Ignore rapid
@@ -415,7 +416,12 @@ internal fun Flow<Netmap.NetworkMap?>.deviceListUpdates(): Flow<Netmap.NetworkMa
 }
 
 // The switch can show on before a connection is up, and turning it off must cancel that.
-internal fun State.canStopVpn() = this == State.Running || this == State.Starting
+internal fun State.canStopVpn(wantRunning: Boolean) =
+    this == State.Running || isConnecting(wantRunning)
+
+// Launched offline, the engine reports no state while it still means to connect.
+internal fun State.isConnecting(wantRunning: Boolean) =
+    this == State.Starting || (this == State.NoState && wantRunning)
 
 // The engine stays in Starting for as long as it cannot reach the network. A normal
 // start needs no explanation, so report only a wait that has become unusual.

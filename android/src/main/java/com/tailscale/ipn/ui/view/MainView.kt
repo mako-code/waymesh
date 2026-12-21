@@ -119,6 +119,7 @@ import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import com.tailscale.ipn.ui.viewModel.LoginStatus
 import com.tailscale.ipn.ui.viewModel.MainViewModel
+import com.tailscale.ipn.ui.viewModel.isConnecting
 import com.tailscale.ipn.util.FeatureFlags
 
 // Navigation actions for the MainView
@@ -274,8 +275,9 @@ fun MainView(
           Ipn.State.NoState,
           Ipn.State.Starting -> {
             val stalled by viewModel.startStalled.collectAsStateWithLifecycle()
+            val prefs by viewModel.prefs.collectAsStateWithLifecycle()
             StartingView(
-                connecting = state == Ipn.State.Starting,
+                connecting = state.isConnecting(prefs?.WantRunning == true),
                 stalled = stalled,
                 onHealth = navigation.onNavigateToHealth,
                 onDisconnect =

@@ -69,7 +69,12 @@ class VpnTransitionsTest {
   fun turningOffWorksWhileStillConnecting() {
     assertEquals(
         setOf(State.Starting, State.Running),
-        State.entries.filter { it.canStopVpn() }.toSet(),
+        State.entries.filter { it.canStopVpn(wantRunning = false) }.toSet(),
+    )
+    // The engine stays in NoState when the app is opened offline.
+    assertEquals(
+        setOf(State.NoState, State.Starting, State.Running),
+        State.entries.filter { it.canStopVpn(wantRunning = true) }.toSet(),
     )
   }
 }
