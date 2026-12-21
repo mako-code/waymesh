@@ -54,6 +54,9 @@ class PeerDetailsViewModel(
 ) : ViewModel() {
   private val _selection = MutableStateFlow<PeerSelection?>(null)
   internal val selection = _selection.asStateFlow()
+  private val _hasMap = MutableStateFlow(false)
+  // Tells a device that is gone from one whose network map has not arrived.
+  val hasMap: StateFlow<Boolean> = _hasMap.asStateFlow()
   private val _isPinging = MutableStateFlow(false)
   val isPinging: StateFlow<Boolean> = _isPinging.asStateFlow()
 
@@ -78,6 +81,7 @@ class PeerDetailsViewModel(
         ) {
           _selection.value = next
         }
+        _hasMap.value = netmap != null
       }
     }
   }
