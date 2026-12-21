@@ -74,7 +74,7 @@
 <string name="tools_exit_problem">Your selected exit node is unavailable. Choose an online node or turn exit routing off.</string>
 <string name="tools_wait">The tunnel is not ready yet. Check the VPN permission if this continues.</string>
 <string name="tools_warnings">Review the connection warnings below.</string>
-<string name="tools_check_hint">The VPN is active. Check for network and sign-in DNS issues.</string>
+<string name="tools_no_issues">No issues found. The VPN is connected.</string>
 <string name="tools_checked">No issue detected by this check. Custom servers skip public DNS checks.</string>
 <string name="tools_wireless">Network settings</string>
 <string name="tools_home">Go to Home</string>
