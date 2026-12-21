@@ -4,9 +4,13 @@
 package com.tailscale.ipn
 
 import com.tailscale.ipn.ui.model.Ipn
+import com.tailscale.ipn.ui.model.Netmap
+import com.tailscale.ipn.ui.model.Tailcfg
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
@@ -16,6 +20,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.mock
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class UseExitNodeWorkerTest {
@@ -78,6 +84,25 @@ class UseExitNodeWorkerTest {
     runCurrent()
 
     assertEquals("first", result.await().getOrThrow())
+  }
+
+  @Test
+  fun aColdStartWaitsForThePeerButNotForever() = runTest {
+    val maps = MutableStateFlow<Netmap.NetworkMap?>(null)
+    val found = launch { maps.awaitPeer("exit") }
+    val unknown = launch { maps.awaitPeer("typo") }
+    runCurrent()
+    val empty = mock<Netmap.NetworkMap>()
+    maps.value = empty
+    runCurrent()
+    assertFalse(found.isCompleted)
+    val peer = mock<Tailcfg.Node> { on { displayName } doReturn "exit" }
+    maps.value = mock<Netmap.NetworkMap> { on { Peers } doReturn listOf(peer) }
+    runCurrent()
+    assertTrue(found.isCompleted)
+    assertFalse(unknown.isCompleted)
+    advanceTimeBy(10_001)
+    assertTrue(unknown.isCompleted)
   }
 
   @Test

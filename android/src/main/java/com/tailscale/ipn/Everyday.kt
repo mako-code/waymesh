@@ -11,6 +11,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import androidx.core.content.edit
 import androidx.work.*
+import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.IpnLocal
@@ -120,6 +121,14 @@ internal fun canResume(
 internal fun allowAutomaticStart(held: Boolean, deadline: Long, expected: Long) =
     !held && expected >= 0 && deadline == expected
 
+internal fun canReconnectAfterUpdate(
+    wasActive: Boolean,
+    ready: Boolean,
+    held: Boolean,
+    deadline: Long,
+    otherVpn: Boolean,
+) = wasActive && ready && !otherVpn && allowAutomaticStart(held, deadline, 0)
+
 internal object Everyday {
   private const val WORK = "waymesh-resume"
   private val json = Json { ignoreUnknownKeys = true }
@@ -132,17 +141,20 @@ internal object Everyday {
     get() = UninitializedApp.get().toolsPrefs()
 
   private var haveBaseline = false
-  private val changes = MutableStateFlow<android.net.Network?>(null)
+  internal val changes = MutableStateFlow<android.net.Network?>(null)
 
   @Synchronized
   fun networkChanged(n: android.net.Network?) {
     // Learning the initial route on process launch is not a switch. Avoid
     // reconnecting just because a disconnected user opens Settings.
-    if (!haveBaseline && n != null) {
-      haveBaseline = true
-      return
-    }
-    changes.value = n
+    if (haveBaseline) changes.value = n
+  }
+
+  // Android reports the existing networks one by one, in no fixed order, or nothing while offline.
+  // Only time tells when the initial route is complete.
+  @Synchronized
+  internal fun baselineSettled() {
+    haveBaseline = true
   }
 
   // Drop a pending handoff when a later explicit stop wins the race.
@@ -277,6 +289,11 @@ internal object Everyday {
             WaymeshWidget.refresh(application)
           }
     }
+    scope.launch { MDMSettings.forceEnabled.flow.collect { WaymeshWidget.refresh(application) } }
+    scope.launch {
+      delay(2000)
+      baselineSettled()
+    }
     scope.launch {
       changes.collectLatest { network ->
         if (
@@ -349,6 +366,8 @@ internal object Everyday {
 
   private fun requestConnection(application: App, event: Event, expected: Long = 0): Boolean {
     if (!allowAutomaticStart(held(), deadline(), expected)) return false
+    // prepare() would disconnect the other VPN. Only the user may do that.
+    if (application.isAnotherVpnActive()) return false
     if (!application.isAbleToStartVPN() || VpnService.prepare(application) != null) {
       blocked()
       return false
@@ -357,6 +376,20 @@ internal object Everyday {
     log(event)
     application.startAutomaticVPN(expected)
     return true
+  }
+
+  // Android stops the tunnel to replace the package, and restarts it only for an always-on VPN.
+  fun reconnectAfterUpdate(app: UninitializedApp) {
+    if (
+        canReconnectAfterUpdate(
+            app.tunnelWasActive,
+            app.isAbleToStartVPN(),
+            held(),
+            deadline(),
+            app.isAnotherVpnActive(),
+        ) && VpnService.prepare(app) == null
+    )
+        app.startAutomaticVPN()
   }
 }
 

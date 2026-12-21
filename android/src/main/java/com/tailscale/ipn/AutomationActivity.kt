@@ -3,8 +3,6 @@
 package com.tailscale.ipn
 
 import android.app.Activity
-import android.content.Intent
-import android.net.VpnService
 import android.os.Bundle
 import com.tailscale.ipn.util.TSLog
 
@@ -32,7 +30,7 @@ open class AutomationActivity : Activity() {
     }
 
     when (intent?.action) {
-      IPNReceiver.INTENT_CONNECT_VPN -> connect()
+      IPNReceiver.INTENT_CONNECT_VPN -> connectOrOpenApp()
       IPNReceiver.INTENT_DISCONNECT_VPN ->
           if (!com.tailscale.ipn.mdm.MDMSettings.forceEnabled.flow.value.value)
               UninitializedApp.get().stopVPN()
@@ -41,29 +39,6 @@ open class AutomationActivity : Activity() {
 
     // Never show any UI: finish before this activity becomes visible.
     finish()
-  }
-
-  /**
-   * Starts the VPN directly when it is ready and consent is already granted. Otherwise (not set up,
-   * or consent not yet granted) opens the app, which handles login and the consent prompt.
-   */
-  private fun connect() {
-    val app = UninitializedApp.get()
-    if (app.isAbleToStartVPN() && VpnService.prepare(this) == null) {
-      app.startVPN()
-    } else {
-      launchMainActivity()
-    }
-  }
-
-  private fun launchMainActivity() {
-    val intent =
-        Intent(this, MainActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-    try {
-      startActivity(intent)
-    } catch (e: Exception) {
-      TSLog.e(TAG, "Failed to launch MainActivity: $e")
-    }
   }
 
   companion object {

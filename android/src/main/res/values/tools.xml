@@ -22,7 +22,7 @@
 <string name="tools_managed">Your organization manages routing settings.</string>
 <string name="tools_connect_profiles">Connect to manage favorite exits and routing profiles.</string>
 <string name="tools_network">Network rules</string>
-<string name="tools_network_hint">Request a connection when the network changes while Waymesh is running. Disconnecting manually pauses automatic connections until you connect or resume rules. Android may restrict background starts.</string>
+<string name="tools_network_hint">Request a connection when the network changes while Waymesh is running. Disconnecting manually or switching to another VPN pauses automatic connections until you connect or resume rules. Android may restrict background starts.</string>
 <string name="tools_held">Automatic connections from network rules and Places are paused. Connecting also resumes rules.</string>
 <string name="tools_rearm">Resume rules</string>
 <string name="tools_stopped">Manually disconnected</string>

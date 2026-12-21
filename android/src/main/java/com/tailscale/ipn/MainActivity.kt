@@ -13,8 +13,6 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration.SCREENLAYOUT_SIZE_LARGE
 import android.content.res.Configuration.SCREENLAYOUT_SIZE_MASK
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
@@ -282,7 +280,7 @@ class MainActivity : ComponentActivity() {
             } else App.get().startVPN()
           } else {
             appViewModel.setVpnPrepared(false)
-            if (isAnotherVpnActive(this)) {
+            if (isAnotherVpnActive()) {
               TSLog.d("VpnPermission", "Another VPN is likely active")
               showOtherVPNConflictDialog()
             } else {
@@ -730,22 +728,6 @@ class MainActivity : ComponentActivity() {
         .show()
   }
 
-  fun isAnotherVpnActive(context: Context): Boolean {
-    val connectivityManager =
-        context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    val activeNetwork = connectivityManager.activeNetwork
-    if (activeNetwork != null) {
-      val networkCapabilities = connectivityManager.getNetworkCapabilities(activeNetwork)
-      if (
-          networkCapabilities != null &&
-              networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-      ) {
-        return true
-      }
-    }
-    return false
-  }
-
   // Returns true if we should render a QR code instead of launching a browser
   // for login requests
   private fun useQRCodeLogin(): Boolean {
@@ -864,7 +846,7 @@ class MainActivity : ComponentActivity() {
       App.get().releaseLoginService()
     }
     // Consent can be revoked while this process is cached, even with no service running.
-    appViewModel.setVpnPrepared(android.net.VpnService.prepare(this) == null)
+    appViewModel.setVpnPrepared(hasVpnConsent())
     val restrictionsManager =
         this.getSystemService(Context.RESTRICTIONS_SERVICE) as RestrictionsManager
     lifecycleScope.launch(Dispatchers.IO) { MDMSettings.update(App.get(), restrictionsManager) }

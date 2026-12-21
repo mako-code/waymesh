@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 package com.tailscale.ipn
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -17,11 +18,14 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import libtailscale.Libtailscale
@@ -33,6 +37,8 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   val scope = CoroutineScope(Dispatchers.IO)
   @Volatile private var closed = false
   @Volatile private var tunnelRequested = false
+  // isAlwaysOn stays false until a tunnel exists, so remember who started this session.
+  private var startedBySystem = false
   private var loginTimeout: kotlinx.coroutines.Job? = null
   private var sessionEnd: kotlinx.coroutines.Job? = null
   // close() must not stop a service that already has a newer start queued.
@@ -45,6 +51,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   @Synchronized
   override fun updateVpnStatus(status: Boolean) {
     if (status && closed) return
+    if (status) app.tunnelWasActive = true
     app.getAppScopedViewModel().setVpnActive(status)
   }
 
@@ -181,6 +188,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
         val exitNodeName =
             UninitializedApp.getExitNodeName(Notifier.prefs.value, Notifier.netmap.value)
         app.notifyStatus(true, hideDisconnectAction, exitNodeName, starting = true)
+        startedBySystem = true
         requestTunnel()
         START_STICKY
       }
@@ -206,6 +214,9 @@ open class IPNService : VpnService(), libtailscale.IPNService {
     Everyday.clearPause()
     tunnelRequested = true
     closed = false
+    app.tunnelRequested.value = true
+    var initial = Notifier.state.value
+    val applied = if (restore) null else app.setWantRunning(true)
     // Android ignores NotificationManager.cancel() while this service owns
     // the foreground notification. Logout can close the Go tunnel without
     // delivering ACTION_STOP_VPN. Retire this service too, without writing a
@@ -213,13 +224,18 @@ open class IPNService : VpnService(), libtailscale.IPNService {
     sessionEnd?.cancel()
     sessionEnd =
         scope.launch(Dispatchers.Main.immediate) {
-          Notifier.state.awaitSessionEnd()
-          if (!closed && tunnelRequested) {
+          while (true) {
+            val signInNeeded = Notifier.state.awaitSessionEnd(initial, applied)
+            if (closed || !tunnelRequested) return@launch
             stopForeground(STOP_FOREGROUND_REMOVE)
-            close()
+            if (signInNeeded && !appInForeground()) app.notifyStartFailure()
+            if (!signInNeeded || !startedBySystem) break
+            // Android does not start an always-on VPN again after sign-in. Keep waiting for it.
+            initial = Notifier.state.value
           }
+          app.tunnelWasActive = false
+          close()
         }
-    if (!restore) app.setWantRunning(true)
     app.applicationScope.launch(nativeCommands) {
       if (!closed) Libtailscale.requestVPN(this@IPNService)
     }
@@ -241,7 +257,16 @@ open class IPNService : VpnService(), libtailscale.IPNService {
     sessionEnd = null
     if (!tunnelRequested) return
     tunnelRequested = false
+    startedBySystem = false
+    app.tunnelRequested.value = false
     app.applicationScope.launch(nativeCommands) { Libtailscale.serviceDisconnect(this@IPNService) }
+  }
+
+  // An open app already shows the sign-in screen.
+  private fun appInForeground(): Boolean {
+    val process = ActivityManager.RunningAppProcessInfo()
+    ActivityManager.getMyMemoryState(process)
+    return process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
   }
 
   // Called on the Go tunnel event loop when installing a builder failed.
@@ -262,6 +287,8 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   }
 
   override fun onRevoke() {
+    // Switching to another VPN is as deliberate as a manual stop. Rules must not switch back.
+    Everyday.holdAutomation(true)
     // VPN permission was granted to another app, so tell the Go backend and then set prepared to be
     // false so that when user attempts to connect again, VpnService.prepare() is called
     app.setWantRunning(false)
@@ -414,13 +441,40 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   }
 }
 
-// A start can be delivered before the backend leaves Stopped. Ignore that
-// initial value and temporary transitions such as a DNS or network refresh.
-internal suspend fun Flow<Ipn.State>.awaitSessionEnd() {
-  dropWhile { it != Ipn.State.Running }
-      .first {
-        it == Ipn.State.NeedsLogin || it == Ipn.State.Stopped || it == Ipn.State.InUseOtherUser
+private const val SESSION_END_GRACE_MILLIS = 2_000L
+
+// Waits until the engine ends the session. Returns true if it never ran because it needs a sign-in.
+//
+// A start can be delivered while the state still belongs to the previous session, so Stopped and
+// Running count only if they outlast this start's own edit (applied). The TV starts the service
+// before sign-in, so ignore a NeedsLogin that was already current (initial). Temporary transitions
+// such as a DNS or network refresh never end a session.
+@OptIn(ExperimentalCoroutinesApi::class)
+internal suspend fun Flow<Ipn.State>.awaitSessionEnd(initial: Ipn.State, applied: Job?): Boolean {
+  var moved = false
+  var ran = false
+  return transformLatest { state ->
+    if (state != initial) moved = true
+    when (state) {
+      Ipn.State.Running -> {
+        applied?.join()
+        ran = true
       }
+      Ipn.State.Stopped -> {
+        applied?.join()
+        delay(SESSION_END_GRACE_MILLIS)
+        emit(false)
+      }
+      Ipn.State.NeedsLogin,
+      Ipn.State.InUseOtherUser ->
+          if (moved) {
+            if (!ran) delay(SESSION_END_GRACE_MILLIS)
+            emit(!ran)
+          }
+      else -> Unit
+    }
+  }
+      .first()
 }
 
 // A local API edit completes asynchronously. Keep only the newest pending
@@ -433,15 +487,20 @@ internal class RunningPreferenceWriter(
     },
     private val write: (Boolean, (Result<Unit>) -> Unit) -> Unit,
 ) {
-  private val commands = Channel<Boolean>(Channel.CONFLATED)
+  private class Edit(val desired: Boolean) {
+    val done = Job()
+  }
+
+  private val commands =
+      Channel<Edit>(Channel.CONFLATED, onUndeliveredElement = { it.done.complete() })
 
   init {
     scope.launch {
-      for (desired in commands) {
+      for (edit in commands) {
         try {
           val result =
               withTimeoutOrNull(35_000) {
-                awaitSingleCallback<Unit> { done -> write(desired, done) }
+                awaitSingleCallback<Unit> { done -> write(edit.desired, done) }
               }
           if (result == null) onFailure(java.util.concurrent.TimeoutException())
           else result.onFailure(onFailure)
@@ -449,13 +508,18 @@ internal class RunningPreferenceWriter(
           throw e
         } catch (e: Exception) {
           onFailure(e)
+        } finally {
+          edit.done.complete()
         }
       }
     }
   }
 
-  fun submit(desired: Boolean) {
-    commands.trySend(desired)
+  /** The returned job completes when the edit was answered, failed or was superseded. */
+  fun submit(desired: Boolean): Job {
+    val edit = Edit(desired)
+    commands.trySend(edit)
+    return edit.done
   }
 }
 

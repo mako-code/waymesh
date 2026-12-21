@@ -4,11 +4,14 @@
 package com.tailscale.ipn.ui.notifier
 
 import android.Manifest
+import android.app.PendingIntent
+import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.tailscale.ipn.App
+import com.tailscale.ipn.MainActivity
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.model.Health
 import com.tailscale.ipn.ui.model.Health.UnhealthyState
@@ -35,6 +38,8 @@ class HealthNotifier(
 ) {
   companion object {
     const val HEALTH_CHANNEL_ID = "tailscale-health"
+    // PendingIntent identity ignores Intent flags. Other MainActivity intents use their own codes.
+    private const val OPEN_REQUEST_CODE = 6
   }
 
   private val TAG = "health"
@@ -131,18 +136,29 @@ class HealthNotifier(
 
   private fun sendNotification(title: String, text: String, code: String) {
     TSLog.d(TAG, "Sending notification for $code")
+    val context = App.get().applicationContext
+    val open =
+        PendingIntent.getActivity(
+            context,
+            OPEN_REQUEST_CODE,
+            Intent(context, MainActivity::class.java).apply {
+              flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     val notification =
-        NotificationCompat.Builder(App.get().applicationContext, HEALTH_CHANNEL_ID)
+        NotificationCompat.Builder(context, HEALTH_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setOnlyAlertOnce(true)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(open)
             .build()
     if (
         ActivityCompat.checkSelfPermission(
-            App.get().applicationContext,
+            context,
             Manifest.permission.POST_NOTIFICATIONS,
         ) != PackageManager.PERMISSION_GRANTED
     ) {

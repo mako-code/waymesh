@@ -57,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -73,6 +74,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.tailscale.ipn.R
+import com.tailscale.ipn.isAnotherVpnActive
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.mdm.ShowHide
 import com.tailscale.ipn.ui.Links
@@ -130,6 +132,7 @@ fun MainView(
 ) {
   val currentPingDevice by viewModel.pingViewModel.peer.collectAsStateWithLifecycle()
   val healthIcon by viewModel.healthIcon.collectAsStateWithLifecycle()
+  val context = LocalContext.current
 
   LoadingIndicator.Wrap {
     // No dynamic app bars or snackbar here. Measure the list directly
@@ -218,7 +221,11 @@ fun MainView(
           Ipn.State.Running -> {
             // Request once on entry, never from a recomposition or after a denial.
             LaunchedEffect(state) {
-              if (!viewModel.isVpnActive.value && viewModel.isVpnPrepared.value)
+              if (
+                  !viewModel.isVpnActive.value &&
+                      viewModel.isVpnPrepared.value &&
+                      !context.isAnotherVpnActive()
+              )
                   viewModel.maybeRequestVpnPermission()
             }
             LaunchVpnPermissionIfNeeded(viewModel)
@@ -271,7 +278,10 @@ fun MainView(
                 { if (isAndroidTV()) viewModel.login() else viewModel.startBrowserLogin() },
                 loginAtUrl,
                 self,
-                { viewModel.showVPNPermissionLauncherIfUnauthorized() },
+                {
+                  if (!context.isAnotherVpnActive())
+                      viewModel.showVPNPermissionLauncherIfUnauthorized()
+                },
                 loginStatus = viewModel.browserLogin.state.collectAsStateWithLifecycle().value,
                 onSetup = navigation.onSetup,
             )

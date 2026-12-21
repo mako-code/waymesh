@@ -42,7 +42,7 @@ Globe positions are illustrative. They do not reveal where your devices are.
 3. Open the APK and follow Android’s installer prompts. If you grant your browser or file manager permission to install apps, you can revoke it afterward.
 4. Choose **Get Started → Allow VPN access → Sign in with Tailscale**. Finish in the browser and return to Waymesh. For a different server or an auth key choose **Other sign-in options**.
 
-**Updates are manual.** Install a newer signed APK over the existing public copy. Keep the same app installed to retain local data. Waymesh Dev installs separately. [Older debug builds](docs/faq.md#what-if-android-refuses-the-update) may still share the release package name.
+**Updates are manual.** Install a newer signed APK over the existing public copy. Keep the same app installed to retain local data. If the VPN was connected, Waymesh reconnects after the update. Waymesh Dev installs separately. [Older debug builds](docs/faq.md#what-if-android-refuses-the-update) may still share the release package name.
 
 The app ID is `app.waymesh.android`. You can keep the official client installed. Android allows one active VPN per profile, so connecting may replace your current VPN. If sign-in stalls or the network requires approval, see [sign-in help](docs/faq.md#sign-in-never-opens).
 
@@ -69,7 +69,7 @@ Waymesh starts in **Alpine**. Open **Settings → Appearance** to change the pal
   </picture>
 </a>
 
-Open **Settings → Connection controls** to manage profiles, network rules and pauses. App selection applies across accounts. Network rules respond to changes while Waymesh runs. Android may hide a Wi-Fi name or delay a reconnect. Manual disconnect pauses both network rules and Places.
+Open **Settings → Connection controls** to manage profiles, network rules and pauses. App selection applies across accounts. Network rules respond to changes while Waymesh runs. Android may hide a Wi-Fi name or delay a reconnect. Disconnecting manually or switching to another VPN pauses both network rules and Places.
 
 **Private DNS.** With a named provider and an unmanaged split connection, Android continues to handle public lookups. Waymesh resolves visible devices locally by short name or full MagicDNS name. Copy the IP for other apps. This lookup stays inside Waymesh. Exit nodes and managed policies can change DNS behavior.
 

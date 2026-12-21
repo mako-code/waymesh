@@ -4,7 +4,7 @@
 package com.tailscale.ipn.ui.dataSource
 
 import android.content.Context
-import com.tailscale.ipn.UninitializedApp
+import com.tailscale.ipn.connectOrOpenApp
 import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.Netmap
@@ -114,6 +114,6 @@ class TaildropDataSourceImpl(
   }
 
   override fun startVPN() {
-    UninitializedApp.get().startVPN()
+    appContext.connectOrOpenApp()
   }
 }
