@@ -200,8 +200,9 @@ internal fun ProfilePanel(owner: String, exits: () -> Unit) {
           prefs?.activeExitNodeID == null -> stringResource(R.string.none)
           prefs?.waitingForExitNode == true -> stringResource(R.string.wm_exit_waiting)
           else ->
-              nodes.firstOrNull { it.StableID == prefs?.activeExitNodeID }?.exitNodeName
-                  ?: stringResource(R.string.wm_exit_unavailable)
+              nodes
+                  .firstOrNull { it.StableID == prefs?.activeExitNodeID && it.Online != false }
+                  ?.exitNodeName ?: stringResource(R.string.wm_exit_unavailable)
         },
     )
     TextButton(onClick = { choosing = true }, modifier = Modifier.padding(horizontal = 8.dp)) {

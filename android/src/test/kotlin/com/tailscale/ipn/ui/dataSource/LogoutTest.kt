@@ -36,6 +36,15 @@ class LogoutTest {
   }
 
   @Test
+  fun aDisconnectedPhoneStaysDisconnectedAfterAnAccountSwitch() {
+    assertTrue(keepOffAfterSwitch(Ipn.State.Stopped, reconnect = false, held = false))
+    // Disconnected, then signed out of this account.
+    assertTrue(keepOffAfterSwitch(Ipn.State.NeedsLogin, reconnect = false, held = true))
+    assertFalse(keepOffAfterSwitch(Ipn.State.NeedsLogin, reconnect = false, held = false))
+    assertFalse(keepOffAfterSwitch(Ipn.State.Running, reconnect = true, held = false))
+  }
+
+  @Test
   fun stoppedNotificationDoesNotMeanTheTunnelHasClosed() = runTest {
     val result = async {
       signOut {

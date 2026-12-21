@@ -44,7 +44,9 @@ internal fun recoveryStep(
       issue == LoginStatus.ControlDns || issue == LoginStatus.LoginDns -> RecoveryStep.DNS
       state == Ipn.State.NeedsLogin -> RecoveryStep.LOGIN
       state == Ipn.State.Stopped -> RecoveryStep.CONNECT
-      state != Ipn.State.Running || !active -> RecoveryStep.WAIT
+      // Another VPN keeps the tunnel down until the user connects.
+      state == Ipn.State.Running && !active -> RecoveryStep.CONNECT
+      state != Ipn.State.Running -> RecoveryStep.WAIT
       missingExit -> RecoveryStep.EXIT
       warnings -> RecoveryStep.REVIEW
       else -> RecoveryStep.CLEAR

@@ -99,7 +99,11 @@ private fun PhoneHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
       onBack?.let { BackArrow(it, focusRequester, isTv = false) }
-      Box(Modifier.weight(1f).padding(start = 12.dp).semantics { heading() }) {
+      Box(
+          Modifier.weight(1f).padding(start = 12.dp).semantics(mergeDescendants = true) {
+            heading()
+          },
+      ) {
         ProvideTextStyle(MaterialTheme.typography.titleLarge) {
           if (title != null) title()
           else Text(stringResource(titleRes), maxLines = 2, overflow = TextOverflow.Ellipsis)

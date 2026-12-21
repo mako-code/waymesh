@@ -81,6 +81,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import com.tailscale.ipn.App
 import com.tailscale.ipn.R
 import com.tailscale.ipn.isAnotherVpnActive
 import com.tailscale.ipn.mdm.MDMSettings
@@ -230,12 +231,11 @@ fun MainView(
           Ipn.State.Running -> {
             // Request once on entry, never from a recomposition or after a denial.
             LaunchedEffect(state) {
-              if (
-                  !viewModel.isVpnActive.value &&
-                      viewModel.isVpnPrepared.value &&
-                      !context.isAnotherVpnActive()
-              )
-                  viewModel.maybeRequestVpnPermission()
+              if (!viewModel.isVpnActive.value && viewModel.isVpnPrepared.value) {
+                if (!context.isAnotherVpnActive()) viewModel.maybeRequestVpnPermission()
+                // Sign-in is done but no tunnel start will replace its foreground service.
+                else App.get().awaitingBrowser.value = false
+              }
             }
             LaunchVpnPermissionIfNeeded(viewModel)
             // Phone notification consent is requested in context via Live connection status.

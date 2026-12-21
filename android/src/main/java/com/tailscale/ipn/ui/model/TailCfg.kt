@@ -137,9 +137,6 @@ class Tailcfg {
 
     fun isSelfNode(netmap: Netmap.NetworkMap): Boolean = StableID == netmap.SelfNode.StableID
 
-    fun connectedOrSelfNode(nm: Netmap.NetworkMap?) =
-        Online == true || StableID == nm?.SelfNode?.StableID
-
     @Composable
     fun connectedColor(selfId: StableNodeID?) =
         if (Online == true || StableID == selfId) MaterialTheme.colorScheme.on

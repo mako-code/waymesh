@@ -4,6 +4,7 @@
 package com.tailscale.ipn.ui.dataSource
 
 import com.tailscale.ipn.App
+import com.tailscale.ipn.Everyday
 import com.tailscale.ipn.UninitializedApp
 import com.tailscale.ipn.awaitSingleCallback
 import com.tailscale.ipn.ui.localapi.Client
@@ -99,6 +100,7 @@ class UserSwitcherDataSourceImpl : UserSwitcherDataSource {
             state.value,
             app.getAppScopedViewModel().vpnActive.value || app.tunnelRequested.value,
         )
+    val keepOff = keepOffAfterSwitch(state.value, reconnect, Everyday.held())
     // Finish the pause/switch pair if the user leaves this screen mid-request.
     // Only the UI callback belongs to the screen.
     val client = Client(app.applicationScope)
@@ -107,7 +109,14 @@ class UserSwitcherDataSourceImpl : UserSwitcherDataSource {
           .onSuccess {
             client.switchProfile(profile) { switched ->
               if (reconnect) startVPN()
-              scope.launch { completionHandler(switched) }
+              if (keepOff && switched.isSuccess) {
+                // An account left through Add account is still saved as connected. Pause it before
+                // Home opens, because Home connects a running account.
+                client.editPrefs(Ipn.MaskedPrefs().apply { WantRunning = false }) { paused ->
+                  paused.onFailure { TSLog.e(tag, "Failed to keep the VPN off after a switch") }
+                  scope.launch { completionHandler(switched) }
+                }
+              } else scope.launch { completionHandler(switched) }
             }
           }
           .onFailure {
@@ -144,6 +153,10 @@ class UserSwitcherDataSourceImpl : UserSwitcherDataSource {
 // over from that VPN.
 internal fun reconnectAfterSwitch(state: Ipn.State, ownTunnel: Boolean): Boolean =
     ownTunnel && (state == Ipn.State.Running || state == Ipn.State.Starting)
+
+// Leaving an unfinished sign-in is not a disconnect, so the previous account may come back on.
+internal fun keepOffAfterSwitch(state: Ipn.State, reconnect: Boolean, held: Boolean): Boolean =
+    !reconnect && (state == Ipn.State.Stopped || held)
 
 // Deleting the current profile would disconnect the VPN. The screen can be out of date,
 // so ask the engine which profile is current.

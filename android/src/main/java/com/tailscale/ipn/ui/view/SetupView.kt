@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tailscale.ipn.App
 import com.tailscale.ipn.R
 import com.tailscale.ipn.VpnPermissionContract
 import com.tailscale.ipn.isAnotherVpnActive
@@ -81,6 +82,8 @@ internal fun SetupView(
     if (state == Ipn.State.Running && prepared && !viewModel.isVpnActive.value) {
       otherVpn = context.isAnotherVpnActive()
       if (!otherVpn) viewModel.toggleVpn(true)
+      // Sign-in is done but no tunnel start will replace its foreground service.
+      else App.get().awaitingBrowser.value = false
     }
   }
   var stalled by remember(step) { mutableStateOf(false) }

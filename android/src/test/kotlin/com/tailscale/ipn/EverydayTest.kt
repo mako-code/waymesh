@@ -181,7 +181,7 @@ class EverydayTest {
   @Test
   fun stoppedOrStartingNeverReportsHealthy() {
     assertEquals(RecoveryStep.CONNECT, recoveryStep(Ipn.State.Stopped, false, null, false, false))
-    assertEquals(RecoveryStep.WAIT, recoveryStep(Ipn.State.Running, false, null, false, false))
+    assertEquals(RecoveryStep.CONNECT, recoveryStep(Ipn.State.Running, false, null, false, false))
     assertEquals(RecoveryStep.WAIT, recoveryStep(Ipn.State.Starting, true, null, false, false))
   }
 
