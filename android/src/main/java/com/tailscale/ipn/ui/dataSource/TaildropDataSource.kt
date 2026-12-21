@@ -4,6 +4,10 @@
 package com.tailscale.ipn.ui.dataSource
 
 import android.content.Context
+import android.content.Intent
+import android.net.VpnService
+import com.tailscale.ipn.App
+import com.tailscale.ipn.MainActivity
 import com.tailscale.ipn.TaildropSendService
 import com.tailscale.ipn.UninitializedApp
 import com.tailscale.ipn.ui.localapi.Client
@@ -32,6 +36,7 @@ interface TaildropDataSource {
 
   val requestedTransfers: StateFlow<List<Ipn.OutgoingFile>>
   val state: StateFlow<Ipn.State>
+  val vpnActive: StateFlow<Boolean>
   val outgoingFiles: StateFlow<List<Ipn.OutgoingFile>?>
 
   fun loadPeers(
@@ -70,6 +75,7 @@ class TaildropDataSourceImpl(
 
   override val peerChanges = Notifier.netmap.fileTargetChanges()
   override val state = Notifier.state
+  override val vpnActive = App.get().getAppScopedViewModel().vpnActive
   override val outgoingFiles = Notifier.outgoingFiles
 
   override fun loadPeers(
@@ -139,7 +145,12 @@ class TaildropDataSourceImpl(
   }
 
   override fun startVPN() {
-    UninitializedApp.get().startVPN()
+    val app = UninitializedApp.get()
+    if (app.isAbleToStartVPN() && VpnService.prepare(appContext) == null) app.startVPN()
+    else // The main screen handles login and VPN consent.
+        appContext.startActivity(
+            Intent(appContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
   }
 }
 
