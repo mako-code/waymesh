@@ -107,8 +107,8 @@ const (
 
 func newAndroidEnv(t *testing.T, route controlRoute) *androidEnv {
 	t.Helper()
-	if runtime.GOOS != "linux" {
-		t.Skip("Android integration test currently only runs on Linux")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("Android integration tests run on Linux and macOS")
 	}
 	if *apkPath == "" {
 		t.Skip("set --android.apk or TAILSCALE_ANDROID_APK to run")
@@ -564,7 +564,8 @@ func androidClang(t *testing.T, goarch string) string {
 	if ndkRoot == "" {
 		t.Fatalf("no Android NDK found under %s/ndk", androidHome)
 	}
-	cc := ndkRoot + "/toolchains/llvm/prebuilt/linux-x86_64/bin/" + triple + "24-clang"
+	// The NDK keeps the x86_64 name for its universal macOS tools.
+	cc := ndkRoot + "/toolchains/llvm/prebuilt/" + runtime.GOOS + "-x86_64/bin/" + triple + "24-clang"
 	if _, err := os.Stat(cc); err != nil {
 		t.Fatalf("Android clang not found at %s: %v", cc, err)
 	}
