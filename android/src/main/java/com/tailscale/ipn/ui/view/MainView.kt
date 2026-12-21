@@ -649,13 +649,14 @@ fun ConnectView(
           Spacer(modifier = Modifier.size(1.dp))
           val error =
               when (loginStatus) {
-                LoginStatus.Failed -> R.string.login_start_failed
-                LoginStatus.TimedOut -> R.string.login_timed_out
+                LoginStatus.Failed,
+                LoginStatus.TimedOut,
+                is LoginStatus.Rejected -> loginMessage(loginStatus)
                 else -> null
               }
           if (error != null) {
             Text(
-                text = stringResource(error),
+                text = error,
                 color = MaterialTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
             )

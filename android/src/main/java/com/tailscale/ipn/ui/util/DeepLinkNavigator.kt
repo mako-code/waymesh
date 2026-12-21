@@ -6,6 +6,7 @@ package com.tailscale.ipn.ui.util
 import android.net.Uri
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
+import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.navigation.ExitNodesRoute
 import com.tailscale.ipn.ui.navigation.MainRoute
@@ -13,6 +14,9 @@ import com.tailscale.ipn.ui.navigation.PeerDetailsRoute
 import com.tailscale.ipn.ui.navigation.SettingsRoute
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.util.TSLog
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 // Deep links must only navigate — never perform an action on the user's
 // behalf. Tails whose leaf would imply an action (e.g., a specific exit
@@ -21,6 +25,17 @@ import com.tailscale.ipn.util.TSLog
 class DeepLinkNavigator(private val navController: NavHostController) {
   companion object {
     private const val TAG = "DeepLinkNavigator"
+  }
+
+  // A link that starts the app arrives before the network map. Wait for its device, but
+  // don't pull the user off a page they have opened meanwhile.
+  suspend fun handleOnLaunch(uri: Uri): Boolean {
+    val segments = uri.pathSegments
+    if (segments.size == 3 && segments[0] == "main" && segments[1] == "devices") {
+      awaitDevice(Notifier.netmap, segments[2])
+      if (navController.currentDestination?.hasRoute<MainRoute>() != true) return false
+    }
+    return handle(uri)
   }
 
   fun handle(uri: Uri): Boolean {
@@ -70,20 +85,13 @@ class DeepLinkNavigator(private val navController: NavHostController) {
   }
 
   private fun pushDeviceDetail(identifier: String): Boolean {
-    val node = findNode(identifier)
+    val node = Notifier.netmap.value?.findDevice(identifier)
     if (node == null) {
       TSLog.d(TAG, "Deep link: device not found for '$identifier'")
       return false
     }
     navigateOverMain(PeerDetailsRoute(node.StableID))
     return true
-  }
-
-  private fun findNode(identifier: String): Tailcfg.Node? {
-    val netmap = Notifier.netmap.value ?: return null
-    val all = netmap.Peers.orEmpty() + netmap.SelfNode
-    return all.firstOrNull { identifier.equals(it.ComputedName, ignoreCase = true) }
-        ?: all.firstOrNull { it.StableID == identifier }
   }
 
   private fun showExitNodePicker() {
@@ -110,3 +118,17 @@ class DeepLinkNavigator(private val navController: NavHostController) {
     }
   }
 }
+
+private fun Netmap.NetworkMap.findDevice(identifier: String): Tailcfg.Node? {
+  val all = Peers.orEmpty() + SelfNode
+  return all.firstOrNull { identifier.equals(it.ComputedName, ignoreCase = true) }
+      ?: all.firstOrNull { it.StableID == identifier }
+}
+
+internal suspend fun awaitDevice(
+    netmaps: Flow<Netmap.NetworkMap?>,
+    identifier: String,
+): Tailcfg.Node? =
+    withTimeoutOrNull(10_000) {
+      netmaps.first { it?.findDevice(identifier) != null }?.findDevice(identifier)
+    }

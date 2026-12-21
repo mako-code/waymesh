@@ -35,9 +35,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.R
+import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.components.Header
 import com.tailscale.ipn.ui.dataSource.AuthKeyLoginDataSource
 import com.tailscale.ipn.ui.dataSource.CustomControlURLLoginDataSource
+import com.tailscale.ipn.ui.dataSource.authKeyHost
+import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.theme.listItem
 import com.tailscale.ipn.ui.util.AndroidTVUtil
@@ -52,6 +55,7 @@ data class LoginViewStrings(
     var explanation: String,
     var inputTitle: String,
     var placeholder: String,
+    var note: String? = null,
 )
 
 @Composable
@@ -107,12 +111,18 @@ fun LoginWithAuthKeyView(
   val error by loginWithAuthKeyViewModel.errorDialog.collectAsStateWithLifecycle()
   val submitting by loginWithAuthKeyViewModel.submitting.collectAsStateWithLifecycle()
 
+  val state by Notifier.state.collectAsStateWithLifecycle()
+  val prefs by Notifier.prefs.collectAsStateWithLifecycle()
+  val managedServer by MDMSettings.loginURL.flow.collectAsStateWithLifecycle()
+  val host = authKeyHost(state, prefs?.ControlURL, managedServer.value)
+
   val strings =
       LoginViewStrings(
           title = stringResource(id = R.string.auth_key_title),
           explanation = stringResource(id = R.string.auth_key_explanation),
           inputTitle = stringResource(id = R.string.auth_key_input_title),
           placeholder = stringResource(id = R.string.auth_key_placeholder),
+          note = stringResource(id = R.string.auth_key_server, host),
       )
 
   Scaffold(
@@ -163,7 +173,12 @@ private fun LoginView(
       ListItem(
           colors = MaterialTheme.colorScheme.listItem,
           headlineContent = { Text(text = strings.title) },
-          supportingContent = { Text(text = strings.explanation) },
+          supportingContent = {
+            Column {
+              Text(text = strings.explanation)
+              strings.note?.let { Text(text = it) }
+            }
+          },
       )
 
       ListItem(

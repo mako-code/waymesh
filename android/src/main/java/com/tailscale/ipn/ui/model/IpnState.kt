@@ -43,10 +43,12 @@ class IpnState {
       val name = DNSName
       val suffix = status.CurrentTailnet?.MagicDNSSuffix
 
-      suffix ?: return name
+      // Bus updates carry names without the final dot. Match them, also for shared and Mullvad
+      // devices, whose names are outside this tailnet's suffix.
+      suffix ?: return name.removeSuffix(".")
 
       if (!(name.endsWith("." + suffix + "."))) {
-        return name
+        return name.removeSuffix(".")
       }
 
       return name.dropLast(suffix.count() + 2)

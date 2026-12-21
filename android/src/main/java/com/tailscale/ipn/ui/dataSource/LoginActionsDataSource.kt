@@ -3,12 +3,19 @@
 
 package com.tailscale.ipn.ui.dataSource
 
+import com.tailscale.ipn.App
 import com.tailscale.ipn.UninitializedApp
 import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Ipn
+import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.model.deepCopy
+import com.tailscale.ipn.ui.notifier.Notifier
+import com.tailscale.ipn.ui.view.isTailscaleControl
+import com.tailscale.ipn.ui.viewModel.CONTROL_HOST
 import com.tailscale.ipn.util.TSLog
+import java.net.URI
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 interface LoginActionsDataSource {
   fun login(
@@ -44,7 +51,9 @@ class LoginActionsDataSourceImpl :
       authKey: String,
       completionHandler: (Result<Unit>) -> Unit,
   ) {
-    login(scope, maskedPrefs = null, authKey, completionHandler)
+    // Adding a profile changes the state, so read it first.
+    val state = Notifier.state.value
+    loginToNewAccount(scope, authKey, completionHandler) { authKeyPrefs(it, state) }
   }
 
   override fun loginWithCustomControlURL(
@@ -53,7 +62,31 @@ class LoginActionsDataSourceImpl :
       completionHandler: (Result<Unit>) -> Unit,
   ) {
     val prefs = Ipn.MaskedPrefs().apply { ControlURL = controlURL }
-    login(scope, prefs, authKey = null, completionHandler)
+    loginToNewAccount(scope, authKey = null, completionHandler) { prefs }
+  }
+
+  private fun loginToNewAccount(
+      scope: CoroutineScope,
+      authKey: String?,
+      completionHandler: (Result<Unit>) -> Unit,
+      prefsFor: (IpnLocal.LoginProfile) -> Ipn.MaskedPrefs?,
+  ) {
+    // Finish adding the account if the user leaves the form mid-request.
+    // Only the UI callback belongs to the screen.
+    val appScope = App.get().applicationScope
+    val client = Client(appScope)
+    val done = { result: Result<Unit> ->
+      scope.launch { completionHandler(result) }
+      Unit
+    }
+    useBlankProfile(client::currentProfile, client::addProfile) { result ->
+      result
+          .onFailure {
+            TSLog.e(tag, "Preparing a new account failed: ${it.message}")
+            done(Result.failure(it))
+          }
+          .onSuccess { login(appScope, prefsFor(it), authKey, done) }
+    }
   }
 
   override fun login(
@@ -99,4 +132,35 @@ class LoginActionsDataSourceImpl :
           }
     }
   }
+}
+
+// A login replaces the account in the current profile, so a signed-in one needs a new profile
+// first. A blank profile is reused, because it may already hold the server for this login.
+// Returns the profile that was current before.
+internal fun useBlankProfile(
+    currentProfile: ((Result<IpnLocal.LoginProfile>) -> Unit) -> Unit,
+    addProfile: ((Result<String>) -> Unit) -> Unit,
+    completionHandler: (Result<IpnLocal.LoginProfile>) -> Unit,
+) = currentProfile { current ->
+  current
+      .onFailure { completionHandler(Result.failure(it)) }
+      .onSuccess { profile ->
+        if (profile.isEmpty()) completionHandler(Result.success(profile))
+        else addProfile { added -> completionHandler(added.map { profile }) }
+      }
+}
+
+// A key entered while the account needs a login is meant to renew it, so keep its server.
+// While signed in, the key adds another account on the default server.
+internal fun authKeyPrefs(previous: IpnLocal.LoginProfile, state: Ipn.State): Ipn.MaskedPrefs? {
+  val server = previous.ControlURL
+  if (previous.isEmpty() || state != Ipn.State.NeedsLogin || server.isNullOrBlank()) return null
+  return Ipn.MaskedPrefs().apply { ControlURL = server }
+}
+
+// The host the auth key form sends its key to. Matches authKeyPrefs.
+internal fun authKeyHost(state: Ipn.State, currentURL: String?, managedURL: String?): String {
+  val server = if (state == Ipn.State.NeedsLogin) currentURL else managedURL
+  if (isTailscaleControl(server)) return CONTROL_HOST
+  return runCatching { URI(server).host }.getOrNull() ?: server.orEmpty()
 }

@@ -43,6 +43,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.preferredFrameRate
@@ -186,6 +187,7 @@ class MainActivity : ComponentActivity() {
   companion object {
     private const val TAG = "Main Activity"
     private const val START_AT_ROOT = "startAtRoot"
+    private const val PENDING_DEEP_LINK = "pendingDeepLink"
 
     // Only the latest browser handoff should bring the app back after authentication.
     private var loginReturn: Job? = null
@@ -248,7 +250,12 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
-    pendingDeepLink = deepLinkUri(intent)
+    // The activity keeps its launch intent. Don't follow the link again after recreation
+    // or when reopened from recents, unless it was still waiting for its device.
+    if (savedInstanceState != null)
+        pendingDeepLink = savedInstanceState.getString(PENDING_DEEP_LINK)?.toUri()
+    else if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0)
+        pendingDeepLink = deepLinkUri(intent)
 
     // grab app to make sure it initializes
     App.get()
@@ -341,7 +348,8 @@ class MainActivity : ComponentActivity() {
         }
 
     setContent {
-      var showDialog by remember { mutableStateOf(false) }
+      // The request is delivered once, so keep it when the activity is recreated.
+      var showDialog by rememberSaveable { mutableStateOf(false) }
       val loginQRDataSource = remember { LoginQRDataSourceImpl() }
 
       LaunchedEffect(Unit) { appViewModel.triggerDirectoryPicker.collect { showDialog = true } }
@@ -379,11 +387,11 @@ class MainActivity : ComponentActivity() {
           val nav = DeepLinkNavigator(navController)
           deepLinkNavigator = nav
           pendingDeepLink?.let {
-            pendingDeepLink = null
             when {
               showIntro -> TSLog.d(TAG, "Deep link dropped, intro not viewed: $it")
-              !nav.handle(it) -> TSLog.d(TAG, "Deep link handler returned false for $it")
+              !nav.handleOnLaunch(it) -> TSLog.d(TAG, "Deep link handler returned false for $it")
             }
+            pendingDeepLink = null
           }
         }
 
@@ -667,14 +675,14 @@ class MainActivity : ComponentActivity() {
               }
               composable<IntroRoute> { IntroView(backTo<MainRoute>()) }
               composable<LoginWithAuthKeyRoute> { entry ->
-                val dataSource = remember { LoginActionsDataSourceImpl() }
+                val dataSource = remember { viewModel.trackedLogin() }
                 LoginWithAuthKeyView(
                     customLoginNav = remember(entry) { customLoginNav(entry) },
                     dataSource = dataSource,
                 )
               }
               composable<LoginWithCustomControlRoute> { entry ->
-                val dataSource = remember { LoginActionsDataSourceImpl() }
+                val dataSource = remember { viewModel.trackedLogin() }
                 LoginWithCustomControlURLView(
                     customLoginNav = remember(entry) { customLoginNav(entry) },
                     dataSource = dataSource,
@@ -705,7 +713,10 @@ class MainActivity : ComponentActivity() {
     lifecycleScope.launch {
       if (useQRCodeLogin()) {
         // The QR view also reads this URL while the dialog is visible.
-        Notifier.browseToURL.collect { url -> loginQRCode.set(url) }
+        Notifier.browseToURL.collect { url ->
+          loginQRCode.set(url)
+          if (url != null && ::viewModel.isInitialized) viewModel.browserLogin.finish()
+        }
       } else {
         lifecycle.collectBrowserLogins(Notifier.browseToURL) { url ->
           viewModel.browserLogin.finish()
@@ -734,6 +745,11 @@ class MainActivity : ComponentActivity() {
     return AndroidTVUtil.isAndroidTV()
   }
 
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    outState.putString(PENDING_DEEP_LINK, pendingDeepLink?.toString())
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     if (intent.getBooleanExtra(START_AT_ROOT, false)) {
@@ -749,6 +765,7 @@ class MainActivity : ComponentActivity() {
     deepLinkUri(intent)?.let { uri ->
       val nav = deepLinkNavigator
       if (nav != null) {
+        pendingDeepLink = null
         if (!nav.handle(uri)) {
           TSLog.d(TAG, "Deep link handler returned false for $uri")
         }
