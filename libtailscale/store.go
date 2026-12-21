@@ -13,7 +13,7 @@ import (
 
 // stateStore is the Go interface for a persistent storage
 // backend by androidx.security.crypto.EncryptedSharedPreferences (see
-// App.java).
+// App.kt).
 type stateStore struct {
 	// appCtx is the global Android app context.
 	appCtx AppContext
@@ -49,40 +49,6 @@ var _ ipn.StateStore = (*stateStore)(nil)
 
 func prefKeyFor(id ipn.StateKey) string {
 	return "statestore-" + string(id)
-}
-
-func (s *stateStore) ReadString(key string, def string) (string, error) {
-	data, err := s.read(key)
-	if err != nil {
-		return def, err
-	}
-	if data == nil {
-		return def, nil
-	}
-	return string(data), nil
-}
-
-func (s *stateStore) WriteString(key string, val string) error {
-	return s.write(key, []byte(val))
-}
-
-func (s *stateStore) ReadBool(key string, def bool) (bool, error) {
-	data, err := s.read(key)
-	if err != nil {
-		return def, err
-	}
-	if data == nil {
-		return def, nil
-	}
-	return string(data) == "true", nil
-}
-
-func (s *stateStore) WriteBool(key string, val bool) error {
-	data := []byte("false")
-	if val {
-		data = []byte("true")
-	}
-	return s.write(key, data)
 }
 
 func (s *stateStore) ReadState(id ipn.StateKey) ([]byte, error) {
