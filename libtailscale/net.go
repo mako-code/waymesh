@@ -213,6 +213,7 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) error {
 // CloseVPN closes any active TUN devices.
 func (b *backend) CloseTUNs() {
 	b.lastCfg = nil
+	b.tunnelHasRun = false
 	b.lastDNSCfg = nil
 	b.devices.Shutdown()
 	if vpnService.service != nil {

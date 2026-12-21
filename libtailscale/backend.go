@@ -104,6 +104,9 @@ type backend struct {
 	netMon     *netmon.Monitor
 	vpnFacade  *VPNFacade
 
+	// tunnelHasRun is whether the engine was Running since the tunnel was installed.
+	tunnelHasRun bool
+
 	logIDPublic logid.PublicID
 	logger      *logtail.Logger
 
@@ -226,8 +229,13 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 	// through one gate, including DNS-only changes during device approval.
 	var refreshPending bool
 	reconcile := func() error {
+		defer func() {
+			if b.lastCfg != nil && state == ipn.Running {
+				b.tunnelHasRun = true
+			}
+		}()
 		configured := cfg.rcfg != nil && len(cfg.rcfg.LocalAddrs) != 0
-		switch nextTunnelAction(state, vpnService.service != nil, b.lastCfg != nil, configured) {
+		switch nextTunnelAction(state, vpnService.service != nil, b.lastCfg != nil, b.tunnelHasRun, configured) {
 		case releaseTunnel:
 			refreshPending = false
 			b.CloseTUNs()
