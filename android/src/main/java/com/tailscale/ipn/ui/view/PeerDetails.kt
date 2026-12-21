@@ -86,10 +86,15 @@ fun PeerDetailsView(
             delay(12_000)
             value = true
           }
-      if (hasMap || timedOut) Text(stringResource(R.string.wm_unavailable), Modifier.padding(24.dp))
+      if (hasMap) Text(stringResource(R.string.wm_unavailable), Modifier.padding(24.dp))
       else
-          Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            WaymeshProgress(Modifier.size(58.dp))
+          Column(
+              Modifier.fillMaxSize(),
+              verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+              horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            WaymeshProgress(Modifier.size(58.dp), animate = !timedOut)
+            if (timedOut) Text(stringResource(R.string.not_connected))
           }
     }
     return
