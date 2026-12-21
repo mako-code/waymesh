@@ -58,7 +58,7 @@
 <string name="tools_name">Name</string>
 <string name="tools_url">Web address</string>
 <string name="tools_exits">Favorite exit nodes</string>
-<string name="tools_manage_exits">Show on Home · %1$d</string>
+<string name="tools_manage_exits">Choose favorites · %1$d</string>
 <string name="tools_profiles">Routing profiles</string>
 <string name="tools_profile_hint">Save the current exit node, DNS preference and app selection together. Tap a profile to review it.</string>
 <string name="tools_save_profile">Save current settings</string>

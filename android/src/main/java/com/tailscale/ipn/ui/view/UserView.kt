@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -23,7 +24,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -58,7 +58,7 @@ internal fun accountName(profile: IpnLocal.LoginProfile): String =
         )
         .filter { it.isNotBlank() }
         .distinctBy { it.lowercase() }
-        .joinToString(", ")
+        .joinToString(" · ")
         .ifEmpty { profile.Name }
 
 @Composable
@@ -137,11 +137,11 @@ fun UserView(
               modifier = Modifier.padding(end = 4.dp),
               colors =
                   IconButtonDefaults.iconButtonColors(
-                      contentColor = MaterialTheme.colorScheme.error,
+                      contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                   ),
           ) {
             Icon(
-                painterResource(R.drawable.xmark),
+                Icons.Outlined.Delete,
                 contentDescription =
                     stringResource(R.string.remove_account_named, accountName(profile)),
                 modifier = Modifier.size(24.dp),

@@ -142,7 +142,7 @@ fun UserSwitcherView(
       ?.let { profile ->
         AlertDialog(
             onDismissRequest = { removeId = null },
-            title = { Text(stringResource(R.string.remove_account)) },
+            title = { Text(stringResource(R.string.remove_account_title)) },
             text = { Text(stringResource(R.string.remove_account_confirm, accountName(profile))) },
             confirmButton = {
               TextButton(

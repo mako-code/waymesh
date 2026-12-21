@@ -44,7 +44,12 @@ internal fun rememberUrlOpener(): (String) -> Unit {
 fun OpenURLButton(title: String, url: String) {
   val open = rememberUrlOpener()
 
-  TextButton(onClick = { open(url) }) {
+  LinkButton(title) { open(url) }
+}
+
+@Composable
+internal fun LinkButton(title: String, onClick: () -> Unit) {
+  TextButton(onClick = onClick) {
     Text(
         title,
         style = MaterialTheme.typography.bodyMedium,

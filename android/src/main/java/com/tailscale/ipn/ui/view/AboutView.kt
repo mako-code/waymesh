@@ -118,7 +118,7 @@ fun AboutView(backToSettings: () -> Unit) {
 private fun LocalNotice(label: Int, document: Int) {
   val title = stringResource(label)
   var visible by remember { mutableStateOf(false) }
-  TextButton(onClick = { visible = true }) { Text(title) }
+  LinkButton(title) { visible = true }
   if (visible) {
     val resources = LocalResources.current
     val isTv = AndroidTVUtil.isAndroidTV()
