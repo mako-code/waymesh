@@ -724,8 +724,12 @@ open class UninitializedApp : Application() {
 
   fun stopVPN() {
     // A widget or notification left over from a dead process offers Disconnect. With nothing to
-    // stop, holding automation would silently disable the user's rules.
-    if (!backendStarted()) return
+    // stop, holding automation would silently disable the user's rules. A pause outlives the
+    // process, though, and must not reconnect after this.
+    if (!backendStarted()) {
+      if (Everyday.paused()) Everyday.holdAutomation(true)
+      return
+    }
     Everyday.holdAutomation(true)
     val intent = Intent(this, IPNService::class.java).apply { action = IPNService.ACTION_STOP_VPN }
     try {
