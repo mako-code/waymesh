@@ -198,6 +198,13 @@ class SetupTest {
   }
 
   @Test
+  fun setupOffersConnectWhileAnotherVpnIsActive() {
+    assertEquals(SetupStep.Paused, setupStep(true, true, State.Running, false, true, true))
+    assertEquals(SetupStep.Ready, setupStep(true, true, State.Running, true, true, true))
+    assertEquals(SetupStep.Connecting, setupStep(true, true, State.Starting, false, true, true))
+  }
+
+  @Test
   fun elapsedTimeBelongsToTheTunnel() {
     assertNull(connectionStart(null, State.Starting, true, 20))
     assertNull(connectionStart(null, State.Running, false, 30))

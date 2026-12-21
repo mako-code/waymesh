@@ -61,7 +61,9 @@ internal fun SetupView(
   val prepared by viewModel.isVpnPrepared.collectAsStateWithLifecycle()
   val login by viewModel.browserLogin.state.collectAsStateWithLifecycle()
   val prefs by viewModel.prefs.collectAsStateWithLifecycle()
-  val step = setupStep(started, prepared, state, active, user?.isEmpty() == false)
+  // Set when another VPN kept setup from connecting on its own.
+  var otherVpn by remember { mutableStateOf(false) }
+  val step = setupStep(started, prepared, state, active, user?.isEmpty() == false, otherVpn)
   val publicServer = isTailscaleControl(prefs?.ControlURL)
   val managedServer by MDMSettings.loginURL.flow.collectAsStateWithLifecycle()
   val waiting = step == SetupStep.SignIn && login == LoginStatus.Waiting
@@ -76,13 +78,10 @@ internal fun SetupView(
   // MainView normally starts the tunnel on entering Running. Do the same here,
   // once per transition. Never route traffic during login or admin approval.
   LaunchedEffect(state, prepared) {
-    if (
-        state == Ipn.State.Running &&
-            prepared &&
-            !viewModel.isVpnActive.value &&
-            !context.isAnotherVpnActive()
-    )
-        viewModel.toggleVpn(true)
+    if (state == Ipn.State.Running && prepared && !viewModel.isVpnActive.value) {
+      otherVpn = context.isAnotherVpnActive()
+      if (!otherVpn) viewModel.toggleVpn(true)
+    }
   }
   var stalled by remember(step) { mutableStateOf(false) }
   LaunchedEffect(step) {
@@ -274,7 +273,10 @@ internal fun SetupView(
                       )
                   else finish()
               SetupStep.Connecting,
-              SetupStep.Paused -> viewModel.toggleVpn(true)
+              SetupStep.Paused -> {
+                otherVpn = false
+                viewModel.toggleVpn(true)
+              }
               SetupStep.Ready -> finish()
             }
           },
