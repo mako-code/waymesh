@@ -42,8 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailscale.ipn.R
-import com.tailscale.ipn.ui.theme.onWarning
-import com.tailscale.ipn.ui.theme.warning
+import com.tailscale.ipn.ui.theme.onWarningContainer
+import com.tailscale.ipn.ui.theme.warningContainer
 import com.tailscale.ipn.ui.viewModel.PendingTaildropViewModel
 import com.tailscale.ipn.util.InlineShare
 import kotlin.math.abs
@@ -94,8 +94,8 @@ fun TaildropBannerView(viewModel: PendingTaildropViewModel) {
                 )
               },
       shape = RoundedCornerShape(10.dp),
-      color = MaterialTheme.colorScheme.warning,
-      contentColor = MaterialTheme.colorScheme.onWarning,
+      color = MaterialTheme.colorScheme.warningContainer,
+      contentColor = MaterialTheme.colorScheme.onWarningContainer,
   ) {
     Row(
         modifier =
