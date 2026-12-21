@@ -45,6 +45,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.preferredFrameRate
@@ -349,7 +350,8 @@ class MainActivity : ComponentActivity() {
         }
 
     setContent {
-      var showDialog by remember { mutableStateOf(false) }
+      // The request is delivered once, so keep it when the activity is recreated.
+      var showDialog by rememberSaveable { mutableStateOf(false) }
       val loginQRDataSource = remember { LoginQRDataSourceImpl() }
 
       LaunchedEffect(Unit) { appViewModel.triggerDirectoryPicker.collect { showDialog = true } }
