@@ -48,7 +48,6 @@ android {
       require(abis.isNotEmpty()) { "No VPN engine in $engine" }
       ndk { abiFilters.addAll(abis) }
     }
-    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     buildConfigField(
         "boolean",
@@ -137,15 +136,6 @@ dependencies {
 
   // Tailscale dependencies.
   implementation(files("libs/libtailscale.aar"))
-
-  // Integration tests.
-  androidTestImplementation(platform(libs.androidx.compose.bom))
-  androidTestImplementation(libs.androidx.test.runner)
-  androidTestImplementation(libs.androidx.test.ext.junit)
-  androidTestImplementation(libs.androidx.test.ext.junitKtx)
-  androidTestImplementation(libs.androidx.test.espresso.core)
-  androidTestImplementation(libs.androidx.test.uiautomator)
-  androidTestImplementation(libs.junit)
 
   // Unit tests.
   testImplementation(libs.junit)
