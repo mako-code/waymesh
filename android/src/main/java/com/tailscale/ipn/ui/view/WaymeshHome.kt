@@ -478,7 +478,7 @@ internal fun WaymeshHome(
                 nodeState == NodeState.OFFLINE_ENABLED || nodeState == NodeState.OFFLINE_MDM
             val desc =
                 when {
-                  offline -> stringResource(R.string.exit_node_offline)
+                  offline -> stringResource(R.string.wm_exit_unavailable)
                   nodeState == NodeState.WAITING -> stringResource(R.string.wm_exit_waiting)
                   nodeState == NodeState.RUNNING_AS_EXIT_NODE ->
                       stringResource(R.string.running_exit_node)
