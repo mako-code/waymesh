@@ -16,6 +16,7 @@ The Android app uses Jetpack Compose and a Go VPN engine. The Android applicatio
 | Appearance or motion | [Theme](../android/src/main/java/com/tailscale/ipn/ui/theme) and [shared components](../android/src/main/java/com/tailscale/ipn/ui/components) | Light, dark, large text and reduced motion |
 | Pause and network rules | [Everyday.kt](../android/src/main/java/com/tailscale/ipn/Everyday.kt) and [EverydayTest](../android/src/test/kotlin/com/tailscale/ipn/EverydayTest.kt) | Manual stop, stale worker, account switch |
 | Routing and Places | [RoutingProfiles](../android/src/main/java/com/tailscale/ipn/RoutingProfiles.kt) and [Places](../android/src/main/java/com/tailscale/ipn/places) | Revoked permissions and unavailable routes |
+| Updates | [Updater](../android/src/main/java/com/tailscale/ipn/update/Updater.kt) and [UpdaterTest](../android/src/test/kotlin/com/tailscale/ipn/update/UpdaterTest.kt) | Checksum mismatch, another signer, dismissed prompt and an active exit node |
 | Widget and automation | [WaymeshWidget](../android/src/main/java/com/tailscale/ipn/WaymeshWidget.kt) and [IPNReceiver](../android/src/main/java/com/tailscale/ipn/IPNReceiver.java) | VPN consent, disabled automation and duplicate actions |
 | Engine or DNS | [libtailscale](../libtailscale) and [SmartDnsTest](../android/src/test/kotlin/com/tailscale/ipn/SmartDnsTest.kt) | Go tests, local name lookup and network transitions |
 

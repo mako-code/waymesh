@@ -7,12 +7,12 @@
 
 Find your home server, ping your laptop or switch to a travel route from your phone. Waymesh is an independent Android client for your existing [Tailscale](https://tailscale.com/) network.
 
-[![Download Waymesh 1.0.2 APK](https://img.shields.io/badge/Download_APK-1.0.2-00694F?style=for-the-badge)](https://github.com/mako-code/waymesh/releases/download/v1.0.2/Waymesh-1.0.2.apk)
+[![Download Waymesh 1.1.0 APK](https://img.shields.io/badge/Download_APK-1.1.0-00694F?style=for-the-badge)](https://github.com/mako-code/waymesh/releases/download/v1.1.0/Waymesh-1.1.0.apk)
 [![Android 8 or later](https://img.shields.io/badge/Android-8%2B-073F37?style=for-the-badge)](#install-and-update)
 [![License BSD 3 Clause](https://img.shields.io/badge/License-BSD--3--Clause-073F37?style=for-the-badge)](LICENSE)
 [![GitHub release downloads](https://img.shields.io/github/downloads/mako-code/waymesh/total?label=Downloads&style=for-the-badge&color=073F37)](https://github.com/mako-code/waymesh/releases)
 
-[Watch the 32-second tour](https://github.com/mako-code/waymesh/releases/download/v1.0.2/Waymesh-tour.mp4) · [Release notes and checksums](https://github.com/mako-code/waymesh/releases/latest) · [Help](docs/faq.md) · [Privacy](android/src/main/res/raw/waymesh_privacy.txt) · [Security](SECURITY.md)
+[Watch the 32-second tour](https://github.com/mako-code/waymesh/releases/download/v1.1.0/Waymesh-tour.mp4) · [Release notes and checksums](https://github.com/mako-code/waymesh/releases/latest) · [Help](docs/faq.md) · [Privacy](android/src/main/res/raw/waymesh_privacy.txt) · [Security](SECURITY.md)
 
 <p align="center">
   <img src="metadata/en-US/images/phoneScreenshots/1.png" width="31%" alt="Light home screen with device labels on a dotted globe">
@@ -37,12 +37,12 @@ Globe positions are illustrative. They do not reveal where your devices are.
 
 ## Install and update
 
-1. Download **Waymesh-1.0.2.apk** from [GitHub Releases](https://github.com/mako-code/waymesh/releases/latest). One APK covers ARM64, ARMv7, x86 and x86-64 on Android 8 or newer.
+1. Download **Waymesh-1.1.0.apk** from [GitHub Releases](https://github.com/mako-code/waymesh/releases/latest). One APK covers ARM64, ARMv7, x86 and x86-64 on Android 8 or newer.
 2. Compare the APK’s SHA-256 digest with the release’s **SHA256SUMS**. See [Verify the signer](SECURITY.md#verify-the-signer) for the production certificate.
 3. Open the APK and follow Android’s installer prompts. If you grant your browser or file manager permission to install apps, you can revoke it afterward.
 4. Choose **Get Started → Allow VPN access → Sign in with Tailscale**. Finish in the browser and return to Waymesh. For a different server or an auth key choose **Other sign-in options**.
 
-**Updates are manual.** Install a newer signed APK over the existing public copy. Keep the same app installed to retain local data. If the VPN was connected, Waymesh reconnects after the update. Turn off your exit node first ([why](docs/faq.md#what-if-android-refuses-the-update)). Waymesh Dev installs separately. [Older debug builds](docs/faq.md#what-if-android-refuses-the-update) may still share the release package name.
+**Updates.** Since 1.1.0, Waymesh asks GitHub for a new release when you open it, at most once a day. Install one from **Settings → Updates**. Waymesh checks the published checksum and Android asks you to confirm. You can turn the check off, or install a newer signed APK over the existing public copy yourself. If you do, turn off your exit node first ([why](docs/faq.md#what-if-android-refuses-the-update)). Your data stays, and the VPN reconnects if it was on. Waymesh Dev installs separately. [Older debug builds](docs/faq.md#what-if-android-refuses-the-update) may still share the release package name.
 
 The app ID is `app.waymesh.android`. You can keep the official client installed. Android allows one active VPN per profile, so connecting may replace your current VPN. If sign-in stalls or the network requires approval, see [sign-in help](docs/faq.md#sign-in-never-opens).
 
@@ -62,7 +62,7 @@ Waymesh starts in **Alpine**. Open **Settings → Appearance** to change the pal
 
 ## Connection controls
 
-<a href="https://github.com/mako-code/waymesh/releases/download/v1.0.2/Waymesh-tour.mp4">
+<a href="https://github.com/mako-code/waymesh/releases/download/v1.1.0/Waymesh-tour.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="metadata/en-US/images/featureGraphic.png">
     <img src="docs/images/controls.webp" width="100%" alt="Watch the product tour. Waymesh shows VPN status, applies a travel profile, connects on cellular and pauses for 15 minutes.">

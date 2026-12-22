@@ -1,5 +1,11 @@
 # Waymesh roadmap
 
+## Shipped in 1.1
+
+- Updates from GitHub inside the app, with checksum verification and Android's confirmation.
+- Accounts can be added by server or auth key without replacing the current one, and removed without switching to them.
+- An offline screen that explains the wait, less idle work, and fixes across sharing, exit nodes and VPN hand-offs.
+
 ## Shipped in the 1.0 series
 
 - [GitHub releases](https://github.com/mako-code/waymesh/releases) with a signed universal APK, checksums and manual updates.
@@ -18,6 +24,6 @@ See the [feature checklist](docs/feature-priorities.md), [verification notes](do
 
 ## Later
 
-Evaluate an optional update checker while keeping manual installation available. Validate TV navigation and QR login before advertising TV support.
+Validate TV navigation and QR login before advertising TV support.
 
 [Pick a starter issue](https://github.com/mako-code/waymesh/labels/good%20first%20issue) · [Contributing](CONTRIBUTING.md)
