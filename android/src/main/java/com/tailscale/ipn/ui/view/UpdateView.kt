@@ -119,9 +119,10 @@ private fun UpdateScreen(
         ) {
           val release = state.release
           when (state) {
-            is UpdateState.Downloading ->
+            // Leaving Android's prompt sends no answer, so offer a way back from it as well.
+            is UpdateState.Downloading,
+            is UpdateState.Installing ->
                 TextButton(onClick = cancel) { Text(stringResource(R.string.cancel)) }
-            is UpdateState.Installing,
             UpdateState.Checking -> Unit
             else ->
                 if (release == null)
@@ -138,6 +139,9 @@ private fun UpdateScreen(
                 else PrimaryActionButton(allow) { Text(stringResource(R.string.update_allow)) }
           }
           release?.let { OpenURLButton(stringResource(R.string.update_notes), it.notes) }
+          // The offered release may have been replaced since.
+          if (state is UpdateState.Available || state is UpdateState.Failed && release != null)
+              TextButton(onClick = check) { Text(stringResource(R.string.update_check)) }
         }
       }
       Spacer(Modifier.height(12.dp))

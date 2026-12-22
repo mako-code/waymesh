@@ -379,10 +379,10 @@ internal object Everyday {
   }
 
   // Android stops the tunnel to replace the package, and restarts it only for an always-on VPN.
-  fun reconnectAfterUpdate(app: UninitializedApp) {
+  fun reconnectAfterUpdate(app: UninitializedApp, wasActive: Boolean = app.tunnelWasActive) {
     if (
         canReconnectAfterUpdate(
-            app.tunnelWasActive,
+            wasActive,
             app.isAbleToStartVPN(),
             held(),
             deadline(),

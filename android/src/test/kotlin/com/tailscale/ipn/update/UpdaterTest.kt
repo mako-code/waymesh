@@ -11,7 +11,6 @@ import java.security.MessageDigest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -41,20 +40,26 @@ class UpdaterTest {
             42,
             sha,
         ),
-        parseRelease(body()),
+        parseLatest(body()).release,
     )
   }
 
   @Test
-  fun aReleaseThatCannotBeVerifiedIsIgnored() {
-    assertNull(parseRelease(body(prerelease = true)))
-    assertNull(parseRelease(body(tag = "nightly")))
-    assertNull(parseRelease(body(digest = null)))
-    assertNull(parseRelease(body(digest = "sha256:1234")))
-    assertNull(parseRelease(body(size = 0)))
-    // Published, but the APK is not uploaded yet.
-    assertNull(parseRelease(body(name = "Waymesh-1.1.0.apk")))
-    assertNull(parseRelease(body(url = "https://example.com/Waymesh-1.2.0.apk")))
+  fun aReleaseThatCannotBeVerifiedIsNotOffered() {
+    // Not a final release, so there is no newer version.
+    for (other in listOf(body(prerelease = true), body(tag = "nightly"))) assertEquals(
+        Latest(null, null),
+        parseLatest(other),
+    )
+    // A newer version exists, but nothing about it can be trusted yet.
+    for (unverified in
+        listOf(
+            body(digest = null),
+            body(digest = "sha256:1234"),
+            body(size = 0),
+            body(name = "Waymesh-1.1.0.apk"),
+            body(url = "https://example.com/Waymesh-1.2.0.apk"),
+        )) assertEquals(Latest("1.2.0", null), parseLatest(unverified))
   }
 
   @Test

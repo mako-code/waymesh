@@ -3,6 +3,7 @@
 
 package com.tailscale.ipn.update
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -16,6 +17,7 @@ import androidx.core.content.edit
 import com.tailscale.ipn.App
 import com.tailscale.ipn.AppSourceChecker
 import com.tailscale.ipn.BuildConfig
+import com.tailscale.ipn.Everyday
 import com.tailscale.ipn.IPNService
 import com.tailscale.ipn.R
 import com.tailscale.ipn.mdm.MDMSettings
@@ -32,13 +34,16 @@ import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -114,22 +119,25 @@ internal fun isNewer(candidate: String, installed: String): Boolean {
   return false
 }
 
-/** Null unless the release is final and carries an APK whose checksum GitHub reports. */
-internal fun parseRelease(body: String): Release? {
+/** The newest [version], and its [release] once a verifiable APK is published. */
+internal data class Latest(val version: String?, val release: Release?)
+
+internal fun parseLatest(body: String): Latest {
   val latest = json.decodeFromString<GitHubRelease>(body)
   val version = latest.tag_name.removePrefix("v")
-  if (latest.draft || latest.prerelease || parseVersion(version) == null) return null
-  val apk = latest.assets.find { it.name == "Waymesh-$version.apk" } ?: return null
-  val sha256 = apk.digest?.removePrefix("sha256:")?.lowercase() ?: return null
+  if (latest.draft || latest.prerelease || parseVersion(version) == null) return Latest(null, null)
+  val apk = latest.assets.find { it.name == "Waymesh-$version.apk" }
+  val sha256 = apk?.digest?.removePrefix("sha256:")?.lowercase().orEmpty()
   val expectedUrl =
-      "https://github.com/$REPOSITORY/releases/download/${latest.tag_name}/${apk.name}"
+      "https://github.com/$REPOSITORY/releases/download/${latest.tag_name}/${apk?.name}"
   if (
-      apk.size <= 0 ||
+      apk == null ||
+          apk.size <= 0 ||
           !Regex("[0-9a-f]{64}").matches(sha256) ||
           apk.browser_download_url != expectedUrl
   )
-      return null
-  return Release(version, expectedUrl, apk.size, sha256)
+      return Latest(version, null)
+  return Latest(version, Release(version, expectedUrl, apk.size, sha256))
 }
 
 /** GitHub redirects downloads to its file host. Never follow a redirect anywhere else. */
@@ -145,6 +153,12 @@ internal fun isTrustedUrl(url: URL): Boolean =
 internal fun isCheckDue(now: Long, last: Long): Boolean = now - last !in 0 until DAY_MILLIS
 
 internal class ChecksumException : IOException("The download does not match the release")
+
+private class StorageException(cause: IOException) : IOException(cause)
+
+private class ExitNodeException : IOException("The exit node is still on")
+
+private fun sha256(hash: ByteArray) = hash.joinToString("") { "%02x".format(it) }
 
 /** Copies exactly [size] bytes and throws unless they hash to [sha256]. */
 internal fun copyVerified(
@@ -168,7 +182,7 @@ internal fun copyVerified(
   }
   // A dropped connection can end the stream early without an error.
   if (total < size) throw IOException("The download ended early")
-  if (digest.digest().joinToString("") { "%02x".format(it) } != sha256) throw ChecksumException()
+  if (sha256(digest.digest()) != sha256) throw ChecksumException()
 }
 
 /**
@@ -182,6 +196,9 @@ internal object Updater {
   private const val AUTOMATIC = "updateChecks"
   private const val CHECKED_AT = "updateCheckedAt"
   private const val FOUND = "updateFound"
+  private const val SESSION = "updateSession"
+  // The VPN is off only because an install is pending. Android can end this process meanwhile.
+  private const val RECONNECT = "updateReconnect"
 
   // The production signing certificate, as published in SECURITY.md. Android would refuse the
   // release on a build signed with any other key, so do not offer it there.
@@ -192,6 +209,9 @@ internal object Updater {
 
   private val prefs
     get() = app.toolsPrefs()
+
+  private val installer
+    get() = app.packageManager.packageInstaller
 
   private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
   val state: StateFlow<UpdateState> = _state
@@ -206,21 +226,34 @@ internal object Updater {
   val resumed = MutableStateFlow(false)
 
   private var restored = false
-  private var job: Job? = null
-  // Set while the VPN is off only because an install is pending.
-  @Volatile private var reconnect = false
+  private var checking: Job? = null
+  private var installing: Job? = null
+  @Volatile private var connection: HttpURLConnection? = null
 
   /** Stores and administrators update their own installs. */
   fun isSupported(context: Context): Boolean {
     if (BuildConfig.DEBUG || MDMSettings.isMDMConfigured) return false
     if (AppSourceChecker.getInstallSource(context) in setOf("googleplay", "fdroid", "amazon"))
         return false
-    return Build.VERSION.SDK_INT < Build.VERSION_CODES.P ||
-        context.packageManager.hasSigningCertificate(
+    return isSignedForRelease(context)
+  }
+
+  @Suppress("DEPRECATION")
+  @SuppressLint("PackageManagerGetSignatures") // Only compares this app's own certificate.
+  private fun isSignedForRelease(context: Context): Boolean {
+    val packages = context.packageManager
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+        return packages.hasSigningCertificate(
             context.packageName,
             SIGNER.chunked(2).map { it.toInt(16).toByte() }.toByteArray(),
             PackageManager.CERT_INPUT_SHA256,
         )
+    val signer =
+        packages
+            .getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+            .signatures
+            ?.singleOrNull() ?: return false
+    return sha256(MessageDigest.getInstance("SHA-256").digest(signer.toByteArray())) == SIGNER
   }
 
   /** Called whenever the app comes to the front. */
@@ -229,20 +262,34 @@ internal object Updater {
     if (!isSupported(context)) return
     if (!restored) {
       restored = true
-      _automatic.value = prefs.getBoolean(AUTOMATIC, true)
-      val found =
-          prefs.getString(FOUND, null)?.let {
-            runCatching { json.decodeFromString<Release>(it) }.getOrNull()
-          }
-      if (found != null && isNewer(found.version, BuildConfig.VERSION_NAME))
-          _state.value = UpdateState.Available(found)
+      restore()
     }
+    // Keep a failure readable, and never disturb an install.
+    val state = _state.value
+    val idle =
+        state is UpdateState.Idle || state is UpdateState.UpToDate || state is UpdateState.Available
     if (
-        _automatic.value &&
-            isCheckDue(System.currentTimeMillis(), prefs.getLong(CHECKED_AT, 0)) &&
-            job?.isActive != true
+        idle &&
+            _automatic.value &&
+            checking?.isActive != true &&
+            isCheckDue(System.currentTimeMillis(), prefs.getLong(CHECKED_AT, 0))
     )
         check(quiet = true)
+  }
+
+  private fun restore() {
+    _automatic.value = prefs.getBoolean(AUTOMATIC, true)
+    // An install that was still pending when Android ended the process. Opening the app closed
+    // Android's prompt.
+    prefs.getInt(SESSION, -1).takeIf { it != -1 }?.let(::abandon)
+    if (prefs.getBoolean(RECONNECT, false)) app.applicationScope.launch { restoreTunnel() }
+    if (_state.value !is UpdateState.Idle) return
+    val found =
+        prefs.getString(FOUND, null)?.let {
+          runCatching { json.decodeFromString<Release>(it) }.getOrNull()
+        }
+    if (found != null && isNewer(found.version, BuildConfig.VERSION_NAME))
+        _state.value = UpdateState.Available(found)
   }
 
   fun setAutomatic(enabled: Boolean) {
@@ -250,118 +297,163 @@ internal object Updater {
     _automatic.value = enabled
   }
 
-  /** A [quiet] check reports only a new version. */
+  /** A [quiet] check reports only a new version. A manual one replaces it. */
   @Synchronized
   fun check(quiet: Boolean = false) {
-    if (job?.isActive == true) return
+    if (installing?.isActive == true || _state.value is UpdateState.Installing) return
+    checking?.cancel()
     val before = _state.value
     if (!quiet) _state.value = UpdateState.Checking
-    job =
+    // Count failed attempts too, or every return to the app would try again.
+    prefs.edit { putLong(CHECKED_AT, System.currentTimeMillis()) }
+    checking =
         app.applicationScope.launch(Dispatchers.IO) {
-          _state.value =
+          val next =
               try {
-                val release =
-                    fetchLatest()?.takeIf { isNewer(it.version, BuildConfig.VERSION_NAME) }
-                prefs.edit {
-                  putLong(CHECKED_AT, System.currentTimeMillis())
-                  putString(FOUND, release?.let { json.encodeToString(it) })
-                }
+                val latest = fetchLatest()
+                val newer = latest.version?.let { isNewer(it, BuildConfig.VERSION_NAME) } == true
+                if (!newer || latest.release != null)
+                    prefs.edit {
+                      putString(FOUND, latest.release.takeIf { newer }?.let(json::encodeToString))
+                    }
                 when {
-                  release != null -> UpdateState.Available(release)
-                  quiet -> UpdateState.Idle
+                  newer && latest.release != null -> UpdateState.Available(latest.release)
+                  quiet -> if (newer) before else UpdateState.Idle
+                  // Published a moment ago, with the APK still uploading.
+                  newer -> UpdateState.Failed(null, R.string.update_failed_incomplete)
                   else -> UpdateState.UpToDate
                 }
-              } catch (e: CancellationException) {
-                throw e
               } catch (e: Exception) {
                 TSLog.w(TAG, "Update check failed: ${e.javaClass.simpleName}")
                 if (quiet) before
                 else UpdateState.Failed(before.release, R.string.update_failed_network)
               }
+          publish(next)
         }
+  }
+
+  // A cancelled job can still be finishing a blocked read. It must not report over its successor.
+  private suspend fun publish(state: UpdateState) {
+    val context = currentCoroutineContext()
+    synchronized(this) { if (context.isActive) _state.value = state }
   }
 
   @Synchronized
   fun install() {
-    if (job?.isActive == true) return
+    if (installing?.isActive == true) return
     val release = _state.value.release ?: return
+    checking?.cancel()
     _state.value = UpdateState.Downloading(release, 0)
-    job =
+    installing =
         app.applicationScope.launch(Dispatchers.IO) {
-          val installer = app.packageManager.packageInstaller
           var session = -1
           try {
             // Space reserved by a download that died with an earlier process.
-            for (old in installer.mySessions) installer.abandonSession(old.sessionId)
-            val params =
-                PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-            params.setAppPackageName(app.packageName)
-            params.setSize(release.size)
-            params.setInstallReason(PackageManager.INSTALL_REASON_USER)
-            session = installer.createSession(params)
+            for (old in installer.mySessions) abandon(old.sessionId)
+            session = createSession(release)
             installer.openSession(session).use { target ->
               download(release, target)
               // Installing can turn the VPN off. Never do that behind the user's back.
               resumed.first { it }
               releaseExitNode()
-              _state.value = UpdateState.Installing(release)
+              publish(UpdateState.Installing(release))
+              currentCoroutineContext().ensureActive()
+              prefs.edit { putInt(SESSION, session) }
               target.commit(statusSender(session))
             }
           } catch (e: Exception) {
-            if (session != -1) runCatching { installer.abandonSession(session) }
-            restoreTunnel()
-            if (e is CancellationException) {
-              _state.value = UpdateState.Available(release)
-              throw e
-            }
-            TSLog.w(TAG, "Update failed: ${e.javaClass.simpleName}")
-            _state.value = UpdateState.Failed(release, failureMessage(e))
+            if (session != -1) abandon(session)
+            // cancel() already reported the state.
+            publish(UpdateState.Failed(release, failureMessage(e)))
+            if (e !is CancellationException)
+                TSLog.w(TAG, "Update failed: ${e.javaClass.simpleName}")
+            withContext(NonCancellable) { restoreTunnel() }
           }
         }
   }
 
+  /** Stops a download, or withdraws an install that Android is still asking about. */
   @Synchronized
   fun cancel() {
-    if (_state.value is UpdateState.Downloading) job?.cancel()
+    val release = _state.value.release ?: return
+    val wasInstalling = _state.value is UpdateState.Installing
+    val downloading = installing?.isActive == true
+    if (!wasInstalling && !downloading) return
+    installing?.cancel()
+    _state.value = UpdateState.Available(release)
+    confirmation.value = null
+    val open = connection
+    app.applicationScope.launch(Dispatchers.IO) {
+      // Ends a read that is waiting for a stalled server.
+      open?.disconnect()
+      if (!downloading) {
+        prefs.getInt(SESSION, -1).takeIf { it != -1 }?.let(::abandon)
+        restoreTunnel()
+      }
+    }
+  }
+
+  private fun createSession(release: Release): Int {
+    val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+    params.setAppPackageName(app.packageName)
+    params.setSize(release.size)
+    params.setInstallReason(PackageManager.INSTALL_REASON_USER)
+    // Android can skip its confirmation when an app updates itself.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+    return reservingSpace { installer.createSession(params) }
+  }
+
+  // Android reserves the space up front, and reports a full disk only as a plain IOException.
+  private inline fun <T> reservingSpace(block: () -> T): T =
+      try {
+        block()
+      } catch (e: IOException) {
+        throw StorageException(e)
+      }
+
+  private fun abandon(session: Int) {
+    if (prefs.getInt(SESSION, -1) == session) prefs.edit { remove(SESSION) }
+    runCatching { installer.abandonSession(session) }
   }
 
   private fun failureMessage(e: Exception): Int =
-      when {
-        e is ChecksumException -> R.string.update_failed_checksum
-        isOutOfSpace(e) -> R.string.update_failed_storage
-        else -> R.string.update_failed_network
+      when (e) {
+        is ChecksumException -> R.string.update_failed_checksum
+        is StorageException -> R.string.update_failed_storage
+        is ExitNodeException -> R.string.update_failed_exit
+        is IOException -> R.string.update_failed_network
+        else -> R.string.update_failed_install
       }
-
-  private fun isOutOfSpace(e: Throwable): Boolean =
-      generateSequence(e) { it.cause }
-          .any {
-            (it as? android.system.ErrnoException)?.errno == android.system.OsConstants.ENOSPC
-          }
 
   private suspend fun download(release: Release, target: PackageInstaller.Session) {
     val context = currentCoroutineContext()
     val connection = open(URL(release.url))
     try {
       connection.inputStream.use { input ->
-        target.openWrite("waymesh.apk", 0, release.size).use { output ->
-          var shown = 0L
-          copyVerified(input, output, release.size, release.sha256) { bytes ->
-            context.ensureActive()
-            // One percent at a time is enough for a progress bar.
-            if (bytes - shown >= release.size / 100 || bytes == release.size) {
-              shown = bytes
-              _state.value = UpdateState.Downloading(release, bytes)
+        reservingSpace { target.openWrite("waymesh.apk", 0, release.size) }
+            .use { output ->
+              var shown = 0L
+              copyVerified(input, output, release.size, release.sha256) { bytes ->
+                context.ensureActive()
+                // One percent at a time is enough for a progress bar.
+                if (bytes - shown >= release.size / 100 || bytes == release.size) {
+                  shown = bytes
+                  synchronized(this) {
+                    if (context.isActive) _state.value = UpdateState.Downloading(release, bytes)
+                  }
+                }
+              }
+              target.fsync(output)
             }
-          }
-          target.fsync(output)
-        }
       }
     } finally {
+      this.connection = null
       connection.disconnect()
     }
   }
 
-  private fun fetchLatest(): Release? {
+  private fun fetchLatest(): Latest {
     val connection = open(URL("https://api.github.com/repos/$REPOSITORY/releases/latest"))
     try {
       val body = ByteArrayOutputStream()
@@ -374,7 +466,7 @@ internal object Updater {
           if (body.size() > 1024 * 1024) throw IOException("Unexpected response size")
         }
       }
-      return parseRelease(body.toString("UTF-8"))
+      return parseLatest(body.toString("UTF-8"))
     } finally {
       connection.disconnect()
     }
@@ -385,6 +477,7 @@ internal object Updater {
     repeat(5) {
       if (!isTrustedUrl(url)) throw IOException("Untrusted address")
       val connection = url.openConnection() as HttpURLConnection
+      this.connection = connection
       connection.instanceFollowRedirects = false
       connection.connectTimeout = 15_000
       connection.readTimeout = 30_000
@@ -411,25 +504,31 @@ internal object Updater {
     throw IOException("Too many redirects")
   }
 
-  // Android can cut an app off from the network when it is replaced while its VPN carries all
-  // traffic, until the phone restarts. Disconnect first. The VPN returns after the update.
+  // Android 10 and later can cut an app off from the network when it is replaced while its VPN
+  // carries all traffic, until the phone restarts. Disconnect first. The VPN returns after the
+  // update.
   private suspend fun releaseExitNode() {
-    val active = app.getAppScopedViewModel().vpnActive
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    val active = app.getAppScopedViewModel().vpnActive
     if (!active.value || Notifier.prefs.value?.activeExitNodeID == null) return
-    reconnect = true
+    prefs.edit(commit = true) { putBoolean(RECONNECT, true) }
     app.startService(
         Intent(app, IPNService::class.java).setAction(IPNService.ACTION_STOP_FOR_UPDATE),
     )
-    withTimeoutOrNull(5_000) { active.first { !it } }
+    // An always-on VPN refuses to stop.
+    withTimeoutOrNull(5_000) { active.first { !it } } ?: throw ExitNodeException()
     // Android removes the VPN's network rules shortly after the tunnel closes.
     delay(1_500)
   }
 
-  private fun restoreTunnel() {
-    if (!reconnect) return
-    reconnect = false
-    if (!app.getAppScopedViewModel().vpnActive.value) app.startVPN()
+  private suspend fun restoreTunnel() {
+    if (!prefs.getBoolean(RECONNECT, false)) return
+    prefs.edit { remove(RECONNECT) }
+    // The stop may still be under way. If the VPN stays on, the user already reconnected.
+    val stopped =
+        withTimeoutOrNull(5_000) { app.getAppScopedViewModel().vpnActive.first { !it } } != null
+    // Respects a manual stop, a pause and another VPN.
+    if (stopped) Everyday.reconnectAfterUpdate(app, wasActive = true)
   }
 
   private fun statusSender(session: Int) =
@@ -444,17 +543,20 @@ internal object Updater {
           )
           .intentSender
 
-  internal fun onInstallStatus(status: Int, confirm: Intent?) {
-    val release = _state.value.release
+  @Synchronized
+  internal fun onInstallStatus(session: Int, status: Int, confirm: Intent?) {
+    // An abandoned session still reports that it ended.
+    if (session != prefs.getInt(SESSION, -1)) return
     if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
       confirmation.value = confirm
       return
     }
+    prefs.edit { remove(SESSION) }
     confirmation.value = null
     // On success Android has already replaced this process.
     if (status == PackageInstaller.STATUS_SUCCESS) return
     TSLog.w(TAG, "Android did not install the update: $status")
-    restoreTunnel()
+    val release = _state.value.release
     _state.value =
         when (status) {
           PackageInstaller.STATUS_FAILURE_ABORTED ->
@@ -463,6 +565,7 @@ internal object Updater {
               UpdateState.Failed(release, R.string.update_failed_storage)
           else -> UpdateState.Failed(release, R.string.update_failed_install)
         }
+    app.applicationScope.launch { restoreTunnel() }
   }
 }
 
@@ -472,6 +575,7 @@ class UpdateReceiver : BroadcastReceiver() {
     val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, Int.MIN_VALUE)
     if (status == Int.MIN_VALUE) return
     Updater.onInstallStatus(
+        intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1),
         status,
         IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java),
     )

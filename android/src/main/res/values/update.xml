@@ -5,7 +5,7 @@
     <string name="update_latest">Waymesh %1$s is the latest version.</string>
     <string name="update_available">Waymesh %1$s is available</string>
     <string name="update_available_short">%1$s available</string>
-    <string name="update_detail">%1$s from GitHub. Waymesh closes and the VPN disconnects briefly while Android installs it.</string>
+    <string name="update_detail">%1$s from GitHub. Waymesh closes and the VPN disconnects briefly during the update.</string>
     <string name="update_allow">Allow in Android settings</string>
     <string name="update_allow_detail">Android needs your permission before Waymesh can install its own updates.</string>
     <string name="update_install">Download and install</string>
@@ -20,5 +20,7 @@
     <string name="update_failed_network">Couldn’t reach GitHub. Check your connection and try again.</string>
     <string name="update_failed_checksum">The download didn’t match the published release, so Waymesh deleted it.</string>
     <string name="update_failed_storage">There isn’t enough free storage for this update.</string>
+    <string name="update_failed_exit">Turn off your exit node, then try again. With it on, Android can cut Waymesh off from the network after an update.</string>
+    <string name="update_failed_incomplete">A new version is out, but its download isn’t ready yet. Try again later.</string>
     <string name="update_failed_install">Android didn’t install the update. You can also download it from GitHub.</string>
 </resources>
