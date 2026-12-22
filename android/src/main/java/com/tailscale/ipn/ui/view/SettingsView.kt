@@ -50,6 +50,8 @@ import com.tailscale.ipn.ui.viewModel.MainViewModel
 import com.tailscale.ipn.ui.viewModel.SettingsNav
 import com.tailscale.ipn.ui.viewModel.SettingsViewModel
 import com.tailscale.ipn.ui.viewModel.SettingsViewModelFactory
+import com.tailscale.ipn.update.Updater
+import com.tailscale.ipn.update.release
 import kotlin.Boolean
 
 @Composable
@@ -85,6 +87,8 @@ fun SettingsView(
   val showTailnetLock by MDMSettings.manageTailnetLock.flow.collectAsStateWithLifecycle()
   val useTailscaleSubnets by MDMSettings.useTailscaleSubnets.flow.collectAsStateWithLifecycle()
 
+  val update by Updater.state.collectAsStateWithLifecycle()
+
   var showDisableLoggingDialog by remember { mutableStateOf(false) }
 
   SettingsScreen(
@@ -115,6 +119,11 @@ fun SettingsView(
               isMDMConfigured = MDMSettings.isMDMConfigured,
               isDebugBuild = BuildConfig.DEBUG,
               appVersion = AppVersion.Short(),
+              showUpdates = remember { Updater.isSupported(context) },
+              update =
+                  update.release?.let {
+                    stringResource(R.string.update_available_short, it.version)
+                  },
           ),
       nav = settingsNav,
       isTv = isAndroidTV(),
@@ -175,6 +184,8 @@ private data class SettingsUIState(
     val isMDMConfigured: Boolean,
     val isDebugBuild: Boolean,
     val appVersion: String,
+    val showUpdates: Boolean = false,
+    val update: String? = null,
 )
 
 @Composable
@@ -277,6 +288,8 @@ private fun SettingsScreen(
                 nav.onNavigateToAbout,
                 state.appVersion,
             )
+            if (state.showUpdates)
+                WaymeshLink(R.drawable.wm_update, R.string.update_title, nav.updates, state.update)
             ListItemSwitch(
                 R.string.client_remote_logging_enabled,
                 subtitle =
@@ -380,6 +393,10 @@ private fun SettingsScreen(
               subtitle = "${stringResource(id = R.string.version)} ${state.appVersion}",
               onClick = nav.onNavigateToAbout,
           )
+          if (state.showUpdates) {
+            Lists.ItemDivider()
+            ListItemText(R.string.update_title, subtitle = state.update, onClick = nav.updates)
+          }
 
           if (state.isDebugBuild) {
             Lists.SectionDivider()
@@ -421,6 +438,7 @@ private fun SettingsPreview() {
                 exits = {},
                 onNavigateToBugReport = {},
                 onNavigateToAbout = {},
+                updates = {},
                 onNavigateToDNSSettings = {},
                 onNavigateToSplitTunneling = {},
                 onNavigateToTailnetLock = {},

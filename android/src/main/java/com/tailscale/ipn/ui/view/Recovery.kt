@@ -36,6 +36,15 @@ private fun StepStatus(step: RecoveryStep, message: String) {
         RecoveryStep.REVIEW -> R.drawable.warning_rounded to colors.error
         else -> R.drawable.info to colors.onSurfaceVariant
       }
+  StatusRow(icon, message, tint)
+}
+
+@Composable
+internal fun StatusRow(
+    icon: Int,
+    message: String,
+    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
   Row(
       Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
       horizontalArrangement = Arrangement.spacedBy(12.dp),

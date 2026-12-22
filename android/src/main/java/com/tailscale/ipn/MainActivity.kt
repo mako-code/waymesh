@@ -106,6 +106,7 @@ import com.tailscale.ipn.ui.navigation.SubnetRoutingRoute
 import com.tailscale.ipn.ui.navigation.TaildropDirRoute
 import com.tailscale.ipn.ui.navigation.TailnetLockRoute
 import com.tailscale.ipn.ui.navigation.TransferRoute
+import com.tailscale.ipn.ui.navigation.UpdateRoute
 import com.tailscale.ipn.ui.navigation.UserSwitcherRoute
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.theme.AppTheme
@@ -143,6 +144,7 @@ import com.tailscale.ipn.ui.view.SubnetRoutingView
 import com.tailscale.ipn.ui.view.TaildropDirView
 import com.tailscale.ipn.ui.view.TaildropDirectoryPickerPrompt
 import com.tailscale.ipn.ui.view.TailnetLockSetupView
+import com.tailscale.ipn.ui.view.UpdateView
 import com.tailscale.ipn.ui.view.UserSwitcherView
 import com.tailscale.ipn.ui.view.pickTaildropDir
 import com.tailscale.ipn.ui.view.rememberLaunchFailure
@@ -156,12 +158,14 @@ import com.tailscale.ipn.ui.viewModel.MainViewModelFactory
 import com.tailscale.ipn.ui.viewModel.PermissionsViewModel
 import com.tailscale.ipn.ui.viewModel.SettingsNav
 import com.tailscale.ipn.ui.viewModel.UserSwitcherNav
+import com.tailscale.ipn.update.Updater
 import com.tailscale.ipn.util.ShareFileHelper
 import com.tailscale.ipn.util.TSLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -463,6 +467,7 @@ class MainActivity : ComponentActivity() {
                       exits = { openPage(ExitNodesRoute) },
                       onNavigateToBugReport = { openPage(BugReportRoute) },
                       onNavigateToAbout = { openPage(AboutRoute) },
+                      updates = { openPage(UpdateRoute) },
                       onNavigateToDNSSettings = { openPage(DNSSettingsRoute) },
                       onNavigateToSplitTunneling = { openPage(SplitTunnelingRoute) },
                       onNavigateToTailnetLock = { openPage(TailnetLockRoute) },
@@ -647,6 +652,7 @@ class MainActivity : ComponentActivity() {
                 )
               }
               composable<AboutRoute> { AboutView(backTo<SettingsRoute>()) }
+              composable<UpdateRoute> { UpdateView(backTo<SettingsRoute>()) }
               composable<MDMSettingsRoute> { MDMSettingsDebugView(backTo<SettingsRoute>()) }
               composable<ManagedByRoute> { ManagedByView(backTo<SettingsRoute>()) }
               composable<UserSwitcherRoute> { entry ->
@@ -715,6 +721,15 @@ class MainActivity : ComponentActivity() {
   }
 
   init {
+    lifecycleScope.launch {
+      // Android ignores a screen opened from the background, so wait until the app is in front.
+      repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        Updater.confirmation.filterNotNull().collect { confirm ->
+          Updater.confirmation.value = null
+          startActivity(confirm)
+        }
+      }
+    }
     lifecycleScope.launch {
       if (useQRCodeLogin()) {
         // The QR view also reads this URL while the dialog is visible.
@@ -869,9 +884,16 @@ class MainActivity : ComponentActivity() {
     }
     // Consent can be revoked while this process is cached, even with no service running.
     appViewModel.setVpnPrepared(hasVpnConsent())
+    Updater.resumed.value = true
+    Updater.onOpen(this)
     val restrictionsManager =
         this.getSystemService(Context.RESTRICTIONS_SERVICE) as RestrictionsManager
     lifecycleScope.launch(Dispatchers.IO) { MDMSettings.update(App.get(), restrictionsManager) }
+  }
+
+  override fun onPause() {
+    Updater.resumed.value = false
+    super.onPause()
   }
 
   private fun openApplicationSettings() {

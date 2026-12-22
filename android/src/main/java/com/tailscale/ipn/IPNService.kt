@@ -111,6 +111,21 @@ open class IPNService : VpnService(), libtailscale.IPNService {
                 .show()
         START_STICKY
       }
+      ACTION_STOP_FOR_UPDATE -> {
+        if (
+            app.getAppScopedViewModel().vpnActive.value &&
+                Build.VERSION.SDK_INT >= 29 &&
+                !isAlwaysOn &&
+                !isLockdownEnabled
+        ) {
+          Everyday.cancelPendingConnection()
+          app.setWantRunning(false)
+          close()
+          // The stop is not the user's. Reconnect after the update.
+          app.tunnelWasActive = true
+        } else if (!tunnelRequested && loginTimeout == null) stopSelfResult(startId)
+        if (tunnelRequested) START_STICKY else START_NOT_STICKY
+      }
       ACTION_STOP_VPN -> {
         Everyday.holdAutomation(true)
         app.setWantRunning(false)
@@ -435,6 +450,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
     const val AUTO_DEADLINE = "automaticDeadline"
     const val ACTION_START_VPN = "app.waymesh.android.START_VPN"
     const val ACTION_STOP_AT_PLACE = "app.waymesh.android.STOP_AT_PLACE"
+    const val ACTION_STOP_FOR_UPDATE = "app.waymesh.android.STOP_FOR_UPDATE"
     const val ACTION_STOP_VPN = "app.waymesh.android.STOP_VPN"
     const val ACTION_RESTART_VPN = "app.waymesh.android.RESTART_VPN"
     const val ACTION_START_FOREGROUND_ONLY = "app.waymesh.android.START_FOREGROUND_ONLY"

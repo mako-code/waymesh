@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_title">Updates</string>
+    <string name="update_installed">Waymesh %1$s is installed.</string>
+    <string name="update_latest">Waymesh %1$s is the latest version.</string>
+    <string name="update_available">Waymesh %1$s is available</string>
+    <string name="update_available_short">%1$s available</string>
+    <string name="update_detail">%1$s from GitHub. Waymesh closes and the VPN disconnects briefly while Android installs it.</string>
+    <string name="update_allow">Allow in Android settings</string>
+    <string name="update_allow_detail">Android needs your permission before Waymesh can install its own updates.</string>
+    <string name="update_install">Download and install</string>
+    <string name="update_notes">What’s new</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_downloading">Downloading Waymesh %1$s…</string>
+    <string name="update_confirm">Confirm the update when Android asks.</string>
+    <string name="update_automatic">Check automatically</string>
+    <string name="update_automatic_detail">Asks GitHub for a new version when you open Waymesh, at most once a day.</string>
+    <string name="update_settings_badge">Settings, update available</string>
+    <string name="update_failed_network">Couldn’t reach GitHub. Check your connection and try again.</string>
+    <string name="update_failed_checksum">The download didn’t match the published release, so Waymesh deleted it.</string>
+    <string name="update_failed_storage">There isn’t enough free storage for this update.</string>
+    <string name="update_failed_install">Android didn’t install the update. You can also download it from GitHub.</string>
+</resources>

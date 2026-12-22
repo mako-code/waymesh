@@ -51,6 +51,8 @@ import com.tailscale.ipn.ui.viewModel.LOGIN_HOST
 import com.tailscale.ipn.ui.viewModel.LoginStatus
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 import com.tailscale.ipn.ui.viewModel.browse
+import com.tailscale.ipn.update.Updater
+import com.tailscale.ipn.update.release
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -71,7 +73,16 @@ internal fun WaymeshHeader(user: IpnLocal.LoginProfile?, nav: MainViewNavigation
           )
         }
     IconButton(onClick = nav.onNavigateToSettings) {
-      Icon(Icons.Outlined.Settings, stringResource(R.string.settings_title))
+      val update by Updater.state.collectAsStateWithLifecycle()
+      val available = update.release != null
+      BadgedBox({ if (available) Badge() }) {
+        Icon(
+            Icons.Outlined.Settings,
+            stringResource(
+                if (available) R.string.update_settings_badge else R.string.settings_title,
+            ),
+        )
+      }
     }
     val accountLabel = stringResource(R.string.wm_accounts)
     if (user != null && !user.isEmpty()) {
