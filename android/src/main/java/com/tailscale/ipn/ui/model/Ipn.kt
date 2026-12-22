@@ -101,6 +101,11 @@ class Ipn {
       get() {
         return if (ExitNodeID.isNullOrEmpty()) null else ExitNodeID
       }
+
+    // The engine stores this placeholder (ipn.UnresolvedExitNodeID) and blocks traffic until it
+    // can pick a node by itself.
+    val waitingForExitNode: Boolean
+      get() = ExitNodeID == "auto:any"
   }
 
   @Serializable
@@ -224,6 +229,11 @@ class Ipn {
       f.inlineShare = inlineShare
       return f
     }
+
+    // The backend puts the name into the peer's URL as it is, so it only handles escaped names.
+    fun withEscapedName() = copy(Name = Uri.encode(Name))
+
+    fun withUnescapedName() = copy(Name = Uri.decode(Name))
   }
 
   @Serializable data class FileTarget(var Node: Tailcfg.Node, var PeerAPIURL: String)

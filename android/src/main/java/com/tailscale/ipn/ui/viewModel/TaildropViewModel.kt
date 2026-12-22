@@ -13,10 +13,12 @@ import com.tailscale.ipn.ui.view.ErrorDialogType
 import kotlin.collections.filter
 import kotlin.collections.orEmpty
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class TaildropViewModelFactory(
@@ -44,8 +46,17 @@ class TaildropViewModel(
     FAILED,
   }
 
-  // The overall VPN state
-  val state = dataSource.state
+  // The backend can be running without a tunnel, and then no peer is reachable.
+  private fun canSend(state: Ipn.State, vpnActive: Boolean) =
+      state == Ipn.State.Running && vpnActive
+
+  val ready: StateFlow<Boolean> =
+      combine(dataSource.state, dataSource.vpnActive, ::canSend)
+          .stateIn(
+              viewModelScope,
+              SharingStarted.Eagerly,
+              canSend(dataSource.state.value, dataSource.vpnActive.value),
+          )
 
   // The backend status drops the content URI. Keep only this share's
   // originals, keyed by attempt ID (two documents can have the same name).
@@ -54,9 +65,9 @@ class TaildropViewModel(
   private val _transfers = MutableStateFlow<List<Ipn.OutgoingFile>>(emptyList())
   val transfers: StateFlow<List<Ipn.OutgoingFile>> = _transfers
 
-  // The total size of all pending files.
-  val totalSize: Long
-    get() = requestedTransfers.value.sumOf { it.DeclaredSize }
+  // The total size of all pending files, or null if any of them has an unknown size.
+  val totalSize: Long?
+    get() = totalSize(requestedTransfers.value)
 
   // Recently shared-to devices (capped at 3) and everything else.
   private val _recentPeers = MutableStateFlow<List<Tailcfg.Node>>(emptyList())
@@ -81,9 +92,9 @@ class TaildropViewModel(
   // The host collects only while visible. A peer list change or an explicit retry
   // triggers discovery, never an idle timer. Cancellation invalidates old results.
   suspend fun discover() {
-    combine(state, dataSource.peerChanges, retry) { state, _, _ -> state }
-        .collectLatest { state ->
-          if (state != Ipn.State.Running) {
+    combine(ready, dataSource.peerChanges, retry) { ready, _, _ -> ready }
+        .collectLatest { ready ->
+          if (!ready) {
             loaded = false
             _recentPeers.value = emptyList()
             _otherPeers.value = emptyList()
@@ -130,9 +141,12 @@ class TaildropViewModel(
     }
   }
 
-  // Calculates the overall progress for a set of outgoing files
-  private fun progress(transfers: List<Ipn.OutgoingFile>): Double {
-    val total = transfers.sumOf { it.DeclaredSize }.toDouble()
+  private fun totalSize(files: List<Ipn.OutgoingFile>): Long? =
+      if (files.any { it.DeclaredSize < 0 }) null else files.sumOf { it.DeclaredSize }
+
+  // Calculates the overall progress for a set of outgoing files, or null if it is unknown
+  private fun progress(transfers: List<Ipn.OutgoingFile>): Double? {
+    val total = totalSize(transfers)?.toDouble() ?: return null
     val sent = transfers.sumOf { it.Sent }.toDouble()
     if (total < 0.1) return 0.0
     return (sent / total).coerceIn(0.0, 1.0)
@@ -199,6 +213,10 @@ class TaildropViewModel(
 
   fun retryFile(node: Tailcfg.Node, id: String, replacement: android.net.Uri? = null) {
     val old = requests.value[id] ?: return
+    if (node.Online != true) {
+      _showDialog.value = ErrorDialogType.SHARE_DEVICE_NOT_CONNECTED
+      return
+    }
     val current =
         transferRows(
             requests.value,
@@ -206,8 +224,7 @@ class TaildropViewModel(
             rejected.value,
         )
     if (
-        node.Online != true ||
-            state.value != Ipn.State.Running ||
+        !ready.value ||
             current.none {
               it.ID == id && it.PeerID == node.StableID && it.Finished && !it.Succeeded
             }
@@ -244,7 +261,7 @@ class TaildropViewModel(
 
   data class PeerTransferStatus(
       val state: TransferState,
-      val progress: Double,
+      val progress: Double?,
   )
 
   fun transferStatusForPeer(files: List<Ipn.OutgoingFile>): PeerTransferStatus? {

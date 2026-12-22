@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,14 +62,14 @@ internal fun WaymeshLogo(modifier: Modifier) {
 }
 
 @Composable
-internal fun WaymeshProgress(modifier: Modifier) {
+internal fun WaymeshProgress(modifier: Modifier, animate: Boolean = true) {
   val colors = MaterialTheme.colorScheme
   Box(
       modifier.progressSemantics().background(colors.surface, CircleShape),
       contentAlignment = Alignment.Center,
   ) {
     WaymeshLogo(Modifier.fillMaxSize(.64f))
-    if (motionEnabled()) {
+    if (animate && motionEnabled()) {
       CircularProgressIndicator(Modifier.fillMaxSize(), color = colors.primary, strokeWidth = 2.dp)
     }
   }
@@ -323,14 +325,15 @@ fun DeviceGlobe(
                 onDevice(node)
               },
               modifier =
-                  Modifier.graphicsLayer {
-                    val p = arrive.value.stage(.36f + i * .077f, .36f)
-                    val focus = if (strong) (phase.value * 10).coerceAtMost(1f) else 1f
-                    alpha = p
-                    translationY = (1 - p) * 9.dp.toPx()
-                    scaleX = popScale(focus)
-                    scaleY = scaleX
-                  },
+                  Modifier.semantics { this.selected = picked }
+                      .graphicsLayer {
+                        val p = arrive.value.stage(.36f + i * .077f, .36f)
+                        val focus = if (strong) (phase.value * 10).coerceAtMost(1f) else 1f
+                        alpha = p
+                        translationY = (1 - p) * 9.dp.toPx()
+                        scaleX = popScale(focus)
+                        scaleY = scaleX
+                      },
               shape = CircleShape,
               color =
                   when {

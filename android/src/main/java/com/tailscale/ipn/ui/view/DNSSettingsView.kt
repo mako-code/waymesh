@@ -11,6 +11,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -42,6 +43,7 @@ fun DNSSettingsView(
 ) {
   val reportFailure = rememberWriteFailure()
   val actionScope = rememberCoroutineScope()
+  LaunchedEffect(dnsSettingsViewModel) { dnsSettingsViewModel.retryFailedFetch() }
   val screenState by dnsSettingsViewModel.uiState.collectAsStateWithLifecycle()
 
   val dnsConfig =

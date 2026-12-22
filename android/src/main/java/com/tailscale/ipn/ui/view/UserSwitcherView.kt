@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -39,6 +40,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.R
+import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.Links
 import com.tailscale.ipn.ui.components.DropdownMenuItem
 import com.tailscale.ipn.ui.components.Header
@@ -69,10 +71,12 @@ fun UserSwitcherView(
 
   val users by userSwitcherViewModel.loginProfiles.collectAsStateWithLifecycle()
   val currentUser by userSwitcherViewModel.loggedInUser.collectAsStateWithLifecycle()
+  val currentProfileId by userSwitcherViewModel.currentProfileId.collectAsStateWithLifecycle()
   val netmapState by userSwitcherViewModel.netmap.collectAsStateWithLifecycle()
   val showErrorDialog by userSwitcherViewModel.errorDialog.collectAsStateWithLifecycle()
 
   var showDeleteDialog by remember { mutableStateOf(false) }
+  var removeId by rememberSaveable { mutableStateOf<String?>(null) }
   val capabilityIsOwner = "https://tailscale.com/cap/is-owner"
   val isOwner = netmapState?.hasCap(capabilityIsOwner) == true
 
@@ -94,6 +98,7 @@ fun UserSwitcherView(
               users = users.orEmpty(),
               currentUser = currentUser,
               nextUserId = nextUserId,
+              canRemove = !MDMSettings.isMDMConfigured && currentProfileId != null,
           ),
       toggleHeaderMenu = { menuExpanded = it },
       switchProfile = { profile ->
@@ -121,6 +126,7 @@ fun UserSwitcherView(
       },
       login = { userSwitcherViewModel.login() },
       showDeleteDialog = { showDeleteDialog = true },
+      removeProfile = { removeId = it.ID },
       nav = userSwitcherNav,
       isTv = AndroidTVUtil.isAndroidTV(),
   )
@@ -129,6 +135,38 @@ fun UserSwitcherView(
   showErrorDialog?.let {
     ErrorDialog(type = it, action = { userSwitcherViewModel.clearErrorDialog() })
   }
+
+  // Removing the current account would disconnect it, so close if it becomes current.
+  users
+      ?.find { it.ID == removeId && currentProfileId != null && it.ID != currentProfileId }
+      ?.let { profile ->
+        AlertDialog(
+            onDismissRequest = { removeId = null },
+            title = { Text(stringResource(R.string.remove_account_title)) },
+            text = { Text(stringResource(R.string.remove_account_confirm, accountName(profile))) },
+            confirmButton = {
+              TextButton(
+                  onClick = {
+                    removeId = null
+                    userSwitcherViewModel.deleteProfile(profile) { result ->
+                      if (result.isFailure)
+                          userSwitcherViewModel.showErrorDialog(
+                              ErrorDialogType.REMOVE_ACCOUNT_FAILED,
+                          )
+                    }
+                  },
+              ) {
+                Text(
+                    stringResource(R.string.remove_account),
+                    color = MaterialTheme.colorScheme.error,
+                )
+              }
+            },
+            dismissButton = {
+              TextButton(onClick = { removeId = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+      }
 
   if (showDeleteDialog) {
     AlertDialog(
@@ -212,6 +250,7 @@ private data class UserSwitcherUIState(
     val users: List<IpnLocal.LoginProfile>,
     val currentUser: IpnLocal.LoginProfile?,
     val nextUserId: String?,
+    val canRemove: Boolean,
 )
 
 @Composable
@@ -223,6 +262,7 @@ private fun UserSwitcherScreen(
     logout: () -> Unit,
     login: () -> Unit,
     showDeleteDialog: () -> Unit,
+    removeProfile: (IpnLocal.LoginProfile) -> Unit,
     nav: UserSwitcherNav,
     isTv: Boolean,
 ) {
@@ -278,14 +318,15 @@ private fun UserSwitcherScreen(
                   if (user.ID == state.currentUser?.ID) {
                     UserView(profile = user, isTv = isTv, actionState = UserActionState.CURRENT)
                   } else {
-                    val state =
+                    val actionState =
                         if (user.ID == state.nextUserId) UserActionState.SWITCHING
                         else UserActionState.NONE
                     UserView(
                         profile = user,
                         isTv = isTv,
-                        actionState = state,
+                        actionState = actionState,
                         onClick = { switchProfile(user) },
+                        onRemove = if (state.canRemove) ({ removeProfile(user) }) else null,
                     )
                   }
                 }
@@ -373,6 +414,7 @@ private fun UserSwitcherViewPreview() {
                 users = listOf(user1, user2),
                 currentUser = user1,
                 nextUserId = "1",
+                canRemove = true,
             ),
         toggleHeaderMenu = {},
         switchProfile = {},
@@ -380,6 +422,7 @@ private fun UserSwitcherViewPreview() {
         logout = {},
         login = {},
         showDeleteDialog = {},
+        removeProfile = {},
         nav =
             UserSwitcherNav(
                 backToSettings = {},

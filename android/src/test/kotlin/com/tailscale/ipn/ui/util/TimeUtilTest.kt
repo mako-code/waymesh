@@ -112,6 +112,12 @@ class TimeUtilTest {
   }
 
   @Test
+  fun durationWithoutUnitIsInvalidExceptZero() {
+    for (input in listOf("", " ", "24", "1h30")) assertNull(input, TimeUtil.duration(input))
+    assertEquals(Duration.ZERO, TimeUtil.duration("0"))
+  }
+
+  @Test
   fun testIgnoreFractionalSeconds() {
     val input = "10.9s"
     val expectedSeconds = 10

@@ -112,7 +112,7 @@ The script reports additional frames, frames Android marked janky, cumulative pr
 
 - `make docker-shell` provides the containerized toolchain. Docker helper targets retain a local Android directory across runs.
 - `nix develop` provides the Nix toolchain with an SDK under `./android-sdk`. Install the SDK components before the first build.
-- `make android-smoke-test` and `make android-integration-test` run the Docker emulator suites. The CI smoke workflow builds a minified x86-64 APK from the checkout with a disposable key. Use a disposable emulator for these suites because they reset the app. The current [verification report](verification.md) distinguishes manual tests from these suites.
+- `make android-smoke-test` and `make android-integration-test` run the Docker emulator suites. The CI smoke workflow builds a minified x86-64 APK from the checkout with a disposable key. Use a disposable emulator for these suites because they reset the app. On a Mac, run `./tool/go test ./integration/androidvmtest -count=1 -v -timeout=40m -android.serial=emulator-5554 -android.goarch=arm64 -android.apk="$APK" -run '^TestAndroidSmoke$'` against a running ARM64 emulator instead, with `kotlinc` on the PATH and `WAYMESH_SMOKE_RELEASE=1` for a release build. Always name the emulator, so that a connected phone is never reset. The current [verification report](verification.md) distinguishes manual tests from these suites.
 - `cd android && ./gradlew lintDebug` runs full lint for the debug variant.
 
 ## CI coverage and caching

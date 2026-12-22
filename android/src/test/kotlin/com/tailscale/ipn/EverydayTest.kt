@@ -3,6 +3,7 @@
 
 package com.tailscale.ipn
 
+import android.net.Network
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.view.RecoveryStep
 import com.tailscale.ipn.ui.view.recoveryStep
@@ -13,6 +14,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
+import org.mockito.kotlin.mock
 
 class EverydayTest {
   @Test
@@ -33,6 +35,16 @@ class EverydayTest {
     assertFalse(allowAutomaticStart(false, 0, 55))
     assertFalse(allowAutomaticStart(false, 55, 0))
     assertFalse(allowAutomaticStart(false, 66, 55))
+  }
+
+  @Test
+  fun anUpdateReconnectsOnlyAnUninterruptedTunnel() {
+    assertTrue(canReconnectAfterUpdate(true, true, false, 0, false))
+    assertFalse(canReconnectAfterUpdate(false, true, false, 0, false))
+    assertFalse(canReconnectAfterUpdate(true, false, false, 0, false))
+    assertFalse(canReconnectAfterUpdate(true, true, true, 0, false))
+    assertFalse(canReconnectAfterUpdate(true, true, false, 55, false))
+    assertFalse(canReconnectAfterUpdate(true, true, false, 0, true))
   }
 
   @Test
@@ -96,6 +108,20 @@ class EverydayTest {
   }
 
   @Test
+  fun networksPresentAtLaunchAreNotASwitch() {
+    val cellular = mock<Network>()
+    val wifi = mock<Network>()
+    Everyday.networkChanged(cellular)
+    Everyday.networkChanged(wifi)
+    assertNull(Everyday.changes.value)
+    // Nothing is reported while offline, so the first later network is a change.
+    Everyday.baselineSettled()
+    Everyday.networkChanged(cellular)
+    assertSame(cellular, Everyday.changes.value)
+    Everyday.cancelPendingConnection()
+  }
+
+  @Test
   fun historyDropsOldestAndKeepsNoNetworkPayload() {
     val items =
         (0L..100).fold(emptyList<HistoryItem>()) { list, n ->
@@ -155,7 +181,7 @@ class EverydayTest {
   @Test
   fun stoppedOrStartingNeverReportsHealthy() {
     assertEquals(RecoveryStep.CONNECT, recoveryStep(Ipn.State.Stopped, false, null, false, false))
-    assertEquals(RecoveryStep.WAIT, recoveryStep(Ipn.State.Running, false, null, false, false))
+    assertEquals(RecoveryStep.CONNECT, recoveryStep(Ipn.State.Running, false, null, false, false))
     assertEquals(RecoveryStep.WAIT, recoveryStep(Ipn.State.Starting, true, null, false, false))
   }
 

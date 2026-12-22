@@ -147,7 +147,9 @@ internal fun Controls(vm: MainViewModel, back: () -> Unit, health: () -> Unit, e
                 }
               }
             }
-          } else if (state == Ipn.State.Stopped && key != null) {
+          } else if (
+              (state == Ipn.State.Stopped || (state == Ipn.State.Running && !active)) && key != null
+          ) {
             TextButton(
                 onClick = { vm.toggleVpn(true) },
                 modifier = Modifier.padding(horizontal = 8.dp),
@@ -262,7 +264,7 @@ private fun NetworkRules(key: String) {
         onDismissRequest = { setting = false },
         title = { Text(stringResource(R.string.tools_except)) },
         text = {
-          Column {
+          Column(Modifier.verticalScroll(rememberScrollState())) {
             OutlinedTextField(
                 value,
                 { value = it.take(64) },

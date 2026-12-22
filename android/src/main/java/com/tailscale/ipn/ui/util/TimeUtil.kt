@@ -63,18 +63,13 @@ object TimeUtil {
     return Date.from(i)
   }
 
-  // Returns true if the given Go time string is in the past, or will occur within the given
-  // duration from now.
-  fun isWithinExpiryNotificationWindow(window: Duration, goTime: String): Boolean {
-    val expTime = epochMillisFromGoTime(goTime)
-    val now = Instant.now().toEpochMilli()
-    return (expTime - now) / 1000 < window.seconds
-  }
-
   // Parses a Go duration string (e.g. "2h3.2m4s") and returns a Java Duration object.
   // Returns null if the input string is not a valid Go duration or contains
   // units other than y,w,d,h,m,s (ms and us are explicitly not supported).
   fun duration(goDuration: String): Duration? {
+    // Go accepts a bare zero, but no other number without a unit.
+    if (goDuration == "0") return Duration.ZERO
+    if (goDuration.isBlank()) return null
     if (goDuration.contains("ms") || goDuration.contains("us")) {
       return null
     }
@@ -107,6 +102,10 @@ object TimeUtil {
         }
         valStr = ""
       }
+    }
+    if (valStr.isNotEmpty()) {
+      TSLog.e(TAG, "Invalid duration string: $goDuration")
+      return null
     }
     return Duration.ofSeconds(duration.toLong())
   }

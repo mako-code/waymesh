@@ -13,8 +13,6 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration.SCREENLAYOUT_SIZE_LARGE
 import android.content.res.Configuration.SCREENLAYOUT_SIZE_MASK
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
@@ -45,6 +43,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.preferredFrameRate
@@ -107,6 +106,7 @@ import com.tailscale.ipn.ui.navigation.SubnetRoutingRoute
 import com.tailscale.ipn.ui.navigation.TaildropDirRoute
 import com.tailscale.ipn.ui.navigation.TailnetLockRoute
 import com.tailscale.ipn.ui.navigation.TransferRoute
+import com.tailscale.ipn.ui.navigation.UpdateRoute
 import com.tailscale.ipn.ui.navigation.UserSwitcherRoute
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.theme.AppTheme
@@ -144,7 +144,10 @@ import com.tailscale.ipn.ui.view.SubnetRoutingView
 import com.tailscale.ipn.ui.view.TaildropDirView
 import com.tailscale.ipn.ui.view.TaildropDirectoryPickerPrompt
 import com.tailscale.ipn.ui.view.TailnetLockSetupView
+import com.tailscale.ipn.ui.view.UpdateView
 import com.tailscale.ipn.ui.view.UserSwitcherView
+import com.tailscale.ipn.ui.view.pickTaildropDir
+import com.tailscale.ipn.ui.view.rememberLaunchFailure
 import com.tailscale.ipn.ui.viewModel.AppViewModel
 import com.tailscale.ipn.ui.viewModel.CustomLoginNav
 import com.tailscale.ipn.ui.viewModel.DNSSettingsViewModel
@@ -155,12 +158,14 @@ import com.tailscale.ipn.ui.viewModel.MainViewModelFactory
 import com.tailscale.ipn.ui.viewModel.PermissionsViewModel
 import com.tailscale.ipn.ui.viewModel.SettingsNav
 import com.tailscale.ipn.ui.viewModel.UserSwitcherNav
+import com.tailscale.ipn.update.Updater
 import com.tailscale.ipn.util.ShareFileHelper
 import com.tailscale.ipn.util.TSLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -188,6 +193,7 @@ class MainActivity : ComponentActivity() {
   companion object {
     private const val TAG = "Main Activity"
     private const val START_AT_ROOT = "startAtRoot"
+    private const val PENDING_DEEP_LINK = "pendingDeepLink"
 
     // Only the latest browser handoff should bring the app back after authentication.
     private var loginReturn: Job? = null
@@ -250,7 +256,12 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
-    pendingDeepLink = deepLinkUri(intent)
+    // The activity keeps its launch intent. Don't follow the link again after recreation
+    // or when reopened from recents, unless it was still waiting for its device.
+    if (savedInstanceState != null)
+        pendingDeepLink = savedInstanceState.getString(PENDING_DEEP_LINK)?.toUri()
+    else if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0)
+        pendingDeepLink = deepLinkUri(intent)
 
     // grab app to make sure it initializes
     App.get()
@@ -282,7 +293,7 @@ class MainActivity : ComponentActivity() {
             } else App.get().startVPN()
           } else {
             appViewModel.setVpnPrepared(false)
-            if (isAnotherVpnActive(this)) {
+            if (isAnotherVpnActive()) {
               TSLog.d("VpnPermission", "Another VPN is likely active")
               showOtherVPNConflictDialog()
             } else {
@@ -343,8 +354,10 @@ class MainActivity : ComponentActivity() {
         }
 
     setContent {
-      var showDialog by remember { mutableStateOf(false) }
+      // The request is delivered once, so keep it when the activity is recreated.
+      var showDialog by rememberSaveable { mutableStateOf(false) }
       val loginQRDataSource = remember { LoginQRDataSourceImpl() }
+      val launchFailed = rememberLaunchFailure()
 
       LaunchedEffect(Unit) { appViewModel.triggerDirectoryPicker.collect { showDialog = true } }
 
@@ -363,7 +376,7 @@ class MainActivity : ComponentActivity() {
                 PrimaryActionButton(
                     onClick = {
                       showDialog = false
-                      directoryPickerLauncher.launch(null)
+                      directoryPickerLauncher.pickTaildropDir(launchFailed)
                     },
                 ) {
                   Text(text = stringResource(id = R.string.taildrop_directory_picker_button))
@@ -381,11 +394,11 @@ class MainActivity : ComponentActivity() {
           val nav = DeepLinkNavigator(navController)
           deepLinkNavigator = nav
           pendingDeepLink?.let {
-            pendingDeepLink = null
             when {
               showIntro -> TSLog.d(TAG, "Deep link dropped, intro not viewed: $it")
-              !nav.handle(it) -> TSLog.d(TAG, "Deep link handler returned false for $it")
+              !nav.handleOnLaunch(it) -> TSLog.d(TAG, "Deep link handler returned false for $it")
             }
+            pendingDeepLink = null
           }
         }
 
@@ -454,6 +467,7 @@ class MainActivity : ComponentActivity() {
                       exits = { openPage(ExitNodesRoute) },
                       onNavigateToBugReport = { openPage(BugReportRoute) },
                       onNavigateToAbout = { openPage(AboutRoute) },
+                      updates = { openPage(UpdateRoute) },
                       onNavigateToDNSSettings = { openPage(DNSSettingsRoute) },
                       onNavigateToSplitTunneling = { openPage(SplitTunnelingRoute) },
                       onNavigateToTailnetLock = { openPage(TailnetLockRoute) },
@@ -529,7 +543,9 @@ class MainActivity : ComponentActivity() {
               composable<PlacesRoute> { com.tailscale.ipn.ui.view.PlacesView { popPage() } }
               composable<AppearanceRoute> { com.tailscale.ipn.ui.view.AppearanceView { popPage() } }
               composable<TransferRoute> {
-                com.tailscale.ipn.ui.view.TransferView(viewModel) { popPage() }
+                com.tailscale.ipn.ui.view.TransferView(viewModel, { openPage(TaildropDirRoute) }) {
+                  popPage()
+                }
               }
               composable<SettingsRoute> { entry ->
                 val dataSource = remember { SettingsDataSourceImpl() }
@@ -636,6 +652,7 @@ class MainActivity : ComponentActivity() {
                 )
               }
               composable<AboutRoute> { AboutView(backTo<SettingsRoute>()) }
+              composable<UpdateRoute> { UpdateView(backTo<SettingsRoute>()) }
               composable<MDMSettingsRoute> { MDMSettingsDebugView(backTo<SettingsRoute>()) }
               composable<ManagedByRoute> { ManagedByView(backTo<SettingsRoute>()) }
               composable<UserSwitcherRoute> { entry ->
@@ -659,7 +676,7 @@ class MainActivity : ComponentActivity() {
               }
               composable<TaildropDirRoute> {
                 TaildropDirView(
-                    backTo<PermissionsRoute>(),
+                    ::popPage,
                     directoryPickerLauncher,
                     permissionsViewModel,
                 )
@@ -669,14 +686,14 @@ class MainActivity : ComponentActivity() {
               }
               composable<IntroRoute> { IntroView(backTo<MainRoute>()) }
               composable<LoginWithAuthKeyRoute> { entry ->
-                val dataSource = remember { LoginActionsDataSourceImpl() }
+                val dataSource = remember { viewModel.trackedLogin() }
                 LoginWithAuthKeyView(
                     customLoginNav = remember(entry) { customLoginNav(entry) },
                     dataSource = dataSource,
                 )
               }
               composable<LoginWithCustomControlRoute> { entry ->
-                val dataSource = remember { LoginActionsDataSourceImpl() }
+                val dataSource = remember { viewModel.trackedLogin() }
                 LoginWithCustomControlURLView(
                     customLoginNav = remember(entry) { customLoginNav(entry) },
                     dataSource = dataSource,
@@ -705,9 +722,21 @@ class MainActivity : ComponentActivity() {
 
   init {
     lifecycleScope.launch {
+      // Android ignores a screen opened from the background, so wait until the app is in front.
+      repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        Updater.confirmation.filterNotNull().collect { confirm ->
+          Updater.confirmation.value = null
+          startActivity(confirm)
+        }
+      }
+    }
+    lifecycleScope.launch {
       if (useQRCodeLogin()) {
         // The QR view also reads this URL while the dialog is visible.
-        Notifier.browseToURL.collect { url -> loginQRCode.set(url) }
+        Notifier.browseToURL.collect { url ->
+          loginQRCode.set(url)
+          if (url != null && ::viewModel.isInitialized) viewModel.browserLogin.finish()
+        }
       } else {
         lifecycle.collectBrowserLogins(Notifier.browseToURL) { url ->
           viewModel.browserLogin.finish()
@@ -730,26 +759,15 @@ class MainActivity : ComponentActivity() {
         .show()
   }
 
-  fun isAnotherVpnActive(context: Context): Boolean {
-    val connectivityManager =
-        context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    val activeNetwork = connectivityManager.activeNetwork
-    if (activeNetwork != null) {
-      val networkCapabilities = connectivityManager.getNetworkCapabilities(activeNetwork)
-      if (
-          networkCapabilities != null &&
-              networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-      ) {
-        return true
-      }
-    }
-    return false
-  }
-
   // Returns true if we should render a QR code instead of launching a browser
   // for login requests
   private fun useQRCodeLogin(): Boolean {
     return AndroidTVUtil.isAndroidTV()
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    outState.putString(PENDING_DEEP_LINK, pendingDeepLink?.toString())
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -767,6 +785,7 @@ class MainActivity : ComponentActivity() {
     deepLinkUri(intent)?.let { uri ->
       val nav = deepLinkNavigator
       if (nav != null) {
+        pendingDeepLink = null
         if (!nav.handle(uri)) {
           TSLog.d(TAG, "Deep link handler returned false for $uri")
         }
@@ -864,10 +883,17 @@ class MainActivity : ComponentActivity() {
       App.get().releaseLoginService()
     }
     // Consent can be revoked while this process is cached, even with no service running.
-    appViewModel.setVpnPrepared(android.net.VpnService.prepare(this) == null)
+    appViewModel.setVpnPrepared(hasVpnConsent())
+    Updater.resumed.value = true
+    Updater.onOpen(this)
     val restrictionsManager =
         this.getSystemService(Context.RESTRICTIONS_SERVICE) as RestrictionsManager
     lifecycleScope.launch(Dispatchers.IO) { MDMSettings.update(App.get(), restrictionsManager) }
+  }
+
+  override fun onPause() {
+    Updater.resumed.value = false
+    super.onPause()
   }
 
   private fun openApplicationSettings() {

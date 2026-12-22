@@ -34,6 +34,7 @@ class WaymeshReliabilityTest {
     val source =
         object : TaildropDataSource {
           override val state = MutableStateFlow(Ipn.State.Running)
+          override val vpnActive = MutableStateFlow(true)
           override val requestedTransfers = MutableStateFlow(originals)
           override val outgoingFiles = MutableStateFlow<List<Ipn.OutgoingFile>?>(null)
 
@@ -183,9 +184,9 @@ class WaymeshReliabilityTest {
         }
     val vm = ExitNodePickerViewModel(source)
     try {
-      val result = vm.setExitNode(ExitNode("id", "label", MutableStateFlow(true), false))
+      val result = vm.setExitNode(ExitNode("id", "label", true, false))
       assertEquals("rejected", result.exceptionOrNull()?.message)
-      assertFalse(vm.anyActive.value)
+      assertFalse(vm.choices.value.anyActive)
       assertTrue(vm.toggleAllowLANAccess().isFailure)
     } finally {
       vm.viewModelScope.cancel()
@@ -203,6 +204,7 @@ class WaymeshReliabilityTest {
           override val requestedTransfers = MutableStateFlow<List<Ipn.OutgoingFile>>(emptyList())
           override val outgoingFiles = MutableStateFlow<List<Ipn.OutgoingFile>?>(null)
           override val state = MutableStateFlow(Ipn.State.Running)
+          override val vpnActive = MutableStateFlow(true)
 
           override fun loadPeers(
               scope: CoroutineScope,
@@ -287,6 +289,7 @@ class WaymeshReliabilityTest {
           override val requestedTransfers = MutableStateFlow<List<Ipn.OutgoingFile>>(emptyList())
           override val outgoingFiles = MutableStateFlow<List<Ipn.OutgoingFile>?>(null)
           override val state = MutableStateFlow(Ipn.State.Running)
+          override val vpnActive = MutableStateFlow(true)
 
           override fun loadPeers(
               scope: CoroutineScope,

@@ -10,6 +10,45 @@ import com.tailscale.ipn.ui.model.Ipn
 internal fun connectionStart(previous: Long?, state: Ipn.State, active: Boolean, now: Long): Long? =
     if (active && state == Ipn.State.Running) previous ?: now else null
 
+// Null while the engine has not reported yet. Keep the stored answer then, because a service
+// restart after process death reads it before the first real state arrives.
+internal fun ableToStartVpn(state: Ipn.State): Boolean? =
+    if (state == Ipn.State.NoState) null else state > Ipn.State.NeedsMachineAuth
+
+internal enum class StatusUpdate {
+  None,
+  Clear,
+  Approval,
+  Approved,
+  Starting,
+  Connected,
+}
+
+// The engine can run without anything starting a tunnel. Only a requested one is "Starting".
+internal fun statusUpdate(
+    state: Ipn.State,
+    active: Boolean,
+    requested: Boolean,
+    awaitingApproval: Boolean,
+): StatusUpdate =
+    when (state) {
+      Ipn.State.NoState,
+      Ipn.State.Stopping -> StatusUpdate.None
+      Ipn.State.InUseOtherUser,
+      Ipn.State.NeedsLogin,
+      Ipn.State.Stopped -> StatusUpdate.Clear
+      Ipn.State.NeedsMachineAuth -> StatusUpdate.Approval
+      Ipn.State.Starting,
+      Ipn.State.Running ->
+          when {
+            active && state == Ipn.State.Running -> StatusUpdate.Connected
+            active || requested -> StatusUpdate.Starting
+            awaitingApproval && state == Ipn.State.Running -> StatusUpdate.Approved
+            awaitingApproval -> StatusUpdate.None
+            else -> StatusUpdate.Clear
+          }
+    }
+
 internal enum class StatusOption(val preference: String) {
   Timer("liveStatus"),
   Chip("statusChip"),

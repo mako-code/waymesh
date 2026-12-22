@@ -57,6 +57,25 @@ class IPNServiceTest {
   }
 
   @Test
+  fun everyEditResolvesEvenWhenSupersededOrTimedOut() = runTest {
+    val callbacks = mutableListOf<(Result<Unit>) -> Unit>()
+    val writer = RunningPreferenceWriter(backgroundScope, {}) { _, done -> callbacks.add(done) }
+    val first = writer.submit(true)
+    runCurrent()
+    val superseded = writer.submit(false)
+    val last = writer.submit(true)
+    runCurrent()
+    assertEquals(false, first.isCompleted)
+    assertEquals(true, superseded.isCompleted)
+    callbacks.first()(Result.success(Unit))
+    runCurrent()
+    assertEquals(true, first.isCompleted)
+    assertEquals(false, last.isCompleted)
+    advanceTimeBy(35_001)
+    assertEquals(true, last.isCompleted)
+  }
+
+  @Test
   fun changingRulesCannotWakeAnInactiveTunnel() {
     for (state in com.tailscale.ipn.ui.model.Ipn.State.entries) {
       assertEquals(false, shouldRestartForAppRules(state, false))

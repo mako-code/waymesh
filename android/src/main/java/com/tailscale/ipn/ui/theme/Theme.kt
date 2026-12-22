@@ -16,9 +16,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ListItemColors
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.TopAppBarColors
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.Typography
@@ -200,18 +198,6 @@ private val DarkColors =
         scrim = Color(0xAA000000), // black
     )
 
-val ColorScheme.warning: Color
-  @Composable
-  get() =
-      if (LocalNight.current) {
-        Color(0xFFBB5504) // yellow-400
-      } else {
-        Color(0xFFD97917) // yellow-300
-      }
-
-val ColorScheme.onWarning: Color
-  get() = Color(0xFFFFFFFF) // white
-
 val ColorScheme.warningContainer: Color
   @Composable get() = if (LocalNight.current) Color(0xFF49330F) else Color(0xFFFFEDCD)
 
@@ -334,12 +320,12 @@ val ColorScheme.warningListItem: ListItemColors
   get() {
     val default = ListItemDefaults.colors()
     return ListItemColors(
-        containerColor = MaterialTheme.colorScheme.warning,
-        headlineColor = MaterialTheme.colorScheme.onPrimary,
-        leadingIconColor = MaterialTheme.colorScheme.onPrimary,
-        overlineColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f),
-        supportingTextColor = MaterialTheme.colorScheme.onPrimary,
-        trailingIconColor = MaterialTheme.colorScheme.onPrimary,
+        containerColor = MaterialTheme.colorScheme.warningContainer,
+        headlineColor = MaterialTheme.colorScheme.onWarningContainer,
+        leadingIconColor = MaterialTheme.colorScheme.onWarningContainer,
+        overlineColor = MaterialTheme.colorScheme.onWarningContainer,
+        supportingTextColor = MaterialTheme.colorScheme.onWarningContainer,
+        trailingIconColor = MaterialTheme.colorScheme.onWarningContainer,
         disabledHeadlineColor = default.disabledHeadlineColor,
         disabledLeadingIconColor = default.disabledLeadingIconColor,
         disabledTrailingIconColor = default.disabledTrailingIconColor,
@@ -353,11 +339,11 @@ val ColorScheme.errorListItem: ListItemColors
     val default = ListItemDefaults.colors()
     return ListItemColors(
         containerColor = MaterialTheme.colorScheme.customError,
-        headlineColor = MaterialTheme.colorScheme.onPrimary,
-        leadingIconColor = MaterialTheme.colorScheme.onPrimary,
-        overlineColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f),
-        supportingTextColor = MaterialTheme.colorScheme.onPrimary,
-        trailingIconColor = MaterialTheme.colorScheme.onPrimary,
+        headlineColor = MaterialTheme.colorScheme.onError,
+        leadingIconColor = MaterialTheme.colorScheme.onError,
+        overlineColor = MaterialTheme.colorScheme.onError,
+        supportingTextColor = MaterialTheme.colorScheme.onError,
+        trailingIconColor = MaterialTheme.colorScheme.onError,
         disabledHeadlineColor = default.disabledHeadlineColor,
         disabledLeadingIconColor = default.disabledLeadingIconColor,
         disabledTrailingIconColor = default.disabledTrailingIconColor,
@@ -470,23 +456,6 @@ val ColorScheme.exitNodeToggleButton: ButtonColors
 
 val ColorScheme.disabled: Color
   get() = Color(0xFFAFACAB) // gray-400
-
-val ColorScheme.searchBarColors: TextFieldColors
-  @Composable
-  get() {
-    return OutlinedTextFieldDefaults.colors(
-        focusedLeadingIconColor = MaterialTheme.colorScheme.onSurface,
-        unfocusedLeadingIconColor = MaterialTheme.colorScheme.onSurface,
-        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-        unfocusedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-        focusedBorderColor = Color.Transparent,
-        unfocusedBorderColor = Color.Transparent,
-    )
-  }
 
 val TextStyle.short: TextStyle
   get() = copy(lineHeight = 20.sp)

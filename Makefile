@@ -9,7 +9,7 @@
 # with this name, it will be used.
 #
 # The convention here is waymesh-android-build-amd64-<date>-<n>
-DOCKER_IMAGE := waymesh-android-build-amd64-20261219-1
+DOCKER_IMAGE := waymesh-android-build-amd64-20261221-1
 
 # The integration test image contains the Android emulator, system image, SDK,
 # build-tools, NDK, adb, and helper tools needed to run the emulator-backed Go
@@ -24,7 +24,10 @@ export TS_USE_TOOLCHAIN=1
 #
 # As of 2026-04-15, we disable netmap caching on Android until we have UI
 # affordances for debugging it.
-GOMOBILE_BUILD_TAGS := ts_omit_cachenetmap
+#
+# Android does not let apps list open ports, so the portlist extension would
+# only run a one second ticker that never reports anything.
+GOMOBILE_BUILD_TAGS := ts_omit_cachenetmap,ts_omit_portlist
 
 # GOMOBILE_TARGET is the gomobile bind -target value. The default builds
 # libtailscale for all Android ABIs. CI jobs that only run the APK on an
@@ -69,7 +72,7 @@ else
     ANDROID_TOOLS_SUM := "2072ffce4f54cdc0e6d2074d2f381e7e579b7d63e915c220b96a7db95b2900ee  commandlinetools-mac-9477386_latest.zip"
 endif
 ANDROID_NDK_VERSION := $(shell grep '^androidNdkVersion=' android/gradle.properties | cut -d= -f2)
-ANDROID_SDK_PACKAGES := 'platforms;android-$(ANDROID_API_LEVEL)' '$(ANDROID_COMPILE_SDK_PACKAGE)' 'extras;android;m2repository' 'ndk;$(ANDROID_NDK_VERSION)' 'platform-tools' 'build-tools;$(ANDROID_BUILD_TOOLS_VERSION)'
+ANDROID_SDK_PACKAGES := 'platforms;android-$(ANDROID_API_LEVEL)' '$(ANDROID_COMPILE_SDK_PACKAGE)' 'ndk;$(ANDROID_NDK_VERSION)' 'platform-tools' 'build-tools;$(ANDROID_BUILD_TOOLS_VERSION)'
 
 # Attempt to find an ANDROID_SDK_ROOT / ANDROID_HOME based either from
 # preexisting environment or common locations.
@@ -166,10 +169,6 @@ release: waymesh-release
 # gradle-dependencies groups together the android sources and libtailscale needed to assemble tests/debug/release builds.
 .PHONY: gradle-dependencies
 gradle-dependencies: $(shell find android -type f -not -path "android/build/*" -not -path "android/libs/*" -not -path '*/.*') $(LIBTAILSCALE_AAR) tailscale.version
-
-tailscale-test.apk: version gradle-dependencies
-	(cd android && ./gradlew assembleDebugAndroidTest)
-	install -C ./android/build/outputs/apk/androidTest/debug/android-debug-androidTest.apk $@
 
 # Command that (re)generates tailscale.version from the current git HEAD and
 # go.mod state. VERSION_LONG's trailing -g<hash> is this repo's HEAD, so this

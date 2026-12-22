@@ -68,6 +68,7 @@ class KeyExpiryNotificationWorker(
 
     NotificationManagerCompat.from(applicationContext)
         .notify(App.KEY_EXPIRY_NOTIFICATION_ID, notification)
+    KeyExpiryNotificationScheduler.markWarned(applicationContext, expectedExpiry)
 
     return Result.success()
   }

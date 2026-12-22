@@ -45,10 +45,13 @@ import com.tailscale.ipn.ui.util.AppVersion
 import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.viewModel.AppViewModel
 import com.tailscale.ipn.ui.viewModel.DNSSettingsViewModel
+import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 import com.tailscale.ipn.ui.viewModel.SettingsNav
 import com.tailscale.ipn.ui.viewModel.SettingsViewModel
 import com.tailscale.ipn.ui.viewModel.SettingsViewModelFactory
+import com.tailscale.ipn.update.Updater
+import com.tailscale.ipn.update.release
 import kotlin.Boolean
 
 @Composable
@@ -78,10 +81,13 @@ fun SettingsView(
   val dns by dnsModel.uiState.collectAsStateWithLifecycle()
   val isClientRemoteLoggingEnabled by
       settingsViewModel.isClientRemoteLoggingEnabled.collectAsStateWithLifecycle()
+  val exit by mainViewModel.exitStatus.collectAsStateWithLifecycle()
   val exitPolicy by MDMSettings.exitNodesPicker.flow.collectAsStateWithLifecycle()
   val isVPNPrepared by appViewModel.vpnPrepared.collectAsStateWithLifecycle()
   val showTailnetLock by MDMSettings.manageTailnetLock.flow.collectAsStateWithLifecycle()
   val useTailscaleSubnets by MDMSettings.useTailscaleSubnets.flow.collectAsStateWithLifecycle()
+
+  val update by Updater.state.collectAsStateWithLifecycle()
 
   var showDisableLoggingDialog by remember { mutableStateOf(false) }
 
@@ -98,12 +104,26 @@ fun SettingsView(
                   exitPolicy.value == ShowHide.Show &&
                       mainViewModel.ipnState.collectAsStateWithLifecycle().value ==
                           com.tailscale.ipn.ui.model.Ipn.State.Running,
+              exitDetail =
+                  when (exit?.state) {
+                    null -> null
+                    NodeState.OFFLINE_ENABLED,
+                    NodeState.OFFLINE_MDM -> stringResource(R.string.wm_exit_unavailable)
+                    NodeState.WAITING -> stringResource(R.string.wm_exit_waiting)
+                    NodeState.RUNNING_AS_EXIT_NODE -> stringResource(R.string.running_exit_node)
+                    else -> exit?.name ?: stringResource(R.string.none)
+                  },
               showTailnetLock = showTailnetLock.value == ShowHide.Show,
               showSubnetRouting = useTailscaleSubnets.value == AlwaysNeverUserDecides.UserDecides,
               isClientRemoteLoggingEnabled = isClientRemoteLoggingEnabled,
               isMDMConfigured = MDMSettings.isMDMConfigured,
               isDebugBuild = BuildConfig.DEBUG,
               appVersion = AppVersion.Short(),
+              showUpdates = remember { Updater.isSupported(context) },
+              update =
+                  update.release?.let {
+                    stringResource(R.string.update_available_short, it.version)
+                  },
           ),
       nav = settingsNav,
       isTv = isAndroidTV(),
@@ -157,12 +177,15 @@ private data class SettingsUIState(
     val dnsTitle: Int,
     val isVPNPrepared: Boolean,
     val showExit: Boolean = false,
+    val exitDetail: String? = null,
     val showTailnetLock: Boolean,
     val showSubnetRouting: Boolean,
     val isClientRemoteLoggingEnabled: Boolean,
     val isMDMConfigured: Boolean,
     val isDebugBuild: Boolean,
     val appVersion: String,
+    val showUpdates: Boolean = false,
+    val update: String? = null,
 )
 
 @Composable
@@ -204,7 +227,8 @@ private fun SettingsScreen(
           SectionLabel(R.string.wm_connection)
           Panel(Modifier.liftIn(scene, .11f)) {
             WaymeshLink(R.drawable.wm_filter, R.string.tools_title, nav.controls)
-            if (state.showExit) WaymeshLink(R.drawable.globe, R.string.wm_exit, nav.exits)
+            if (state.showExit)
+                WaymeshLink(R.drawable.globe, R.string.wm_exit, nav.exits, state.exitDetail)
             WaymeshLink(
                 R.drawable.wm_route,
                 R.string.dns_settings,
@@ -264,6 +288,8 @@ private fun SettingsScreen(
                 nav.onNavigateToAbout,
                 state.appVersion,
             )
+            if (state.showUpdates)
+                WaymeshLink(R.drawable.wm_update, R.string.update_title, nav.updates, state.update)
             ListItemSwitch(
                 R.string.client_remote_logging_enabled,
                 subtitle =
@@ -367,6 +393,10 @@ private fun SettingsScreen(
               subtitle = "${stringResource(id = R.string.version)} ${state.appVersion}",
               onClick = nav.onNavigateToAbout,
           )
+          if (state.showUpdates) {
+            Lists.ItemDivider()
+            ListItemText(R.string.update_title, subtitle = state.update, onClick = nav.updates)
+          }
 
           if (state.isDebugBuild) {
             Lists.SectionDivider()
@@ -408,6 +438,7 @@ private fun SettingsPreview() {
                 exits = {},
                 onNavigateToBugReport = {},
                 onNavigateToAbout = {},
+                updates = {},
                 onNavigateToDNSSettings = {},
                 onNavigateToSplitTunneling = {},
                 onNavigateToTailnetLock = {},

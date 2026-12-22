@@ -1,10 +1,14 @@
-Waymesh for Android • 19 December 2026
+Waymesh for Android • 22 December 2026
 
 Connection and sign-in
 
 Waymesh is an independent client. It uses Android’s VPN service to send traffic for configured routes through your private network. An exit node can carry your internet traffic. Its operator and the DNS resolver you use may see destinations and other network information. If Waymesh cannot read Android’s DNS servers, it uses Google Public DNS instead.
 
 Your browser and identity provider handle sign-in. Waymesh loads account profile pictures directly from the address your control server supplies, usually your identity provider. Tailscale or your chosen control server receives device and account information, public keys, network endpoints and connection state. It supplies your network configuration and device list. Direct and relayed connections use the Tailscale engine. Your provider and network administrator set their own access and retention policies.
+
+Updates
+
+Waymesh asks GitHub for the latest release when you open the app, at most once a day. It downloads an update only when you choose to install it. GitHub receives your IP address, as with any download. Waymesh sends no account, device or phone model details. You can turn the check off in Settings, under Updates. Managed installations and copies from app stores do not check.
 
 Data on this device
 

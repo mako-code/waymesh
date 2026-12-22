@@ -31,8 +31,11 @@ class FilesProvider : ContentProvider() {
     }
   }
 
-  override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
-      ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.MODE_READ_ONLY)
+  override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+    // Lets a test leave the share screen before the later files are opened.
+    if (file(uri).name.contains("slow")) Thread.sleep(3000)
+    return ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.MODE_READ_ONLY)
+  }
 
   override fun getType(uri: Uri): String = "application/octet-stream"
 

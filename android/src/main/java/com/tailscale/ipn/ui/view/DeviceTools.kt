@@ -6,21 +6,28 @@ package com.tailscale.ipn.ui.view
 import android.content.Intent
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailscale.ipn.*
 import com.tailscale.ipn.R
 import com.tailscale.ipn.mdm.MDMSettings
+import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.viewModel.MainViewModel
+import com.tailscale.ipn.ui.viewModel.deviceListUpdates
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 internal val LocalToolsOwner = compositionLocalOf<String?> { null }
@@ -83,7 +90,10 @@ internal fun DeviceBookmarks(node: Tailcfg.Node) {
         onDismissRequest = { adding = false },
         title = { Text(stringResource(R.string.tools_add_link)) },
         text = {
-          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Column(
+              Modifier.verticalScroll(rememberScrollState()),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
             OutlinedTextField(
                 name,
                 { name = it.take(48) },
@@ -119,6 +129,25 @@ internal fun DeviceBookmarks(node: Tailcfg.Node) {
   }
 }
 
+// Skip transport-only updates and sort off the main thread. Starting from the
+// current map keeps the chips and names in place when a page opens.
+@Composable
+private fun rememberExitNodes(): State<List<Tailcfg.Node>> {
+  val updates = remember {
+    Notifier.netmap.deviceListUpdates().map { it.exitNodes() }.flowOn(Dispatchers.Default)
+  }
+  return updates.collectAsStateWithLifecycle(remember { Notifier.netmap.value.exitNodes() })
+}
+
+internal fun Netmap.NetworkMap?.exitNodes(): List<Tailcfg.Node> =
+    this?.Peers.orEmpty()
+        .filter { it.isExitNode && it.StableID.isNotBlank() }
+        .distinctBy { it.StableID }
+        // Building a name is costly for Mullvad nodes, so do it once per node.
+        .map { it to it.exitNodeName }
+        .sortedBy { (_, name) -> name }
+        .map { (node, _) -> node }
+
 @Composable
 internal fun FavoriteExits(vm: MainViewModel) {
   val profile by vm.loggedInUser.collectAsStateWithLifecycle()
@@ -126,7 +155,7 @@ internal fun FavoriteExits(vm: MainViewModel) {
   if (MDMSettings.isMDMConfigured) return
   val ids = toolConfig(owner).exits
   if (ids.isEmpty()) return
-  val net by Notifier.netmap.collectAsStateWithLifecycle()
+  val nodes by rememberExitNodes()
   val prefs by Notifier.prefs.collectAsStateWithLifecycle()
   val busy by RoutingProfiles.busy.collectAsStateWithLifecycle()
   val result by RoutingProfiles.result.collectAsStateWithLifecycle()
@@ -134,8 +163,8 @@ internal fun FavoriteExits(vm: MainViewModel) {
       Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    net?.Peers.orEmpty()
-        .filter { it.StableID in ids && it.isExitNode }
+    nodes
+        .filter { it.StableID in ids }
         .forEach { node ->
           val selected = prefs?.activeExitNodeID == node.StableID
           FilterChip(
@@ -154,17 +183,10 @@ internal fun FavoriteExits(vm: MainViewModel) {
 @Composable
 internal fun ProfilePanel(owner: String, exits: () -> Unit) {
   val config = toolConfig(owner)
-  val net by Notifier.netmap.collectAsStateWithLifecycle()
+  val nodes by rememberExitNodes()
   val prefs by Notifier.prefs.collectAsStateWithLifecycle()
   val busy by RoutingProfiles.busy.collectAsStateWithLifecycle()
   val result by RoutingProfiles.result.collectAsStateWithLifecycle()
-  val nodes =
-      remember(net) {
-        net?.Peers.orEmpty()
-            .filter { it.isExitNode && it.StableID.isNotBlank() }
-            .distinctBy { it.StableID }
-            .sortedBy { it.exitNodeName }
-      }
   var saving by remember { mutableStateOf(false) }
   var choosing by remember { mutableStateOf(false) }
   var choice by remember { mutableStateOf<RoutePreset?>(null) }
@@ -174,10 +196,14 @@ internal fun ProfilePanel(owner: String, exits: () -> Unit) {
         R.drawable.globe,
         R.string.wm_exit,
         exits,
-        if (prefs?.activeExitNodeID == null) stringResource(R.string.none)
-        else
-            nodes.firstOrNull { it.StableID == prefs?.activeExitNodeID }?.exitNodeName
-                ?: stringResource(R.string.wm_unavailable),
+        when {
+          prefs?.activeExitNodeID == null -> stringResource(R.string.none)
+          prefs?.waitingForExitNode == true -> stringResource(R.string.wm_exit_waiting)
+          else ->
+              nodes
+                  .firstOrNull { it.StableID == prefs?.activeExitNodeID && it.Online != false }
+                  ?.exitNodeName ?: stringResource(R.string.wm_exit_unavailable)
+        },
     )
     TextButton(onClick = { choosing = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
       Text(stringResource(R.string.tools_manage_exits, config.exits.size))
@@ -324,10 +350,8 @@ private fun LazyExitOptions(nodes: List<Tailcfg.Node>, config: ToolsConfig, owne
       val checked = id in config.exits
       Row(
           Modifier.fillMaxWidth()
-              .clickable {
-                Everyday.edit(owner) {
-                  it.copy(exits = if (checked) it.exits - id else it.exits + id)
-                }
+              .toggleable(value = checked, role = Role.Checkbox) { on ->
+                Everyday.edit(owner) { it.copy(exits = if (on) it.exits + id else it.exits - id) }
               }
               .heightIn(min = 48.dp)
               .padding(vertical = 10.dp),

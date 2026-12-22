@@ -297,8 +297,22 @@ func swipeUp(t *testing.T, adb adbRunner) {
 
 func typeInto(t *testing.T, adb adbRunner, field uiNode, text string) {
 	t.Helper()
-	tap(t, adb, field)
-	waitForNode(t, adb, "a focused text field", func(n uiNode) bool { return n.Class == editTextClass && n.Focused })
+	// A page or dialog can still be moving when its field first appears, and a tap on the old
+	// position can miss it or close the dialog. Tap only where the field has come to rest.
+	var last string
+	pollUI(t, adb, "a focused text field", func(s uiScreen) bool {
+		n, ok := s.find(func(n uiNode) bool { return n.Class == editTextClass })
+		if !ok || n.Focused {
+			return ok
+		}
+		if n.Bounds == last {
+			tap(t, adb, n)
+			last = ""
+		} else {
+			last = n.Bounds
+		}
+		return false
+	})
 	adb.shell(t, "input", "text", text)
 	waitForNode(t, adb, "the populated text field", func(n uiNode) bool {
 		return n.Class == editTextClass && (n.Text == text || (field.Password && n.Password && n.Text != "" && n.Text != field.Text))

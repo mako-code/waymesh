@@ -19,6 +19,7 @@ object KeyExpiryNotificationScheduler {
 
   private const val PREFS_NAME = "key-expiry-notification"
   private const val PREF_CURRENT_EXPIRY = "current-expiry"
+  private const val PREF_WARNED_EXPIRY = "warned-expiry"
 
   const val INPUT_EXPECTED_EXPIRY = "expected-expiry"
 
@@ -30,14 +31,23 @@ object KeyExpiryNotificationScheduler {
       return
     }
 
+    val expired = !Instant.now().isBefore(expiry)
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    // Every process start schedules again. Do not repeat a warning the user may have dismissed.
+    if (
+        !expired &&
+            prefs.getString(PREF_WARNED_EXPIRY, null) == expiryString &&
+            isCurrentExpiry(context, expiryString)
+    )
+        return
+
     NotificationManagerCompat.from(context).cancel(App.KEY_EXPIRY_NOTIFICATION_ID)
 
-    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     prefs.edit { putString(PREF_CURRENT_EXPIRY, expiryString) }
 
     val workManager = WorkManager.getInstance(context)
 
-    if (!Instant.now().isBefore(expiry)) {
+    if (expired) {
       workManager.cancelUniqueWork(WORK_NAME)
       return
     }
@@ -65,11 +75,20 @@ object KeyExpiryNotificationScheduler {
   fun cancel(context: Context) {
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     if (!prefs.contains(PREF_CURRENT_EXPIRY)) return
-    prefs.edit { remove(PREF_CURRENT_EXPIRY) }
+    prefs.edit {
+      remove(PREF_CURRENT_EXPIRY)
+      remove(PREF_WARNED_EXPIRY)
+    }
 
     WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
 
     NotificationManagerCompat.from(context).cancel(App.KEY_EXPIRY_NOTIFICATION_ID)
+  }
+
+  fun markWarned(context: Context, expiry: String) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+      putString(PREF_WARNED_EXPIRY, expiry)
+    }
   }
 
   fun isCurrentExpiry(context: Context, expiry: String): Boolean {

@@ -153,6 +153,8 @@ internal fun PlacesView(back: () -> Unit) {
   var forgetId by rememberSaveable { mutableStateOf<String?>(null) }
   var busy by remember { mutableStateOf(false) }
   var error by remember { mutableIntStateOf(0) }
+  // Counts failures, so the same error twice still scrolls to the message.
+  var failures by remember { mutableIntStateOf(0) }
   val scroll = rememberScrollState()
   val screen = snapshot
   val rules = screen?.rules.orEmpty()
@@ -174,7 +176,7 @@ internal fun PlacesView(back: () -> Unit) {
   // Errors and new rules appear above the editor, often off-screen on compact phones.
   if (screen != null) {
     var previousCount by remember { mutableIntStateOf(rules.size) }
-    LaunchedEffect(error, rules.size) {
+    LaunchedEffect(failures, rules.size) {
       val added = rules.size > previousCount
       previousCount = rules.size
       if (error != 0 || added) scroll.scrollTo(0)
@@ -182,6 +184,7 @@ internal fun PlacesView(back: () -> Unit) {
   }
   fun finish(ok: Boolean) {
     busy = false
+    if (!ok) failures++
     error =
         when {
           ok -> 0
@@ -321,6 +324,7 @@ internal fun PlacesView(back: () -> Unit) {
                 {
                   busy = false
                   error = it
+                  failures++
                 },
                 ::finish,
             )

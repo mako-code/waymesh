@@ -10,7 +10,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailscale.ipn.R
@@ -18,6 +22,41 @@ import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.viewModel.*
 import kotlinx.coroutines.launch
+
+// The result is the point of the page, so it reads as a status and not as a footnote.
+@Composable
+private fun StepStatus(step: RecoveryStep, message: String) {
+  val colors = MaterialTheme.colorScheme
+  val (icon, tint) =
+      when (step) {
+        RecoveryStep.CLEAR -> R.drawable.check_circle to colors.primary
+        RecoveryStep.NETWORK,
+        RecoveryStep.DNS,
+        RecoveryStep.EXIT,
+        RecoveryStep.REVIEW -> R.drawable.warning_rounded to colors.error
+        else -> R.drawable.info to colors.onSurfaceVariant
+      }
+  StatusRow(icon, message, tint)
+}
+
+@Composable
+internal fun StatusRow(
+    icon: Int,
+    message: String,
+    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
+  Row(
+      Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Icon(painterResource(icon), null, Modifier.size(24.dp), tint = tint)
+    Text(
+        message,
+        Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.bodyLarge,
+    )
+  }
+}
 
 internal enum class RecoveryStep {
   APPROVE,
@@ -44,7 +83,9 @@ internal fun recoveryStep(
       issue == LoginStatus.ControlDns || issue == LoginStatus.LoginDns -> RecoveryStep.DNS
       state == Ipn.State.NeedsLogin -> RecoveryStep.LOGIN
       state == Ipn.State.Stopped -> RecoveryStep.CONNECT
-      state != Ipn.State.Running || !active -> RecoveryStep.WAIT
+      // Another VPN keeps the tunnel down until the user connects.
+      state == Ipn.State.Running && !active -> RecoveryStep.CONNECT
+      state != Ipn.State.Running -> RecoveryStep.WAIT
       missingExit -> RecoveryStep.EXIT
       warnings -> RecoveryStep.REVIEW
       else -> RecoveryStep.CLEAR
@@ -67,7 +108,7 @@ internal fun ConnectionCheck(
   val missing =
       id != null &&
           map != null &&
-          map?.Peers.orEmpty().none { it.StableID == id && it.Online != false }
+          map?.Peers.orEmpty().none { it.StableID == id && it.isExitNode && it.Online != false }
   var issue by remember(prefs?.ControlURL, state) { mutableStateOf<LoginStatus?>(null) }
   var busy by remember { mutableStateOf(false) }
   var tested by remember(state, prefs?.ControlURL) { mutableStateOf(false) }
@@ -75,7 +116,8 @@ internal fun ConnectionCheck(
   val failure = rememberLaunchFailure()
   Panel(Modifier.padding(horizontal = 16.dp)) {
     if (step == RecoveryStep.CONNECT) PauseNotice()
-    Hint(
+    StepStatus(
+        step,
         when (step) {
           RecoveryStep.APPROVE -> stringResource(R.string.wm_pending_approval)
           RecoveryStep.NETWORK -> stringResource(R.string.login_offline)
@@ -89,7 +131,7 @@ internal fun ConnectionCheck(
           RecoveryStep.WAIT -> stringResource(R.string.tools_wait)
           RecoveryStep.REVIEW -> stringResource(R.string.tools_warnings)
           RecoveryStep.CLEAR ->
-              stringResource(if (tested) R.string.tools_checked else R.string.tools_check_hint)
+              stringResource(if (tested) R.string.tools_checked else R.string.tools_no_issues)
         },
     )
     Row(Modifier.padding(horizontal = 8.dp)) {

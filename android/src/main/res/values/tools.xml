@@ -22,7 +22,7 @@
 <string name="tools_managed">Your organization manages routing settings.</string>
 <string name="tools_connect_profiles">Connect to manage favorite exits and routing profiles.</string>
 <string name="tools_network">Network rules</string>
-<string name="tools_network_hint">Request a connection when the network changes while Waymesh is running. Disconnecting manually pauses automatic connections until you connect or resume rules. Android may restrict background starts.</string>
+<string name="tools_network_hint">Request a connection when the network changes while Waymesh is running. Disconnecting manually or switching to another VPN pauses automatic connections until you connect or resume rules. Android may restrict background starts.</string>
 <string name="tools_held">Automatic connections from network rules and Places are paused. Connecting also resumes rules.</string>
 <string name="tools_rearm">Resume rules</string>
 <string name="tools_stopped">Manually disconnected</string>
@@ -58,7 +58,7 @@
 <string name="tools_name">Name</string>
 <string name="tools_url">Web address</string>
 <string name="tools_exits">Favorite exit nodes</string>
-<string name="tools_manage_exits">Show on Home · %1$d</string>
+<string name="tools_manage_exits">Choose favorites · %1$d</string>
 <string name="tools_profiles">Routing profiles</string>
 <string name="tools_profile_hint">Save the current exit node, DNS preference and app selection together. Tap a profile to review it.</string>
 <string name="tools_save_profile">Save current settings</string>
@@ -74,7 +74,7 @@
 <string name="tools_exit_problem">Your selected exit node is unavailable. Choose an online node or turn exit routing off.</string>
 <string name="tools_wait">The tunnel is not ready yet. Check the VPN permission if this continues.</string>
 <string name="tools_warnings">Review the connection warnings below.</string>
-<string name="tools_check_hint">The VPN is active. Check for network and sign-in DNS issues.</string>
+<string name="tools_no_issues">No issues found. The VPN is connected.</string>
 <string name="tools_checked">No issue detected by this check. Custom servers skip public DNS checks.</string>
 <string name="tools_wireless">Network settings</string>
 <string name="tools_home">Go to Home</string>

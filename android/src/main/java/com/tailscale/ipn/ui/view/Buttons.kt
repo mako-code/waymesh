@@ -32,11 +32,24 @@ fun PrimaryActionButton(
   )
 }
 
+// openUri throws on a malformed address or a device without a browser.
+@Composable
+internal fun rememberUrlOpener(): (String) -> Unit {
+  val handler = LocalUriHandler.current
+  val failure = rememberLaunchFailure()
+  return { url -> runCatching { handler.openUri(url) }.onFailure { failure() } }
+}
+
 @Composable
 fun OpenURLButton(title: String, url: String) {
-  val handler = LocalUriHandler.current
+  val open = rememberUrlOpener()
 
-  TextButton(onClick = { handler.openUri(url) }) {
+  LinkButton(title) { open(url) }
+}
+
+@Composable
+internal fun LinkButton(title: String, onClick: () -> Unit) {
+  TextButton(onClick = onClick) {
     Text(
         title,
         style = MaterialTheme.typography.bodyMedium,

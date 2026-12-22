@@ -50,7 +50,9 @@ HPLandroidx/compose/material3/OutlinedTextField**->**(**)**
 HPLandroidx/compose/material3/internal/TextFieldImplKt**->**(**)**
 HPLandroidx/compose/material3/ButtonElevation**->**(**)**
 HPLandroidx/compose/material3/ModalBottomSheetKt**->**(**)**
-HPLandroidx/compose/material3/internal/AnchoredDraggableState**->**(**)**
+HPLandroidx/compose/material3/BottomSheetKt**->**(**)**
+HPLandroidx/compose/material3/SheetState**->**(**)**
+HPLandroidx/compose/foundation/gestures/AnchoredDraggable**->**(**)**
 HPLandroidx/compose/foundation/text/input/internal/RecordingInputConnection**->**(**)**
 HPLandroidx/navigationevent/NavigationEventProcessor**->**(**)**
 HPLandroidx/lifecycle/ViewModelProvider**->**(**)**

@@ -40,6 +40,8 @@
     <string name="wm_light">Light</string>
     <string name="wm_dark">Dark</string>
     <string name="wm_exit">Exit node</string>
+    <string name="wm_exit_unavailable">Unavailable</string>
+    <string name="wm_exit_waiting">Waiting for an exit node</string>
     <string name="wm_exit_info">Choose where internet traffic leaves your network.</string>
     <string name="wm_internet">Internet</string>
     <string name="wm_health">Network health</string>

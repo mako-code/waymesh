@@ -28,6 +28,10 @@ import kotlinx.coroutines.launch
 private val Ipn.PartialFile.transferId: String
   get() = "$Started:${PartialPath?.ifBlank { null } ?: FinalPath?.ifBlank { null } ?: Name}"
 
+// ShareFileHelper puts these in the inline share inbox instead.
+private val Ipn.PartialFile.isInlineShare: Boolean
+  get() = InlineShare.matches(Name) && maxOf(Received, DeclaredSize) <= InlineShare.MAX_BYTES
+
 // Confined to the main thread. Go only reports the current transfers, so keep
 // unread completions until acted on. Remember IDs from just the latest snapshot
 // to avoid re-adding a consumed file while Go still reports it as complete.
@@ -45,8 +49,7 @@ internal class PendingFileQueue {
     val completed = mutableSetOf<String>()
     var changed = false
     for (file in incoming) {
-      if (file.Done != true || file.Name.endsWith(".partial") || InlineShare.matches(file.Name))
-          continue
+      if (file.Done != true || file.Name.endsWith(".partial") || file.isInlineShare) continue
       val id = file.transferId
       completed.add(id)
       if (id in lastCompleted && id !in unread) continue

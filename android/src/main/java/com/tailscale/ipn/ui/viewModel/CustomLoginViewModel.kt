@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.ui.dataSource.AuthKeyLoginDataSource
 import com.tailscale.ipn.ui.dataSource.CustomControlURLLoginDataSource
 import com.tailscale.ipn.ui.view.ErrorDialogType
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +18,31 @@ data class CustomLoginNav(
     val backToSettings: () -> Unit,
     val onNavigateHome: () -> Unit,
 )
+
+// Both forms return to the sign-in screen, which then reports the outcome of the login.
+internal class TrackedLoginDataSource(
+    private val browserLogin: BrowserLogin,
+    private val authKeyLogin: AuthKeyLoginDataSource,
+    private val controlURLLogin: CustomControlURLLoginDataSource,
+) : AuthKeyLoginDataSource, CustomControlURLLoginDataSource {
+  override fun loginWithAuthKey(
+      scope: CoroutineScope,
+      authKey: String,
+      completionHandler: (Result<Unit>) -> Unit,
+  ) =
+      browserLogin.submit(scope, completionHandler) { loginScope, done ->
+        authKeyLogin.loginWithAuthKey(loginScope, authKey, done)
+      }
+
+  override fun loginWithCustomControlURL(
+      scope: CoroutineScope,
+      controlURL: String,
+      completionHandler: (Result<Unit>) -> Unit,
+  ) =
+      browserLogin.submit(scope, completionHandler) { loginScope, done ->
+        controlURLLogin.loginWithCustomControlURL(loginScope, controlURL, done)
+      }
+}
 
 class LoginWithAuthKeyViewModelFactory(
     private val loginActions: AuthKeyLoginDataSource,

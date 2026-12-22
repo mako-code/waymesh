@@ -1,5 +1,31 @@
 # Waymesh verification
 
+## Bug, battery and polish pass
+
+22 December 2026 · Tailscale 1.106.5 · ARM64 emulators running Android 16 and Android 13 · local test control server
+
+ktfmt, 314 JVM tests, Go tests, release lint, the integration suite and all 18 smoke steps passed. The smoke suite now sends a file name containing `#` and `%`, and leaves the share screen while several files are still waiting. The previous build failed both.
+
+Old and new minified ARM64 builds alternated on one emulator with the same account.
+
+| Measurement | Before | After |
+|---|---:|---:|
+| Launched offline, 60 s, frames drawn | 3,522 | 0 |
+| Launched offline, 60 s, process CPU | 25.7 s | 0.02 s |
+| Connected in the background, 180 s, thread wakeups | 1,109 and 1,287 | 202 and 516 |
+| Connected with Home open, 120 s, thread wakeups | 1,247 and 1,520 | 522 and 826 |
+| Cold start, median of 30 | 273 ms | 264 ms |
+
+Wakeups are voluntary context switches summed over the process threads. The cold start difference is within the spread of the samples. With 400 exit nodes, CPU per network update did not differ measurably. An emulator cannot measure energy use.
+
+**Checked by hand.** Opening Waymesh left another VPN connected. Adding an account on another server kept the first account, and a rejected key showed the server's reason. A removed exit node appeared as unavailable. An update without an exit node reconnected.
+
+**Updater.** Throwaway builds updated themselves from a local stand-in for GitHub. A changed file was rejected before Android saw it, and Android rejected an APK from another signer. The VPN returned after a cancelled download, a dismissed prompt, leaving the prompt and an ended process. It stayed off after a manual disconnect. With an exit node active, installing an APK over the app by hand left it without network access in 6 of 8 rounds. In the same rounds the updater succeeded 8 of 8 times and the VPN reconnected.
+
+**Known platform limits.** Updating with an exit node active left Waymesh without network access in 4 of 8 updates before this pass and 3 of 8 after it, until a restart. Android kept its per-app VPN filter for an interface that no longer existed. Android also did not restart the VPN after its process was killed, on either build. Always-on VPN covers that case.
+
+**Not checked.** Real battery drain, Android TV, TalkBack speech, managed devices and Mullvad nodes.
+
 ## Large text in Settings and Appearance
 
 Manual procedure, not yet run. Use a disposable Android emulator with Waymesh signed out. No VPN connection is needed.

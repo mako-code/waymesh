@@ -48,7 +48,6 @@ android {
       require(abis.isNotEmpty()) { "No VPN engine in $engine" }
       ndk { abiFilters.addAll(abis) }
     }
-    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
     buildConfigField(
         "boolean",
@@ -66,7 +65,7 @@ android {
     warningsAsErrors = true
     // Dependabot proposes dependency updates. A new upstream release must not fail an
     // unrelated build.
-    informational += "GradleDependency"
+    informational += listOf("GradleDependency", "NewerVersionAvailable")
   }
 
   buildFeatures {
@@ -102,6 +101,7 @@ dependencies {
   implementation(libs.androidx.core)
   implementation(libs.androidx.coreKtx)
   implementation(libs.androidx.browser)
+  implementation(libs.androidx.documentfile)
   implementation(libs.androidx.security.crypto)
   implementation(libs.androidx.work.runtime)
   implementation(libs.androidx.work.runtimeKtx)
@@ -111,7 +111,6 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   runtimeOnly(libs.kotlinx.coroutines.android)
   implementation(libs.kotlin.stdlib)
-  implementation(libs.kotlin.reflect)
 
   // Compose dependencies.
   implementation(platform(libs.androidx.compose.bom))
@@ -128,7 +127,6 @@ dependencies {
 
   // Navigation dependencies.
   implementation(libs.androidx.navigation.compose)
-  implementation(libs.androidx.navigation.ui)
 
   // Supporting libraries.
   implementation(libs.coil.compose)
@@ -138,17 +136,9 @@ dependencies {
   // Tailscale dependencies.
   implementation(files("libs/libtailscale.aar"))
 
-  // Integration tests.
-  androidTestImplementation(platform(libs.androidx.compose.bom))
-  androidTestImplementation(libs.androidx.test.runner)
-  androidTestImplementation(libs.androidx.test.ext.junit)
-  androidTestImplementation(libs.androidx.test.ext.junitKtx)
-  androidTestImplementation(libs.androidx.test.espresso.core)
-  androidTestImplementation(libs.androidx.test.uiautomator)
-  androidTestImplementation(libs.junit)
-
   // Unit tests.
   testImplementation(libs.junit)
+  testImplementation(libs.kotlin.reflect)
   testImplementation(libs.mockito.core)
   testImplementation(libs.mockito.kotlin)
   testImplementation(libs.kotlinx.coroutines.test)

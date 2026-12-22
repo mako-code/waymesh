@@ -58,5 +58,23 @@ class VpnTransitionsTest {
     val expiry = "2026-03-01T15:00:00Z"
     assertEquals(0L, expiryWarningDelay(expiry, null, now))
     assertEquals(3600000L, expiryWarningDelay(expiry, "2h", now))
+    // A blank policy value keeps the default notice of 24 hours.
+    val later = "2026-03-03T12:00:00Z"
+    for (notice in listOf(null, "")) {
+      assertEquals(86400000L, expiryWarningDelay(later, notice, now))
+    }
+  }
+
+  @Test
+  fun turningOffWorksWhileStillConnecting() {
+    assertEquals(
+        setOf(State.Starting, State.Running),
+        State.entries.filter { it.canStopVpn(wantRunning = false) }.toSet(),
+    )
+    // The engine stays in NoState when the app is opened offline.
+    assertEquals(
+        setOf(State.NoState, State.Starting, State.Running),
+        State.entries.filter { it.canStopVpn(wantRunning = true) }.toSet(),
+    )
   }
 }

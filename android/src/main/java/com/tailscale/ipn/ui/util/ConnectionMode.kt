@@ -38,15 +38,6 @@ sealed class ConnectionMode {
     }
   }
 
-  fun iconDrawable(): Int {
-    return when (this) {
-      is NotConnected -> R.drawable.xmark_circle
-      is Derp -> R.drawable.link_off
-      is Direct -> R.drawable.arrow_right_alt_24px
-      is PeerRelay -> R.drawable.redo_24px
-    }
-  }
-
   @Composable
   fun color(): Color {
     return when (this) {
