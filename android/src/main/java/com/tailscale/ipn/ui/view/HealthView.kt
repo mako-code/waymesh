@@ -239,6 +239,14 @@ private fun HealthWarningView(
     warning: Health.UnhealthyState,
     isTv: Boolean,
 ) {
+  // The engine offers its own version here, but the fix can only arrive with a Waymesh release.
+  val shown =
+      if (warning.WarnableCode == "security-update-available")
+          warning.copy(
+              Title = stringResource(R.string.update_engine_security),
+              Text = stringResource(R.string.update_engine_security_detail),
+          )
+      else warning
   val context = LocalContext.current
   var menuExpanded by remember { mutableStateOf(false) }
 
@@ -256,16 +264,16 @@ private fun HealthWarningView(
   Box(modifier = Modifier.fillMaxWidth()) {
     ListItem(
         modifier = itemModifier,
-        colors = warning.Severity.listItemColors(),
+        colors = shown.Severity.listItemColors(),
         headlineContent = {
-          if (warning.Title.isNotEmpty()) {
+          if (shown.Title.isNotEmpty()) {
             Text(
-                warning.Title,
+                shown.Title,
                 style = MaterialTheme.typography.titleMedium,
             )
           }
         },
-        supportingContent = { Text(warning.Text, style = MaterialTheme.typography.bodyMedium) },
+        supportingContent = { Text(shown.Text, style = MaterialTheme.typography.bodyMedium) },
     )
 
     // Copy for now; KB-page links to follow.
@@ -276,7 +284,7 @@ private fun HealthWarningView(
           },
           text = { Text(text = stringResource(R.string.copy)) },
           onClick = {
-            context.copyText(warning.clipboardText)
+            context.copyText(shown.clipboardText)
             menuExpanded = false
           },
       )
