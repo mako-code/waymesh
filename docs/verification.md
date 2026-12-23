@@ -1,5 +1,13 @@
 # Waymesh verification
 
+## Engine 1.106.7
+
+23 December 2026 · Tailscale 1.106.7 · ARM64 emulator running Android 16 · local test control server
+
+ktfmt, 315 JVM tests, Go tests and release lint passed. The control server announced a newer engine version to both releases. Waymesh 1.1.0 showed a warning on Home and "Update available" in Network health. 1.1.1 showed neither. Announced as a security update, it appeared in 1.1.1 with a pointer to **Settings → Updates**.
+
+**Not checked.** The false connection warning on networks without IPv6. That fix comes from Tailscale's 1.106.6 and its own tests.
+
 ## Bug, battery and polish pass
 
 22 December 2026 · Tailscale 1.106.5 · ARM64 emulators running Android 16 and Android 13 · local test control server

@@ -279,6 +279,33 @@ class HealthNotifierTest {
   }
 
   @Test
+  fun engineUpdatesAreHiddenUnlessTheyFixSecurity() = runTest {
+    val (healthFlow, _, notifier) = createRunningNotifier()
+    val update =
+        UnhealthyState(
+            WarnableCode = "update-available",
+            Severity = Health.Severity.low,
+            Title = "Update available",
+            Text = "An update from version 1.106.5 to 1.106.7 is available.",
+        )
+    healthFlow.value = healthState(update)
+    settle()
+    assertTrue(notifier.currentWarnings.value.isEmpty())
+    assertNull(notifier.currentIcon.value)
+
+    val security =
+        update.copy(
+            WarnableCode = "security-update-available",
+            Severity = Health.Severity.medium,
+            Title = "Security update available",
+        )
+    healthFlow.value = healthState(security)
+    settle()
+    assertEquals(setOf(security), notifier.currentWarnings.value)
+    assertTrue(notifier.currentIcon.value != null)
+  }
+
+  @Test
   fun iconSetForConnectivityImpactingWarning() = runTest {
     val (healthFlow, _, notifier) = createRunningNotifier()
 

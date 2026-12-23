@@ -51,6 +51,10 @@ class HealthNotifier(
           // Ignored on Android because we already have a dedicated connected/not connected
           // notification
           "wantrunning-false",
+
+          // Names an engine version that nobody can install into Waymesh. The updater offers
+          // Waymesh releases. Security updates have their own code and stay visible.
+          "update-available",
       )
 
   // These must be initialized before the init block below, which launches a coroutine that can
