@@ -5,6 +5,7 @@
 - Updates from GitHub inside the app, with checksum verification and Android's confirmation.
 - Accounts can be added by server or auth key without replacing the current one, and removed without switching to them.
 - An offline screen that explains the wait, less idle work, and fixes across sharing, exit nodes and VPN hand-offs.
+- Engine 1.106.7 in version 1.1.1. Ordinary engine releases no longer appear as warnings, and security fixes still do.
 
 ## Shipped in the 1.0 series
 
