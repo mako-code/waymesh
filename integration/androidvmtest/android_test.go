@@ -236,6 +236,7 @@ func (e *androidEnv) resetApp(t *testing.T) {
 
 func (e *androidEnv) checkPeerTraffic(t *testing.T) {
 	t.Helper()
+	e.waitForVPN(t)
 	got := e.probe(t, fmt.Sprintf("http://%s/", e.peerIP))
 	if !strings.Contains(got, "exit=0\n") {
 		t.Fatalf("Android probe failed: %q", got)
@@ -246,6 +247,18 @@ func (e *androidEnv) checkPeerTraffic(t *testing.T) {
 	if !strings.Contains(got, "body="+wantBody+"\n") {
 		t.Fatalf("Android probe body does not contain %q: %q", wantBody, got)
 	}
+}
+
+// waitForVPN waits until Android has connected the app's tunnel. The app registers with the
+// control server first, and connecting the tunnel closes the sockets that other apps have open.
+func (e *androidEnv) waitForVPN(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(*waitTimeout); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+		if out, err := e.adb.runOutputAllowError("shell", "dumpsys", "connectivity"); err == nil && strings.Contains(out, "{VPN CONNECTED ") {
+			return
+		}
+	}
+	t.Fatalf("Android did not connect the VPN within %v", *waitTimeout)
 }
 
 func (e *androidEnv) probe(t *testing.T, rawURL string) string {
