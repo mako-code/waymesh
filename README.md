@@ -73,6 +73,8 @@ Open **Settings → Connection controls** to manage profiles, network rules and 
 
 **Private DNS.** With a named provider and an unmanaged split connection, Android continues to handle public lookups. Waymesh resolves visible devices locally by short name or full MagicDNS name. Copy the IP for other apps. This lookup stays inside Waymesh. Exit nodes and managed policies can change DNS behavior.
 
+**NextDNS on one phone.** Add your NextDNS profile under **Settings → DNS settings** to filter this phone while Waymesh is connected, without changing DNS for your tailnet. Set Android's Private DNS to Automatic to use it.
+
 **Places is experimental.** Choose **Settings → Places** to search for a landmark, enter coordinates or use your current location. Choose an arrival or departure action and a radius. Disconnect actions need Android 10 or later. Monitoring needs Google Play services and precise background location access. Android’s geocoder may send your search to its provider. Crossings can be delayed or missed. Keep the VPN on manually if interruptions would put traffic at risk.
 
 **Privacy and automation.** Remote client logging starts off on unmanaged installations. Control by external apps starts off too. Enabling it allows other apps on your phone to request VPN or exit-node changes. Read the [privacy notice](android/src/main/res/raw/waymesh_privacy.txt) before enabling optional features.

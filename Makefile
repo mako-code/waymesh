@@ -306,6 +306,7 @@ go-test: ## Run the Go tests (excludes packages requiring Android NDK)
 	./tool/go test ./libtailscale/tunnelpolicy.go ./libtailscale/tunnelpolicy_test.go
 	./tool/go test ./libtailscale/multitun.go ./libtailscale/multitun_test.go
 	./tool/go test ./libtailscale/filestreams.go ./libtailscale/streamutil.go ./libtailscale/fileops.go ./libtailscale/fileops_test.go ./libtailscale/streamutil_test.go
+	./tool/go test ./libtailscale/nextdns.go ./libtailscale/nextdns_test.go
 	./tool/go test ./libtailscale/networkstatenotifier.go ./libtailscale/networkstatenotifier_test.go ./libtailscale/networkchange_test.go
 	@# The libtailscale package needs the NDK, so its tests run as file sets above.
 	@for f in libtailscale/*_test.go; do \

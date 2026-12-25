@@ -162,6 +162,15 @@ private fun DNSSettingsScreen(
                 }
               }
             }
+        if (!isTv && !state.mdmHiddenFromUser && !com.tailscale.ipn.mdm.MDMSettings.isMDMConfigured)
+            item("nextdns") {
+              Lists.SectionDivider()
+              NextDnsPanel(
+                  running = state.enablement != DNSEnablementState.NOT_RUNNING,
+                  tailscaleDns = state.useCorpDNS,
+                  tailnetServers = state.resolvers.isNotEmpty(),
+              )
+            }
         dnsGroup(R.string.resolvers, state.resolvers)
         dnsGroup(R.string.search_domains, state.domains)
         state.routes.forEach { route ->
