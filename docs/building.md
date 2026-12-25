@@ -37,7 +37,7 @@ The unsigned release APK is in `android/build/outputs/apk/release/`. Keep privat
 
 ## GitHub release APK
 
-Run `make update-oss` only when intentionally refreshing the engine. It resolves the latest stable Tailscale module and takes the Go toolchain revision from that same tag. Review the changes to `go.mod`, `go.sum`, `go.toolchain.rev` and `go.toolchain.sha256`, then run `make version` and check for `VERSION_TRACK="stable"`. To take a specific release instead, run `./tool/go get tailscale.com@v1.106.7` and `./tool/go mod tidy`, then compare `go.toolchain.rev` with the one in that tag. Regular builds use the recorded pin. The APK check compares each packaged engine’s Go version and module checksum against the checked-out release source, so run it from the matching revision.
+Run `make update-oss` only when intentionally refreshing the engine. It takes the latest stable Tailscale release and the Go toolchain that release names. See [Bringing over official Tailscale updates](upstream.md) for a specific release and for changes to the official Android app. Regular builds use the recorded pin. The APK check compares each packaged engine’s Go version and module checksum against the checked-out release source, so run it from the matching revision.
 
 For distribution, build outside user home directories. Even with path trimming, gomobile writes the absolute module replacement directory into Go build metadata. On macOS or Linux, start from a clean checkout of the reviewed commit, then use an isolated directory for the build.
 

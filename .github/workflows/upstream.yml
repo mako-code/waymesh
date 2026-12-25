@@ -1,0 +1,79 @@
+name: Upstream updates
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/upstream.yml"
+      - "scripts/upstream.py"
+      - "scripts/test_upstream.py"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the upstream tool
+        run: python3 scripts/test_upstream.py
+
+  report:
+    if: github.event_name != 'pull_request' && github.repository == 'mako-code/waymesh'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: upstream-report
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out main with its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+          fetch-depth: 0
+
+      - name: Compare with the official engine and app
+        run: |
+          python3 scripts/upstream.py status --markdown > report.md
+          printf '\n[How to bring these over](https://github.com/%s/blob/main/docs/upstream.md)\n' \
+            "$GITHUB_REPOSITORY" >> report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Each entry links a full commit or a version range. An edit notifies
+          # nobody, so comment when one of these was not in the issue before.
+          entries() { grep -oE 'commit/[0-9a-f]{40}|[.]{3}v[0-9.]+' "$1" | sort -u || true; }
+          entries report.md > now.txt
+          issue=$(gh issue list --label upstream --state open --limit 1 --json number --jq '.[].number')
+          if [[ ! -s now.txt ]]; then
+            if [[ -n "$issue" ]]; then
+              gh issue close "$issue" --comment "Waymesh is up to date with the official releases."
+            fi
+          elif [[ -z "$issue" ]]; then
+            gh label create upstream --force --color 0366d6 \
+              --description "New official Tailscale engine or app changes"
+            gh issue create --label upstream --title "Official Tailscale updates to bring over" \
+              --body-file report.md
+          else
+            gh issue view "$issue" --json body --jq .body > before.md
+            entries before.md > before.txt
+            gh issue edit "$issue" --body-file report.md
+            new=$(comm -13 before.txt now.txt | wc -l)
+            if (( new > 0 )); then
+              gh issue comment "$issue" --body "New since the last check: $new. The list above is current."
+            fi
+          fi

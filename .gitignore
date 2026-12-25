@@ -72,3 +72,4 @@ tailscale.version
 
 # local tmp folder
 .tmp/
+__pycache__/

@@ -264,23 +264,14 @@ androidpath:
 	@echo "export ANDROID_SDK_ROOT=$(ANDROID_SDK_ROOT)"
 	@echo 'export PATH=$(ANDROID_HOME)/cmdline-tools/latest/bin:$(ANDROID_HOME)/platform-tools:$$PATH'
 
-# Resolve a release tag, then take the compiler revision from that exact module.
-# Never mix the development branch toolchain with the stable engine.
+.PHONY: upstream
+upstream: ## List new Tailscale engine releases and official Android app commits
+	@python3 scripts/upstream.py status
+
+# Pass ENGINE=v1.106.8 to take a specific stable release instead of the latest.
 .PHONY: update-oss
 update-oss: ## Refresh the Tailscale engine and matching toolchain from the stable track
-	@set -e; \
-		version=$$(./tool/go list -m -f '{{.Version}}' tailscale.com@latest); \
-		echo "$$version" | grep -Eq '^v[0-9]+[.][0-9]*[02468][.][0-9]+$$' || \
-			{ echo "Latest tailscale.com $$version is not a stable (even minor) release" >&2; exit 1; }; \
-		echo "Updating tailscale.com to $$version"; \
-		dir=$$(./tool/go mod download -json "tailscale.com@$$version" | \
-			python3 -c 'import json,sys; print(json.load(sys.stdin)["Dir"])'); \
-		grep -Eq '^[0-9a-f]{40}$$' "$$dir/go.toolchain.rev" || \
-			{ echo "tailscale.com $$version has no usable go.toolchain.rev" >&2; exit 1; }; \
-		./tool/go get "tailscale.com@$$version"; \
-		cmp -s "$$dir/go.toolchain.rev" go.toolchain.rev || cp "$$dir/go.toolchain.rev" go.toolchain.rev; \
-		python3 scripts/update-toolchain-sums.py
-	./tool/go mod tidy
+	@python3 scripts/upstream.py engine $(ENGINE)
 
 # Get the commandline tools package, this provides (among other things) the sdkmanager binary.
 $(ANDROID_HOME)/cmdline-tools/latest/bin/sdkmanager:
