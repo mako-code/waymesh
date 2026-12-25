@@ -23,6 +23,14 @@ object TimeUtil {
     return expiryLabel(expTime - now)
   }
 
+  // Null if control never reported a time, which Go encodes as year 1. Clocks can differ, so a
+  // time slightly ahead of this phone still reads as past.
+  fun lastSeenLabel(goTime: String?, now: Long = Instant.now().toEpochMilli()) =
+      goTime
+          ?.let { runCatching { epochMillisFromGoTime(it) }.getOrNull() }
+          ?.takeIf { it > 0 }
+          ?.let { expiryLabel(minOf(it - now, -1)) }
+
   internal fun expiryLabel(deltaMillis: Long): ComposableStringFormatter {
     val past = deltaMillis < 0
     val seconds = Duration.ofMillis(deltaMillis).abs().seconds

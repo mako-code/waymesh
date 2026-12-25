@@ -54,9 +54,9 @@
 <string name="tools_applied">Routing preferences saved</string>
 <string name="tools_remove">Remove</string>
 <string name="tools_add_link">Add bookmark</string>
-<string name="tools_link_hint">Use an HTTP or HTTPS address without login details. Links are saved locally and open in your browser.</string>
+<string name="tools_link_hint">Web addresses open in your browser. Addresses that start with ssh://, sftp://, smb://, rdp:// or vnc:// open in an app that supports them. Links are saved on this phone, so leave passwords out.</string>
 <string name="tools_name">Name</string>
-<string name="tools_url">Web address</string>
+<string name="tools_url">Address</string>
 <string name="tools_exits">Favorite exit nodes</string>
 <string name="tools_manage_exits">Choose favorites · %1$d</string>
 <string name="tools_profiles">Routing profiles</string>

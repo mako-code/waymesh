@@ -95,6 +95,24 @@ class TimeUtilTest {
   }
 
   @Test
+  fun lastSeenIsPastOrUnknown() {
+    val now = TimeUtil.epochMillisFromGoTime("2026-03-01T12:00:00Z")
+    fun quantity(time: String?) = TimeUtil.lastSeenLabel(time, now)?.quantity
+    assertEquals(
+        ComposableStringFormatter.Quantity(R.plurals.ago_x_hours, 3),
+        quantity("2026-03-01T09:00:00Z"),
+    )
+    // Another clock can run ahead of this phone.
+    assertEquals(
+        TimeUtil.expiryLabel(-1).stringRes,
+        TimeUtil.lastSeenLabel("2026-03-01T12:05:00Z", now)?.stringRes,
+    )
+    for (unknown in listOf(null, "", "0001-01-01T00:00:00Z")) {
+      assertNull(TimeUtil.lastSeenLabel(unknown, now))
+    }
+  }
+
+  @Test
   fun testBadDurationString() {
     val input = "1..0y1.0w1.0d1.0h1.0m1.0s"
     val actual = TimeUtil.duration(input)

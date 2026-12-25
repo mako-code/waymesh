@@ -64,8 +64,10 @@ internal fun DeviceBookmarks(node: Tailcfg.Node) {
                     if (activeAccount() == owner && validBookmark(link.url)) {
                       runCatching {
                         context.startActivity(
-                            Intent(Intent.ACTION_VIEW, link.url.toUri())
-                                .addCategory(Intent.CATEGORY_BROWSABLE),
+                            Intent(Intent.ACTION_VIEW, link.url.toUri()).apply {
+                              // SSH and file apps rarely declare this category.
+                              if (isWebLink(link.url)) addCategory(Intent.CATEGORY_BROWSABLE)
+                            },
                         )
                       }
                           .onFailure { launchFailure() }

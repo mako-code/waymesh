@@ -35,6 +35,17 @@ class PendingFileQueueTest {
   }
 
   @Test
+  fun openingFromTheNotificationClearsTheBanner() {
+    val other =
+        file.copy(Name = "b.pdf", PartialPath = "b.partial", FinalPath = "content://files/b")
+    queue.observe(listOf(file, other))
+    queue.consumeUri(file.FinalPath!!)
+    assertEquals(listOf(other), queue.pending.value)
+    queue.observe(listOf(file, other))
+    assertEquals(listOf(other), queue.pending.value)
+  }
+
+  @Test
   fun duplicateSnapshotNeverResurrectsAConsumedFile() {
     queue.observe(listOf(file, file))
     assertEquals(listOf(file), queue.pending.value)

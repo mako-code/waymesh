@@ -42,3 +42,4 @@ python3 scripts/upstream.py skip 8219dc7ab4 "Why Waymesh does not need it."
 - `c9db6520e1` android: cache EncryptedSharedPreferences instead of rebuilding (#993). `App.kt` already keeps one preferences instance.
 - `8219dc7ab4` android: fix Taildrop sending the previously shared file (#997). `ShareRequestViewModel` clears the previous files before it loads new ones, so equal names and sizes still replace them.
 - `e2465cc6d2` android: fix back button animation to match nav button (#1001). Waymesh already uses its own transitions for the Back gesture.
+- `dd04bf3f17` android: nested graphs for settings and exit-nodes (#994). It splits the navigation setup into separate files without changing behavior, and Waymesh has its own pages and transitions there.

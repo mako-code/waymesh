@@ -237,6 +237,14 @@ func pollUIFor(t *testing.T, adb adbRunner, what string, timeout time.Duration, 
 func notResponding(s uiScreen) (title string, wait uiNode, ok bool) {
 	wait, ok = s.find(withResourceIDSuffix(":id/aerr_wait"))
 	alert, _ := s.find(withResourceIDSuffix(":id/alertTitle"))
+
+	// Wait lets the hung launcher repeatedly interrupt taps during login.
+	if ok && alert.Text == "Pixel Launcher isn't responding" {
+		if closeApp, found := s.find(withResourceIDSuffix(":id/aerr_close")); found {
+			return alert.Text, closeApp, true
+		}
+	}
+
 	return alert.Text, wait, ok
 }
 
@@ -285,13 +293,18 @@ func tap(t *testing.T, adb adbRunner, n uiNode) {
 	adb.shell(t, "input", "tap", strconv.Itoa(x), strconv.Itoa(y))
 }
 
-func swipeUp(t *testing.T, adb adbRunner) {
+func screenSize(t *testing.T, adb adbRunner) (w, h int) {
 	t.Helper()
 	out := adb.shellOutput(t, "wm", "size")
-	var w, h int
 	if _, err := fmt.Sscanf(strings.TrimSpace(out[strings.LastIndex(out, ":")+1:]), "%dx%d", &w, &h); err != nil {
 		t.Fatalf("parsing wm size %q: %v", out, err)
 	}
+	return w, h
+}
+
+func swipeUp(t *testing.T, adb adbRunner) {
+	t.Helper()
+	w, h := screenSize(t, adb)
 	adb.shell(t, "input", "swipe", strconv.Itoa(w/2), strconv.Itoa(h*3/4), strconv.Itoa(w/2), strconv.Itoa(h/4))
 }
 
@@ -493,7 +506,7 @@ func TestNotResponding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if title, wait, ok := notResponding(s); !ok || title != "Pixel Launcher isn't responding" || wait.Text != "Wait" {
+	if title, wait, ok := notResponding(s); !ok || title != "Pixel Launcher isn't responding" || wait.Text != "Close app" {
 		t.Errorf("notResponding = %q, %+v, %v; want the Pixel Launcher title and the Wait button", title, wait, ok)
 	}
 	normal, err := parseUIDump(sampleUIDump)
