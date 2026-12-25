@@ -4,10 +4,23 @@
 package com.tailscale.ipn
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NetworkChangeCallbackTest {
+  @Test
+  fun privateDnsStaysNamedUntilANewNetworkIsSettled() {
+    assertTrue(usesNamedPrivateDns("dns.example", settled = false, previous = false))
+    // A network that Android has only just announced.
+    assertTrue(usesNamedPrivateDns(null, settled = false, previous = true))
+    // The user turned Private DNS off or chose Automatic.
+    assertFalse(usesNamedPrivateDns(null, settled = true, previous = true))
+    assertFalse(usesNamedPrivateDns("", settled = true, previous = true))
+    assertFalse(usesNamedPrivateDns(null, settled = false, previous = false))
+  }
+
   @Test
   fun prefersValidatedNetworkWithDns() {
     val result =

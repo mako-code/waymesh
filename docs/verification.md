@@ -1,5 +1,15 @@
 # Waymesh verification
 
+## Private DNS with NextDNS
+
+25 December 2026 · Emulators running Android 13 and 16 · strict Private DNS set to dns.nextdns.io · no exit node · local test control server
+
+- Over eight reconnects on a slow connection, the previous build pointed the VPN at its own DNS servers for a moment on every one on Android 16 and rebuilt the tunnel twice each time. The new build did neither. Android 13 never showed this.
+- Android tested the VPN during outages of 10, 40, 75 and 75 seconds and reported "Private DNS server cannot be accessed" each time. After the network was back, the previous build kept that message for up to 51 seconds on Android 16 and 19 seconds on Android 13. The new build cleared it within 1.2 seconds.
+- Turning Private DNS off restored the VPN's DNS servers.
+
+A physical phone and a real carrier handoff were not tested.
+
 ## Engine 1.106.7
 
 23 December 2026 · Tailscale 1.106.7 · ARM64 emulator running Android 16 · local test control server
