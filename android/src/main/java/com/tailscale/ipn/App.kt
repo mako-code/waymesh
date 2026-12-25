@@ -200,6 +200,7 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     favoritesManager = FavoritesManager(Notifier.state, Notifier.netmap, applicationScope)
     connectivityManager = this.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     NetworkChangeCallback.monitorDnsChanges(connectivityManager, dns)
+    VpnValidation.monitor(connectivityManager, applicationScope)
     initViewModels()
     Everyday.start(this)
     applicationScope.launch {

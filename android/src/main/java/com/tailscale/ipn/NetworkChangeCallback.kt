@@ -41,6 +41,17 @@ internal fun <T> pickPreferredNetwork(candidates: List<NetworkCandidate<T>>): T?
   return preferred
 }
 
+/**
+ * Whether Android sends DNS to a named provider.
+ *
+ * Android 16 announces a network before it adds the provider, which looks the same as Private DNS
+ * being off. Rebuilding the VPN for that moment would send the check of the provider into the
+ * tunnel. Keep the previous answer until the network is settled: Android validates it only after
+ * the provider works, and a provider that disappears from a network was turned off.
+ */
+internal fun usesNamedPrivateDns(provider: String?, settled: Boolean, previous: Boolean) =
+    !provider.isNullOrBlank() || (previous && !settled)
+
 object NetworkChangeCallback {
 
   private const val TAG = "NetworkChangeCallback"
@@ -48,6 +59,7 @@ object NetworkChangeCallback {
   private data class NetworkInfo(
       var candidate: NetworkCandidate<Network>? = null,
       var linkProps: LinkProperties? = null,
+      var hadPrivateDnsProvider: Boolean = false,
   )
 
   private data class PublishedNetwork(
@@ -59,6 +71,9 @@ object NetworkChangeCallback {
 
   // Retain only the mode, never the provider hostname (it can contain an account ID).
   internal val namedPrivateDns = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+  // The network below the VPN, once Android has confirmed that it reaches the internet.
+  internal val validatedNetwork = kotlinx.coroutines.flow.MutableStateFlow<Network?>(null)
 
   private val lock = ReentrantLock()
 
@@ -153,6 +168,7 @@ object NetworkChangeCallback {
             lock.withLock {
               val info = activeNetworks[network] ?: return
               info.linkProps = linkProperties
+              if (!providerOf(linkProperties).isNullOrBlank()) info.hadPrivateDnsProvider = true
               info.candidate = info.candidate?.copy(hasDns = linkProperties.dnsServers.isNotEmpty())
               if (
                   recomputeDefaultNetworkLocked("onLinkPropertiesChanged") ||
@@ -201,6 +217,9 @@ object NetworkChangeCallback {
     return pickPreferredNetwork(activeNetworks.values.mapNotNull { it.candidate })
   }
 
+  private fun providerOf(props: LinkProperties): String? =
+      if (android.os.Build.VERSION.SDK_INT >= 28) props.privateDnsServerName else null
+
   // Update cached default network + log interface name. Return whether or not default network
   // changed.
   private fun recomputeDefaultNetworkLocked(why: String): Boolean {
@@ -212,6 +231,18 @@ object NetworkChangeCallback {
     val info = if (newNetwork != null) activeNetworks[newNetwork] else null
     cachedDefaultNetworkInfo = info
     cachedDefaultInterfaceName = info?.linkProps?.interfaceName
+    val validated = info?.candidate?.validated == true
+    validatedNetwork.value = newNetwork?.takeIf { validated }
+    // The DHCP list need not change when the user switches Private DNS modes, so this is separate
+    // from the published network. Set it first, because publishing can rebuild the VPN.
+    info?.linkProps?.let {
+      namedPrivateDns.value =
+          usesNamedPrivateDns(
+              providerOf(it),
+              validated || info.hadPrivateDnsProvider,
+              namedPrivateDns.value,
+          )
+    }
 
     if (newNetwork != oldNetwork) {
       TSLog.d(
@@ -253,10 +284,6 @@ object NetworkChangeCallback {
             }
             PublishedNetwork(null, "", "", "")
           } else {
-            // The DHCP list need not change when the user switches Private DNS modes.
-            if (android.os.Build.VERSION.SDK_INT >= 28) {
-              namedPrivateDns.value = !props.privateDnsServerName.isNullOrBlank()
-            }
             val sb = StringBuilder()
             for (ip in props.dnsServers) {
               sb.append(ip.hostAddress).append(" ")

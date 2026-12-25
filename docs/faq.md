@@ -24,6 +24,10 @@ Your administrator needs to authorize this device. Waymesh waits before routing 
 
 With a named Android Private DNS provider and a normal split connection, search in Waymesh for the short name or full MagicDNS name. This looks up visible devices locally. Copy the IP for apps that cannot resolve the name. An exit node or a managed policy can change DNS behavior.
 
+## Why does Android say that the Private DNS server cannot be accessed?
+
+With a named provider such as NextDNS, Android tests the provider through the VPN as well. While your phone is offline that test fails, and Android may say so. The message should go away within a few seconds of being back online. If it stays, check the provider's address in Android's Private DNS setting and report it with your Android version.
+
 ## How do I use the home screen widget?
 
 Touch and hold an empty spot on your home screen, choose **Widgets**, then find **Waymesh** and drag the widget into place.
