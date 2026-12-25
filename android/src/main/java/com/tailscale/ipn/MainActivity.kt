@@ -3,6 +3,7 @@
 
 package com.tailscale.ipn
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
@@ -14,6 +15,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration.SCREENLAYOUT_SIZE_LARGE
 import android.content.res.Configuration.SCREENLAYOUT_SIZE_MASK
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.provider.Settings
@@ -312,6 +314,8 @@ class MainActivity : ComponentActivity() {
           }
         }
     viewModel.setVpnPermissionLauncher(vpnPermissionLauncher)
+    val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val directoryPickerLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
           if (uri != null) {
@@ -334,6 +338,10 @@ class MainActivity : ComponentActivity() {
                 )
             if (writePermission == PackageManager.PERMISSION_GRANTED) {
               TSLog.d("MainActivity", "Write permission granted for $uri")
+              // Files can arrive from now on, also while the app is closed.
+              if (Build.VERSION.SDK_INT >= 33 && !AndroidTVUtil.isAndroidTV()) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+              }
 
               lifecycleScope.launch(Dispatchers.IO) {
                 try {

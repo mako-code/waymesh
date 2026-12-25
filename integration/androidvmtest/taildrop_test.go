@@ -53,13 +53,33 @@ func taildropSendAndLeave(t *testing.T, e *androidEnv) {
 func taildropReceive(t *testing.T, e *androidEnv) {
 	showMainScreen(t, e)
 	waitForConnected(t, e)
+	e.adb.shell(t, "pm", "grant", androidPackage, "android.permission.POST_NOTIFICATIONS")
 	name, content := taildropFile(t, "receive", 32<<10)
 	sent := e.peerSendsFile(t, name, []byte(content))
 	pickTaildropFolder(t, e)
 	if err := <-sent; err != nil {
 		t.Fatalf("tsnet peer PushFile: %v", err)
 	}
+	openFromNotification(t, e, name)
 	checkDeviceFile(t, e, "/sdcard/Documents/"+name, content)
+}
+
+// openFromNotification taps the notification of a received file, which is all there is to go by
+// while the app is closed. The emulator may have no app for the file. Its folder opens then.
+func openFromNotification(t *testing.T, e *androidEnv, name string) {
+	t.Helper()
+	e.adb.shell(t, "input", "keyevent", "HOME")
+	e.adb.shell(t, "cmd", "statusbar", "expand-notifications")
+	tap(t, e.adb, waitForNode(t, e.adb, "the notification for "+name, withText(name)))
+	pollUI(t, e.adb, "an app showing the file or its folder", func(s uiScreen) bool {
+		out := e.adb.shellOutput(t, "dumpsys activity activities | grep -E 'ResumedActivity'")
+		return s.pkg() != "com.android.systemui" && !strings.Contains(out, androidPackage+"/") &&
+			!strings.Contains(strings.ToLower(out), "launcher")
+	})
+	if out := e.adb.shellOutput(t, "dumpsys", "notification", "--noredact"); strings.Contains(out, "android.text=String ("+name+")") {
+		t.Errorf("the notification for %s stayed after it was opened", name)
+	}
+	showMainScreen(t, e)
 }
 
 func shareFromProbe(t *testing.T, e *androidEnv, name, content string, copies int) {

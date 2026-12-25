@@ -192,7 +192,7 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
           null
         }
     if (renamed != null) {
-      runCatching { maybeNotifyInlineShare(ctx, renamed.toString(), targetName) }
+      runCatching { notifyReceived(ctx, renamed.toString(), targetName, finalName) }
       return renamed.toString()
     }
 
@@ -216,35 +216,43 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
     // The file has arrived, so a leftover partial must not fail the transfer.
     runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, srcUri) }
         .onFailure { TSLog.w("renameFile", "could not delete partial: ${it.message}") }
-    runCatching { maybeNotifyInlineShare(ctx, dest.uri.toString(), targetName) }
+    runCatching { notifyReceived(ctx, dest.uri.toString(), targetName, finalName) }
     return dest.uri.toString()
   }
 
-  // Inline shares are saved like any other Taildrop file; this only adds the notification
-  // and inbox entry on top. Anything unreadable or undecodable just stays a plain file.
-  private fun maybeNotifyInlineShare(ctx: Context, uri: String, targetName: String) {
-    if (!InlineShare.matches(targetName)) return
-    val parsed = runCatching { uri.toUri() }.getOrNull() ?: return
+  // Inline shares are saved like any other Taildrop file; they only get a richer notification
+  // and an inbox entry on top. Anything unreadable or undecodable just stays a plain file.
+  private fun notifyReceived(ctx: Context, uri: String, targetName: String, savedName: String) {
+    val pending = inlineShare(ctx, uri, targetName)
+    if (pending == null) {
+      TaildropNotifier.notifyFile(ctx, uri, savedName)
+      return
+    }
+    Notifier.appendInlineShare(pending)
+    TaildropNotifier.notify(ctx, pending)
+  }
+
+  private fun inlineShare(ctx: Context, uri: String, targetName: String): PendingInlineShare? {
+    if (!InlineShare.matches(targetName)) return null
+    val parsed = runCatching { uri.toUri() }.getOrNull() ?: return null
     val size = runCatching { lengthOfUri(ctx, parsed) }.getOrDefault(-1L)
     if (size > InlineShare.MAX_BYTES) {
       TSLog.w("ShareFileHelper", "inline share $targetName too large to decode ($size bytes)")
-      return
+      return null
     }
     val bytes =
         runCatching {
           ctx.contentResolver.openInputStream(parsed)?.use { it.readPreview(InlineShare.MAX_BYTES) }
         }
             .onFailure { TSLog.w("ShareFileHelper", "inline share read failed: $it") }
-            .getOrNull() ?: return
+            .getOrNull() ?: return null
     val share =
         InlineShare.decode(targetName, bytes)
             ?: run {
               TSLog.w("ShareFileHelper", "inline share decode failed: $targetName, ${bytes.size}B")
-              return
+              return null
             }
-    val pending = PendingInlineShare(kind = share.kind, content = share.content, uri = uri)
-    Notifier.appendInlineShare(pending)
-    TaildropNotifier.notify(ctx, pending)
+    return PendingInlineShare(kind = share.kind, content = share.content, uri = uri)
   }
 
   private fun lengthOfUri(ctx: Context, uri: Uri): Long =

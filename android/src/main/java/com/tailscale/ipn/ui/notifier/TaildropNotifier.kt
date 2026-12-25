@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -23,20 +24,39 @@ object TaildropNotifier {
   private const val TAG = "TaildropNotifier"
   // Notification extras cross a binder transaction; keep the preview well clear of its limit.
   private const val PREVIEW_CHARS = 120
+  // Files sent together arrive one by one. Only the first of them makes a sound.
+  private const val QUIET_MS = 10_000L
+  private var lastFile = -QUIET_MS
+
+  @Synchronized
+  internal fun joinsPrevious(now: Long): Boolean {
+    val joins = now - lastFile < QUIET_MS
+    lastFile = now
+    return joins
+  }
 
   fun cancel(context: Context, id: String) {
     NotificationManagerCompat.from(context).cancel(id.hashCode())
   }
 
-  fun notify(context: Context, pending: PendingInlineShare) {
-    if (
-        ActivityCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
+  fun notifyFile(context: Context, uri: String, name: String) {
+    val tapIntent =
+        Intent(context, InlineShareActivity::class.java)
+            .putExtra(InlineShareActionReceiver.EXTRA_FILE, uri)
+    val quiet = joinsPrevious(SystemClock.elapsedRealtime())
+    post(
+        context,
+        uri,
+        context.getString(R.string.taildrop_file_received),
+        name.take(PREVIEW_CHARS),
+        context.getString(R.string.taildrop_tap_to_open),
+        tapIntent,
     ) {
-      TSLog.d(TAG, "POST_NOTIFICATIONS not granted; skipping inline share notification")
-      return
+      setAutoCancel(true).setSilent(quiet)
     }
+  }
 
+  fun notify(context: Context, pending: PendingInlineShare) {
     val title: String
     val body: String
     val subtitle: String
@@ -54,18 +74,8 @@ object TaildropNotifier {
     }
 
     val tapIntent =
-        Intent(context, InlineShareActivity::class.java).apply {
-          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
-          putExtra(InlineShareActionReceiver.EXTRA_ID, pending.id)
-        }
-
-    val pendingIntent =
-        PendingIntent.getActivity(
-            context,
-            pending.id.hashCode(),
-            tapIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        Intent(context, InlineShareActivity::class.java)
+            .putExtra(InlineShareActionReceiver.EXTRA_ID, pending.id)
 
     // Without a delete intent a swipe-away is invisible to us, leaving the inbox entry
     // (and, for URLs, the file) behind.
@@ -83,7 +93,39 @@ object TaildropNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-    // Shared text is often a secret, so the lock screen leaves it out.
+    post(context, pending.id, title, body, subtitle, tapIntent) {
+      setAutoCancel(false).setDeleteIntent(dismissPendingIntent)
+    }
+  }
+
+  private fun post(
+      context: Context,
+      id: String,
+      title: String,
+      body: String,
+      subtitle: String,
+      tapIntent: Intent,
+      customize: NotificationCompat.Builder.() -> NotificationCompat.Builder,
+  ) {
+    if (
+        ActivityCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+    ) {
+      TSLog.d(TAG, "POST_NOTIFICATIONS not granted; skipping Taildrop notification")
+      return
+    }
+
+    val pendingIntent =
+        PendingIntent.getActivity(
+            context,
+            id.hashCode(),
+            tapIntent.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS,
+            ),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    // Shared text is often a secret, and so can a file name be. The lock screen leaves both out.
     val redacted =
         NotificationCompat.Builder(context, App.FILE_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
@@ -100,12 +142,11 @@ object TaildropNotifier {
             .setContentText(body)
             .setSubText(subtitle)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setAutoCancel(false)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(pendingIntent)
-            .setDeleteIntent(dismissPendingIntent)
+            .customize()
             .build()
 
-    NotificationManagerCompat.from(context).notify(pending.id.hashCode(), notification)
+    NotificationManagerCompat.from(context).notify(id.hashCode(), notification)
   }
 }

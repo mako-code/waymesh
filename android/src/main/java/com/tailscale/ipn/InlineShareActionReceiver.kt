@@ -11,6 +11,7 @@ import android.os.Bundle
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.notifier.TaildropNotifier
 import com.tailscale.ipn.util.InlineShareConsumer
+import com.tailscale.ipn.util.ReceivedFiles
 
 // A notification tap must target an activity directly. Android can block
 // attempts to launch a browser from a notification broadcast receiver.
@@ -18,6 +19,10 @@ class InlineShareActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     try {
+      intent.getStringExtra(InlineShareActionReceiver.EXTRA_FILE)?.let { uri ->
+        if (ReceivedFiles.open(this, ReceivedFiles.parse(uri))) ReceivedFiles.opened.tryEmit(uri)
+        return
+      }
       val id = intent.getStringExtra(InlineShareActionReceiver.EXTRA_ID) ?: return
       val share = Notifier.inlineShareInbox.value.find { it.id == id } ?: return
       if (InlineShareConsumer.consume(this, share)) {
@@ -35,6 +40,7 @@ class InlineShareActionReceiver : BroadcastReceiver() {
   companion object {
     const val ACTION_DISMISS = "app.waymesh.android.INLINE_SHARE_DISMISS"
     const val EXTRA_ID = "id"
+    const val EXTRA_FILE = "file"
   }
 
   // Looking the share up by id makes this idempotent: whichever of tap or swipe lands

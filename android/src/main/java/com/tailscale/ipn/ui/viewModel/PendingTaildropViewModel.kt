@@ -3,19 +3,15 @@
 package com.tailscale.ipn.ui.viewModel
 
 import android.content.Context
-import android.content.Intent
-import android.provider.DocumentsContract
-import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.tailscale.ipn.TaildropDirectoryStore
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.notifier.TaildropNotifier
 import com.tailscale.ipn.util.InlineShare
 import com.tailscale.ipn.util.InlineShareConsumer
 import com.tailscale.ipn.util.PendingInlineShare
-import com.tailscale.ipn.util.TSLog
+import com.tailscale.ipn.util.ReceivedFiles
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -68,11 +64,13 @@ internal class PendingFileQueue {
     unread.remove(id)
     files.value = unread.values.toList()
   }
+
+  fun consumeUri(uri: String) {
+    if (unread.values.removeAll { it.FinalPath == uri }) files.value = unread.values.toList()
+  }
 }
 
 class PendingTaildropViewModel : ViewModel() {
-  private val TAG = "PendingTaildropViewModel"
-
   sealed class PendingTaildropItem {
     abstract val id: String
 
@@ -100,6 +98,7 @@ class PendingTaildropViewModel : ViewModel() {
 
   init {
     viewModelScope.launch { Notifier.incomingFiles.collect { files.observe(it) } }
+    viewModelScope.launch { ReceivedFiles.opened.collect(files::consumeUri) }
     // Auto-dismiss the bottom sheet when the queue empties out, so the dismissal
     // tracks pendingItems instead of relying on a stale .value check after each consume.
     viewModelScope.launch {
@@ -133,7 +132,11 @@ class PendingTaildropViewModel : ViewModel() {
 
   fun dismiss(context: Context, item: PendingTaildropItem) {
     when (item) {
-      is PendingTaildropItem.File -> files.consume(item.id) { true }
+      is PendingTaildropItem.File ->
+          files.consume(item.id) {
+            cancelNotification(context, it)
+            true
+          }
       is PendingTaildropItem.InlineShareItem -> {
         if (Notifier.inlineShareInbox.value.none { it.id == item.id }) return
         InlineShareConsumer.dismiss(context, item.share)
@@ -144,53 +147,14 @@ class PendingTaildropViewModel : ViewModel() {
   }
 
   private fun openFile(context: Context, partial: Ipn.PartialFile): Boolean {
-    val uri =
-        partial.FinalPath?.takeIf { it.isNotBlank() }
-            ?.let { runCatching { it.toUri() }.getOrNull() }
-    if (uri == null) {
-      openTaildropFolder(context)
-      return false
-    }
-    val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull() ?: "*/*"
-    val intent =
-        Intent(Intent.ACTION_VIEW).apply {
-          setDataAndType(uri, mime)
-          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-    return try {
-      context.startActivity(intent)
-      true
-    } catch (e: Exception) {
-      TSLog.w(TAG, "openFile fallback to folder: ${e.javaClass.simpleName}")
-      openTaildropFolder(context)
-      false
-    }
+    val opened = ReceivedFiles.open(context, ReceivedFiles.parse(partial.FinalPath))
+    if (opened) cancelNotification(context, partial)
+    return opened
   }
 
-  fun openTaildropFolder(context: Context) {
-    val treeUri =
-        runCatching { TaildropDirectoryStore.loadSavedDir() }.getOrNull()
-            ?: run {
-              TSLog.w(TAG, "openTaildropFolder: no saved Taildrop dir")
-              return
-            }
-    val docUri =
-        runCatching {
-          DocumentsContract.buildDocumentUriUsingTree(
-              treeUri,
-              DocumentsContract.getTreeDocumentId(treeUri),
-          )
-        }
-            .getOrNull() ?: treeUri
-    val intent =
-        Intent(Intent.ACTION_VIEW).apply {
-          setDataAndType(docUri, "vnd.android.document/directory")
-          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-    try {
-      context.startActivity(intent)
-    } catch (e: Exception) {
-      TSLog.w(TAG, "openTaildropFolder failed: $e")
-    }
+  private fun cancelNotification(context: Context, partial: Ipn.PartialFile) {
+    partial.FinalPath?.let { TaildropNotifier.cancel(context, it) }
   }
+
+  fun openTaildropFolder(context: Context) = ReceivedFiles.openFolder(context)
 }
