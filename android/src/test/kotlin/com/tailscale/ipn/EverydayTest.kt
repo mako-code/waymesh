@@ -62,13 +62,17 @@ class EverydayTest {
   private val profile = RoutePreset("Home", "server", true, true, setOf("org.example"))
 
   @Test
-  fun bookmarkIsAWebLinkWithoutEmbeddedCredentials() {
+  fun bookmarkNeverHoldsAPasswordOrRunsCode() {
     for (s in
         listOf(
             "https://home.local:8080/photos",
             "http://100.64.0.2",
             "http://[::1]:8000",
             "https://nas",
+            "ssh://emre@nas:2222",
+            "sftp://nas.example.ts.net",
+            "smb://nas/photos",
+            "vnc://100.64.0.2:5900",
         )) assertTrue(s, validBookmark(s))
     for (s in
         listOf(
@@ -76,6 +80,11 @@ class EverydayTest {
             "file:///tmp/x",
             "intent://home",
             "https://name:password@home.local",
+            "https://name@home.local",
+            "ssh://name:password@nas",
+            "ssh://name%3Apassword@nas",
+            "ssh:nas",
+            "tel:123",
             "https://:80",
             "https://home:65536",
             "https://home\n",

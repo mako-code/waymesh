@@ -27,7 +27,7 @@ Waymesh uses the Tailscale network engine and works with your existing tailnet. 
 | What you want to do | How it works in Waymesh |
 | --- | --- |
 | Get connected | Open sign-in in a browser tab, retry a failed handoff and keep the VPN off while waiting for device approval. |
-| Find a machine | Rotate the globe, tap a label or search by name, owner or IP without leaving Home. Pin favorites and save web shortcuts. |
+| Find a machine | Rotate the globe, tap a label or search by name, owner or IP without leaving Home. Pin favorites and save web, SSH or file-share shortcuts. |
 | Switch between home and travel | Apply a saved combination of exit node, network DNS preference and split tunneling rules. |
 | Take a break | Pause for 15 minutes or an hour on Android 10 and later. A manual disconnect suspends automatic connections until you opt back in. |
 | Check a connection | View ping times and direct or relayed replies. Open Network health for a suggested next step. |

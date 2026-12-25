@@ -38,14 +38,17 @@ internal suspend fun activeAccount(): String? =
       accountKey(awaitSingleCallback(Client(this)::currentProfile).getOrNull())
     }
 
+private val appSchemes = setOf("ssh", "sftp", "smb", "rdp", "vnc")
+
+internal fun isWebLink(raw: String) = raw.startsWith("https://") || raw.startsWith("http://")
+
 internal fun validBookmark(raw: String): Boolean = runCatching {
   val uri = URI(raw)
-  uri.scheme in setOf("https", "http") &&
-      !uri.host.isNullOrBlank() &&
-      uri.userInfo == null &&
-      uri.port != 0 &&
-      uri.port <= 65535 &&
-      raw.length <= 2048
+  // Other addresses often need a user name. A password must never be saved.
+  val allowed =
+      if (isWebLink(raw)) uri.userInfo == null
+      else uri.scheme in appSchemes && uri.userInfo?.contains(':') != true
+  allowed && !uri.host.isNullOrBlank() && uri.port != 0 && uri.port <= 65535 && raw.length <= 2048
 }
     .getOrDefault(false)
 
