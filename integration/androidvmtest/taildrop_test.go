@@ -12,6 +12,7 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -66,20 +67,45 @@ func taildropReceive(t *testing.T, e *androidEnv) {
 
 // openFromNotification taps the notification of a received file, which is all there is to go by
 // while the app is closed. The emulator may have no app for the file. Its folder opens then.
+//
+// The timer in the VPN notification changes every second, so uiautomator never gets an idle screen
+// to dump while the shade is open. Ask Android instead. Alerting notifications come first, which
+// puts this one right below the quick settings.
 func openFromNotification(t *testing.T, e *androidEnv, name string) {
 	t.Helper()
+	posted := func() bool {
+		return strings.Contains(e.adb.shellOutput(t, "dumpsys", "notification", "--noredact"), "android.text=String ("+name+")")
+	}
+	if !waitUntil(posted) {
+		t.Fatalf("Android has no notification for %s", name)
+	}
+	t.Cleanup(func() { e.adb.runAllowError(t, "shell", "cmd", "statusbar", "collapse") })
 	e.adb.shell(t, "input", "keyevent", "HOME")
 	e.adb.shell(t, "cmd", "statusbar", "expand-notifications")
-	tap(t, e.adb, waitForNode(t, e.adb, "the notification for "+name, withText(name)))
-	pollUI(t, e.adb, "an app showing the file or its folder", func(s uiScreen) bool {
-		out := e.adb.shellOutput(t, "dumpsys activity activities | grep -E 'ResumedActivity'")
-		return s.pkg() != "com.android.systemui" && !strings.Contains(out, androidPackage+"/") &&
-			!strings.Contains(strings.ToLower(out), "launcher")
-	})
-	if out := e.adb.shellOutput(t, "dumpsys", "notification", "--noredact"); strings.Contains(out, "android.text=String ("+name+")") {
+	time.Sleep(2 * time.Second)
+	w, h := screenSize(t, e.adb)
+	e.adb.shell(t, "input", "tap", strconv.Itoa(w/2), strconv.Itoa(h*38/100))
+	var front string
+	if !waitUntil(func() bool {
+		front = e.adb.shellOutput(t, "dumpsys activity activities | grep -E 'ResumedActivity'")
+		return !strings.Contains(front, androidPackage+"/") && !strings.Contains(strings.ToLower(front), "launcher")
+	}) {
+		t.Fatalf("tapping the notification for %s opened neither the file nor its folder:\n%s", name, front)
+	}
+	t.Logf("the notification opened %s", strings.TrimSpace(front))
+	if !waitUntil(func() bool { return !posted() }) {
 		t.Errorf("the notification for %s stayed after it was opened", name)
 	}
 	showMainScreen(t, e)
+}
+
+func waitUntil(done func() bool) bool {
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
+		if done() {
+			return true
+		}
+	}
+	return false
 }
 
 func shareFromProbe(t *testing.T, e *androidEnv, name, content string, copies int) {

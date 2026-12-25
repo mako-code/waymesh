@@ -293,13 +293,18 @@ func tap(t *testing.T, adb adbRunner, n uiNode) {
 	adb.shell(t, "input", "tap", strconv.Itoa(x), strconv.Itoa(y))
 }
 
-func swipeUp(t *testing.T, adb adbRunner) {
+func screenSize(t *testing.T, adb adbRunner) (w, h int) {
 	t.Helper()
 	out := adb.shellOutput(t, "wm", "size")
-	var w, h int
 	if _, err := fmt.Sscanf(strings.TrimSpace(out[strings.LastIndex(out, ":")+1:]), "%dx%d", &w, &h); err != nil {
 		t.Fatalf("parsing wm size %q: %v", out, err)
 	}
+	return w, h
+}
+
+func swipeUp(t *testing.T, adb adbRunner) {
+	t.Helper()
+	w, h := screenSize(t, adb)
 	adb.shell(t, "input", "swipe", strconv.Itoa(w/2), strconv.Itoa(h*3/4), strconv.Itoa(w/2), strconv.Itoa(h/4))
 }
 
