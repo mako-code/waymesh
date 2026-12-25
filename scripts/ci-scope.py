@@ -24,6 +24,7 @@ def scope(paths):
             "android/src/main/java/com/tailscale/ipn/ui/view/AppearanceView.kt",
             ".github/dependabot.yml", ".github/pull_request_template.md",
             ".github/workflows/go_mod_tidy.yml", ".github/workflows/license-headers.yml",
+            ".github/workflows/upstream.yml", "scripts/upstream.py", "scripts/test_upstream.py",
         }:
             result = "quick"
         else:

@@ -24,4 +24,4 @@ The Android app uses Jetpack Compose and a Go VPN engine. The Android applicatio
 
 Use [local checks](building.md#local-build) for fast feedback. The [emulator suite](../integration/androidvmtest) uses a test control server and synthetic peers. Integration uses Waymesh Dev and its debug-only login receiver. The smoke workflow drives a minified build through the UI with a temporary signing key. These tests clear app data and change emulator settings. Use a disposable emulator only.
 
-Go changes require a fresh native archive. The Makefile builds it with gomobile and Gradle packages it from android/libs. Keep engine updates separate from UI work. See the [build guide](building.md#github-release-apk) for version and ABI checks.
+Go changes require a fresh native archive. The Makefile builds it with gomobile and Gradle packages it from android/libs. Keep engine updates separate from UI work. See [official updates](upstream.md) for both and the [build guide](building.md#github-release-apk) for version and ABI checks.
