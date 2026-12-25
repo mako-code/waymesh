@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -20,8 +21,11 @@ IDENTITY = {
 
 class EngineTest(unittest.TestCase):
     def test_latest_is_the_highest_even_minor_release(self):
-        listed = "v1.106.9\nv1.106.10\nv1.107.3\nv1.108.0-pre\nv1.98.20\n"
-        with mock.patch.object(upstream, "download", return_value=listed):
+        listed = [
+            {"tag_name": tag, "prerelease": tag == "v1.108.0", "draft": tag == "v1.108.2"}
+            for tag in ("v1.106.9", "v1.106.10", "v1.107.3", "v1.108.0", "v1.108.2", "v1.98.20")
+        ]
+        with mock.patch.object(upstream, "download", return_value=json.dumps(listed)):
             self.assertEqual(upstream.latest_engine(), "v1.106.10")
 
     def test_development_versions_are_refused_before_anything_changes(self):

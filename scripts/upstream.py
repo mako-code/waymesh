@@ -3,6 +3,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Bring official Tailscale updates into Waymesh. See docs/upstream.md."""
 import argparse
+import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -12,7 +14,8 @@ import urllib.request
 ROOT = Path(__file__).resolve().parent.parent
 APP = "https://github.com/tailscale/tailscale-android"
 REF = "refs/upstream/main"
-PROXY = "https://proxy.golang.org/tailscale.com/@v/list"
+# Some tags are test candidates that Tailscale never releases, so tags are not enough.
+RELEASES = "https://api.github.com/repos/tailscale/tailscale/releases"
 TOOLCHAIN = "https://raw.githubusercontent.com/tailscale/tailscale/{}/go.toolchain.rev"
 # Upstream follows development engines and Waymesh follows stable ones, so a
 # commit that only moves the pin never applies.
@@ -24,8 +27,11 @@ def git(*args, check=True):
     return done.stdout.decode(errors="replace").strip()
 
 
-def download(url):
-    with urllib.request.urlopen(url, timeout=60) as response:
+def download(url, token=None):
+    request = urllib.request.Request(url)
+    if token:
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(request, timeout=60) as response:
         return response.read().decode()
 
 
@@ -41,7 +47,10 @@ def version_key(version):
 
 
 def latest_engine():
-    return max(filter(version_key, download(PROXY).split()), key=version_key)
+    # CI runners share an address, and GitHub limits anonymous requests from each one.
+    releases = json.loads(download(RELEASES, os.getenv("GH_TOKEN")))
+    tags = [r["tag_name"] for r in releases if not r["prerelease"] and not r["draft"]]
+    return max(filter(version_key, tags), key=version_key)
 
 
 def current_engine():
@@ -49,9 +58,12 @@ def current_engine():
 
 
 def update_engine(version):
-    version = version or latest_engine()
-    if not version_key(version):
-        sys.exit(f"{version} is not a stable release, such as v1.106.8")
+    if version and not version_key(version):
+        sys.exit(f"{version} is not a stable version, such as v1.106.7")
+    latest = latest_engine()
+    version = version or latest
+    if version_key(version) > version_key(latest):
+        print(f"Note: Tailscale has not released {version}. The latest release is {latest}.")
     # A newer engine can need a newer Go than the pinned one, and then the old
     # toolchain refuses to load it. Switch the toolchain first.
     revision = download(TOOLCHAIN.format(version)).strip()
@@ -192,7 +204,7 @@ def main():
     command = commands.add_parser("status", help="list what is new in the engine and the app")
     command.add_argument("--markdown", action="store_true")
     command = commands.add_parser("engine", help="move to a stable engine and its Go toolchain")
-    command.add_argument("version", nargs="?", help="for example v1.106.8, default latest")
+    command.add_argument("version", nargs="?", help="for example v1.106.7, default latest release")
     command = commands.add_parser("port", help="cherry-pick commits from the official app")
     command.add_argument("commit", nargs="+")
     command = commands.add_parser("skip", help="record why a commit is not needed")

@@ -268,7 +268,7 @@ androidpath:
 upstream: ## List new Tailscale engine releases and official Android app commits
 	@python3 scripts/upstream.py status
 
-# Pass ENGINE=v1.106.8 to take a specific stable release instead of the latest.
+# Pass ENGINE=v1.106.7 to take a specific stable version instead of the latest.
 .PHONY: update-oss
 update-oss: ## Refresh the Tailscale engine and matching toolchain from the stable track
 	@python3 scripts/upstream.py engine $(ENGINE)

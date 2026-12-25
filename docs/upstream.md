@@ -14,8 +14,10 @@ Run `make upstream` to see what is new in both. A [daily check](../.github/workf
 
 ```sh
 make update-oss                  # latest stable release
-make update-oss ENGINE=v1.106.8  # a specific one
+make update-oss ENGINE=v1.106.7  # a specific one
 ```
+
+The latest release is the newest one on Tailscale's [releases page](https://github.com/tailscale/tailscale/releases). A version tag can appear days earlier, and some tags are test candidates that are never released. You can still name one with `ENGINE`, but the command says that it is unreleased.
 
 This changes `go.mod`, `go.sum`, `go.toolchain.rev` and `go.toolchain.sha256`, and checks that the Go toolchain is the one the release names. Review the diff, run `make version` and look for `VERSION_TRACK="stable"`. Then run the [local build](building.md#local-build), because an engine release can change APIs that `libtailscale` uses.
 
