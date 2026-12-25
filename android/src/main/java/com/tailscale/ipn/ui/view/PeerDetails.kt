@@ -51,10 +51,12 @@ import com.tailscale.ipn.ui.theme.on
 import com.tailscale.ipn.ui.theme.short
 import com.tailscale.ipn.ui.util.AndroidTVUtil.isAndroidTV
 import com.tailscale.ipn.ui.util.Lists
+import com.tailscale.ipn.ui.util.TimeUtil
 import com.tailscale.ipn.ui.util.copyText
 import com.tailscale.ipn.ui.util.itemsWithDividers
 import com.tailscale.ipn.ui.viewModel.PeerDetailsViewModel
 import com.tailscale.ipn.ui.viewModel.PeerDetailsViewModelFactory
+import com.tailscale.ipn.ui.viewModel.PeerSettingInfo
 import com.tailscale.ipn.ui.viewModel.PingViewModel
 import kotlinx.coroutines.delay
 
@@ -198,7 +200,11 @@ private fun PeerDetailsScreen(
       remember(state.node.nameWithoutTrailingDot, state.node.Addresses) {
         state.node.displayAddresses.distinctBy { it.address }
       }
-  val details = remember(state.node.Hostinfo.OS, state.node.KeyExpiry) { state.node.info }
+  val details =
+      remember(state.node.Hostinfo.OS, state.node.KeyExpiry, state.node.LastSeen, state.connected) {
+        val lastSeen = if (state.connected) null else TimeUtil.lastSeenLabel(state.node.LastSeen)
+        listOfNotNull(lastSeen?.let { PeerSettingInfo(R.string.last_seen, it) }) + state.node.info
+      }
   SettingsPage(
       R.string.wm_details,
       onBack,

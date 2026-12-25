@@ -116,6 +116,7 @@
 
     <!-- Time conversion templates -->
     <string name="in_under_a_minute">in less than a minute</string>
+    <string name="last_seen">Last seen</string>
     <string name="ago_under_a_minute">less than a minute ago</string>
     <plurals name="in_x_minutes">
         <item quantity="one">in %d minute</item>
