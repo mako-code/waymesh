@@ -7,12 +7,12 @@
 
 Find your home server, ping your laptop or switch to a travel route from your phone. Waymesh is an independent Android client for your existing [Tailscale](https://tailscale.com/) network.
 
-[![Download Waymesh 1.1.2 APK](https://img.shields.io/badge/Download_APK-1.1.2-00694F?style=for-the-badge)](https://github.com/mako-code/waymesh/releases/download/v1.1.2/Waymesh-1.1.2.apk)
+[![Download Waymesh 1.1.3 APK](https://img.shields.io/badge/Download_APK-1.1.3-00694F?style=for-the-badge)](https://github.com/mako-code/waymesh/releases/download/v1.1.3/Waymesh-1.1.3.apk)
 [![Android 8 or later](https://img.shields.io/badge/Android-8%2B-073F37?style=for-the-badge)](#install-and-update)
 [![License BSD 3 Clause](https://img.shields.io/badge/License-BSD--3--Clause-073F37?style=for-the-badge)](LICENSE)
 [![GitHub release downloads](https://img.shields.io/github/downloads/mako-code/waymesh/total?label=Downloads&style=for-the-badge&color=073F37)](https://github.com/mako-code/waymesh/releases)
 
-[Watch the 32-second tour](https://github.com/mako-code/waymesh/releases/download/v1.1.2/Waymesh-tour.mp4) · [Release notes and checksums](https://github.com/mako-code/waymesh/releases/latest) · [Help](docs/faq.md) · [Privacy](android/src/main/res/raw/waymesh_privacy.txt) · [Security](SECURITY.md)
+[Watch the 32-second tour](https://github.com/mako-code/waymesh/releases/download/v1.1.3/Waymesh-tour.mp4) · [Release notes and checksums](https://github.com/mako-code/waymesh/releases/latest) · [Help](docs/faq.md) · [Privacy](android/src/main/res/raw/waymesh_privacy.txt) · [Security](SECURITY.md)
 
 <p align="center">
   <img src="metadata/en-US/images/phoneScreenshots/1.png" width="31%" alt="Light home screen with device labels on a dotted globe">
@@ -37,7 +37,7 @@ Globe positions are illustrative. They do not reveal where your devices are.
 
 ## Install and update
 
-1. Download **Waymesh-1.1.2.apk** from [GitHub Releases](https://github.com/mako-code/waymesh/releases/latest). One APK covers ARM64, ARMv7, x86 and x86-64 on Android 8 or newer.
+1. Download **Waymesh-1.1.3.apk** from [GitHub Releases](https://github.com/mako-code/waymesh/releases/latest). One APK covers ARM64, ARMv7, x86 and x86-64 on Android 8 or newer.
 2. Compare the APK’s SHA-256 digest with the release’s **SHA256SUMS**. See [Verify the signer](SECURITY.md#verify-the-signer) for the production certificate.
 3. Open the APK and follow Android’s installer prompts. If you grant your browser or file manager permission to install apps, you can revoke it afterward.
 4. Choose **Get Started → Allow VPN access → Sign in with Tailscale**. Finish in the browser and return to Waymesh. For a different server or an auth key choose **Other sign-in options**.
@@ -62,7 +62,7 @@ Waymesh starts in **Alpine**. Open **Settings → Appearance** to change the pal
 
 ## Connection controls
 
-<a href="https://github.com/mako-code/waymesh/releases/download/v1.1.2/Waymesh-tour.mp4">
+<a href="https://github.com/mako-code/waymesh/releases/download/v1.1.3/Waymesh-tour.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="metadata/en-US/images/featureGraphic.png">
     <img src="docs/images/controls.webp" width="100%" alt="Watch the product tour. Waymesh shows VPN status, applies a travel profile, connects on cellular and pauses for 15 minutes.">
