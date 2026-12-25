@@ -149,7 +149,7 @@ func (b *backend) setupLogs(logDir string, logID logid.PrivateID, logf logger.Lo
 	}
 
 	log.SetFlags(0)
-	log.SetOutput(b.logger)
+	log.SetOutput(profileRedactor{b.logger})
 
 	log.Printf("goSetupLogs: success")
 

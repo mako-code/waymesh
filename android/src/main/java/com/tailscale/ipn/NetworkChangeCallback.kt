@@ -80,6 +80,7 @@ object NetworkChangeCallback {
   // All currently active non-VPN networks we know about.
   private val activeNetworks = mutableMapOf<Network, NetworkInfo>()
   private var lastPublishedNetwork: PublishedNetwork? = null
+  private var dnsConfig: DnsConfig? = null
 
   // Cached chosen default network for outbound sockets.
   @Volatile
@@ -104,6 +105,7 @@ object NetworkChangeCallback {
   // system's network state and update the DNS configuration when interfaces
   // become available or properties of those interfaces change.
   fun monitorDnsChanges(connectivityManager: ConnectivityManager, dns: DnsConfig) {
+    lock.withLock { dnsConfig = dns }
     val networkConnectivityRequest =
         NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -198,6 +200,11 @@ object NetworkChangeCallback {
     )
   }
 
+  /** Applies a changed DNS choice without waiting for the network to change. */
+  fun republishDns() {
+    lock.withLock { dnsConfig?.let { maybeUpdateDNSConfig("republishDns", it) } }
+  }
+
   // pickDefaultNetwork returns a non-VPN network to use as the 'default'
   // network; one that is used as a gateway to the internet and from which we
   // obtain our DNS servers.
@@ -284,10 +291,7 @@ object NetworkChangeCallback {
             }
             PublishedNetwork(null, "", "", "")
           } else {
-            val sb = StringBuilder()
-            for (ip in props.dnsServers) {
-              sb.append(ip.hostAddress).append(" ")
-            }
+            val sb = StringBuilder(NextDns.upstream(props.dnsServers.mapNotNull { it.hostAddress }))
             props.domains?.let { sb.append("\n").append(it) }
 
             val gatewayIP =

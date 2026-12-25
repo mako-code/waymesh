@@ -199,6 +199,7 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
         HealthNotifier(Notifier.health, Notifier.state, applicationScope, notificationManager)
     favoritesManager = FavoritesManager(Notifier.state, Notifier.netmap, applicationScope)
     connectivityManager = this.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    NextDns.load(this)
     NetworkChangeCallback.monitorDnsChanges(connectivityManager, dns)
     VpnValidation.monitor(connectivityManager, applicationScope)
     initViewModels()
@@ -506,6 +507,8 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
 
   fun notifyPolicyChanged() {
     app.notifyPolicyChanged()
+    // A managed phone uses only its administrator's DNS choice.
+    NetworkChangeCallback.republishDns()
   }
 
   override fun hardwareAttestationKeySupported(): Boolean {

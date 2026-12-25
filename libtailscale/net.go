@@ -247,7 +247,7 @@ func (b *backend) getDNSBaseConfig() (ret dns.OSConfig, _ error) {
 		// DNS config are lacking, and almost all Android phones use Google
 		// services anyway, so it's a reasonable default: it's an ecosystem the
 		// user has selected by having an Android device.
-		if len(ret.Nameservers) == 0 && b.appCtx.ShouldUseGoogleDNSFallback() {
+		if len(ret.Nameservers) == 0 && len(ret.Resolvers) == 0 && b.appCtx.ShouldUseGoogleDNSFallback() {
 			log.Printf("getDNSBaseConfig: none found; falling back to Google public DNS")
 			ret.Nameservers = append(ret.Nameservers, googleDNSServers...)
 		}
@@ -261,6 +261,10 @@ func (b *backend) getDNSBaseConfig() (ret dns.OSConfig, _ error) {
 	config := dns.OSConfig{}
 	addrs := strings.Trim(lines[0], " \n")
 	for _, addr := range strings.Split(addrs, " ") {
+		if r := profileResolver(addr); r != nil {
+			config.Resolvers = append(config.Resolvers, r)
+			continue
+		}
 		ip, err := netip.ParseAddr(addr)
 		if err == nil {
 			config.Nameservers = append(config.Nameservers, ip)

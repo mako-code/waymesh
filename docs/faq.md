@@ -28,6 +28,13 @@ With a named Android Private DNS provider and a normal split connection, search 
 
 With a named provider such as NextDNS, Android tests the provider through the VPN as well. While your phone is offline that test fails, and Android may say so. The message should go away within a few seconds of being back online. If it stays, check the provider's address in Android's Private DNS setting and report it with your Android version.
 
+On the Android 18 beta the message stays for as long as Waymesh is connected without an exit node, even though websites still load. To avoid it with NextDNS, let Waymesh handle NextDNS instead:
+
+1. Open **Settings → DNS settings → NextDNS on this phone** and enter your profile ID or paste your Private DNS address.
+2. In Android's network settings, set **Private DNS** to **Automatic**.
+
+This changes only this phone, not your tailnet. NextDNS filters only while Waymesh is connected, and an exit node or DNS servers set for your whole tailnet take its place.
+
 ## How do I use the home screen widget?
 
 Touch and hold an empty spot on your home screen, choose **Widgets**, then find **Waymesh** and drag the widget into place.
