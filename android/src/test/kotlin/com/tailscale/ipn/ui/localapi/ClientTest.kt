@@ -52,6 +52,7 @@ import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
+import org.mockito.kotlin.isNull
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.verify
@@ -103,15 +104,67 @@ class ClientTest {
     assertEquals(2, calls)
   }
 
-  private fun pingResponse(status: Long, body: String) =
+  private fun apiResponse(status: Long, body: String) =
       mock<libtailscale.LocalAPIResponse> {
         on { statusCode() } doReturn status
         on { bodyBytes() } doReturn body.toByteArray()
       }
 
+  @Test
+  fun profileRequestsUseTheCollectionAndTheDecodedProfileID() = runBlocking {
+    val app = mock<libtailscale.Application>()
+    val client = Client(this) { app }
+    val profiles =
+        apiResponse(
+            200,
+            """[{"ID":"p1","Name":"Work","Key":"k","UserProfile":{},"LocalUserID":""}]""",
+        )
+    val empty = apiResponse(204, "")
+    val created = apiResponse(201, "")
+    whenever(app.callLocalAPI(any(), any(), any(), anyOrNull()))
+        .thenReturn(profiles, empty, created, empty)
+
+    withTimeout(5_000) {
+      val profile = awaitSingleCallback(client::profiles).getOrThrow().single()
+      assertEquals("Work", profile.Name)
+      assertEquals(
+          "",
+          awaitSingleCallback<String> { client.switchProfile(profile, it) }.getOrThrow(),
+      )
+      assertEquals("", awaitSingleCallback(client::addProfile).getOrThrow())
+      assertEquals(
+          "",
+          awaitSingleCallback<String> { client.deleteProfile(profile, it) }.getOrThrow(),
+      )
+    }
+
+    val calls = Mockito.inOrder(app)
+    calls.verify(app).callLocalAPI(30_000L, "GET", "/localapi/v0/profiles/", null)
+    calls.verify(app).callLocalAPI(30_000L, "POST", "/localapi/v0/profiles/p1", null)
+    calls.verify(app).callLocalAPI(30_000L, "PUT", "/localapi/v0/profiles/", null)
+    calls.verify(app).callLocalAPI(30_000L, "DELETE", "/localapi/v0/profiles/p1", null)
+    Mockito.verifyNoMoreInteractions(app)
+  }
+
+  @Test
+  fun fileTargetsDecodesPeerNodes() = runBlocking {
+    val app = mock<libtailscale.Application>()
+    val client = Client(this) { app }
+    val targets =
+        apiResponse(200, """[{"Node":{"StableID":"peer"},"PeerAPIURL":"http://100.64.0.2:80"}]""")
+    whenever(app.callLocalAPI(30_000L, "GET", "/localapi/v0/file-targets", null))
+        .thenReturn(targets)
+
+    val target =
+        withTimeout(5_000) { awaitSingleCallback(client::fileTargets) }.getOrThrow().single()
+    assertEquals("peer", target.Node.StableID)
+    assertEquals("http://100.64.0.2:80", target.PeerAPIURL)
+  }
+
   private fun failedPing(response: () -> libtailscale.LocalAPIResponse): Throwable = runBlocking {
     val app = mock<libtailscale.Application>()
-    whenever(app.callLocalAPI(any(), any(), any(), anyOrNull())).thenAnswer { response() }
+    whenever(app.callLocalAPI(2_000L, "POST", "/localapi/v0/ping?ip=100.64.0.1&type=disco", null))
+        .thenAnswer { response() }
     val result = CompletableDeferred<Result<IpnState.PingResult>>()
     Client(this) { app }
         .ping(Tailcfg.Node(Addresses = listOf("100.64.0.1/32"))) {
@@ -130,7 +183,7 @@ class ClientTest {
 
   @Test
   fun httpFailureDrainsTheBodyWithoutReportingItAsASchemaError() {
-    val response = pingResponse(403, """{"error":"private-body"}""")
+    val response = apiResponse(403, """{"error":"private-body"}""")
     assertEquals("HTTP 403", failedPing { response }.message)
     verify(response).bodyBytes()
   }
@@ -138,14 +191,14 @@ class ClientTest {
   @OptIn(ExperimentalSerializationApi::class)
   @Test
   fun missingPingFieldReportsTheOriginalSchemaWithoutTheBody() {
-    val response = pingResponse(200, """{"IP":"100.64.0.1","Err":"private-body"}""")
+    val response = apiResponse(200, """{"IP":"100.64.0.1","Err":"private-body"}""")
     val failure = failedPing { response } as MissingFieldException
     assertEquals(listOf("LatencySeconds"), failure.missingFields)
   }
 
   @Test
   fun malformedPingDoesNotTakeTimeoutClassificationFromTheBody() {
-    val response = pingResponse(200, """{"LatencySeconds":"private-body timeout"}""")
+    val response = apiResponse(200, """{"LatencySeconds":"private-body timeout"}""")
     assertTrue(failedPing { response } is SerializationException)
   }
 
@@ -153,7 +206,7 @@ class ClientTest {
   fun logoutPreservesKnownControlStage() = runBlocking {
     val app = mock<libtailscale.Application>()
     val message = "timeout for /localapi/v0/logout (control request written)"
-    whenever(app.callLocalAPI(any(), any(), any(), anyOrNull())).thenAnswer {
+    whenever(app.callLocalAPI(30_000L, "POST", "/localapi/v0/logout", null)).thenAnswer {
       throw IOException(message)
     }
     val result = CompletableDeferred<Result<String>>()
@@ -237,7 +290,7 @@ class ClientTest {
     val parts = argumentCaptor<libtailscale.FileParts>()
     verify(app)
         .callLocalAPIMultipart(
-            any(),
+            eq(TimeUnit.HOURS.toMillis(24)),
             eq("POST"),
             eq("/localapi/v0/file-put/${peer.StableID}"),
             parts.capture(),
@@ -290,7 +343,13 @@ class ClientTest {
             }
             .getOrThrow()
       }
-      verify(app).callLocalAPIMultipart(any(), any(), any(), any())
+      verify(app)
+          .callLocalAPIMultipart(
+              eq(TimeUnit.HOURS.toMillis(24)),
+              eq("POST"),
+              eq("/localapi/v0/file-put/peer"),
+              any(),
+          )
       uris.verify { Uri.encode(file.Name) }
     }
   }
@@ -337,7 +396,7 @@ class ClientTest {
   private fun pingPath(addresses: List<String>): String? = runBlocking {
     var path: String? = null
     val app = mock<libtailscale.Application>()
-    whenever(app.callLocalAPI(any(), any(), any(), anyOrNull())).thenAnswer {
+    whenever(app.callLocalAPI(eq(2_000L), eq("POST"), any(), isNull())).thenAnswer {
       path = it.getArgument(2)
       throw IllegalStateException("stop")
     }
@@ -347,35 +406,38 @@ class ClientTest {
     path
   }
 
+  private fun libtailscale.InputStream.readJsonBody(): JsonObject =
+      try {
+        val bytes = generateSequence { read() }.reduce { a, b -> a + b }
+        Json.parseToJsonElement(bytes.decodeToString()).jsonObject
+      } finally {
+        close()
+      }
+
   @Test
   fun loginStartKeepsPrefsTheAppDoesNotModel() = runBlocking {
     val started = CompletableDeferred<JsonObject>()
     val app = mock<libtailscale.Application>()
-    whenever(app.callLocalAPI(any(), any(), any(), anyOrNull())).thenAnswer {
-      val path = it.getArgument<String>(2)
-      val body = it.getArgument<libtailscale.InputStream?>(3)
-      val reply =
-          when (path) {
-            "/localapi/v0/prefs" ->
-                """{"ControlURL":"https://control.example","Hostname":"box","RunWebClient":true,"AdvertiseServices":["svc:web"],"WantRunning":false}"""
-            "/localapi/v0/start" -> {
-              val sent = generateSequence { body!!.read() }.reduce { a, b -> a + b }
-              started.complete(Json.parseToJsonElement(sent.decodeToString()).jsonObject)
-              ""
-            }
-            else -> error("unexpected $path")
-          }
-      mock<libtailscale.LocalAPIResponse> {
-        on { statusCode() } doReturn if (path.endsWith("start")) 204L else 200L
-        on { bodyBytes() } doReturn reply.toByteArray()
-      }
+    whenever(app.callLocalAPI(eq(30_000L), eq("PATCH"), eq("/localapi/v0/prefs"), any()))
+        .thenAnswer {
+          val edit = it.getArgument<libtailscale.InputStream>(3).readJsonBody()
+          assertEquals(Json.parseToJsonElement("""{"LoggedOutSet":true,"LoggedOut":false}"""), edit)
+          apiResponse(
+              200,
+              """{"ControlURL":"https://control.example","Hostname":"box","RunWebClient":true,"AdvertiseServices":["svc:web"],"WantRunning":false}""",
+          )
+        }
+    whenever(app.callLocalAPI(eq(30_000L), eq("POST"), eq("/localapi/v0/start"), any()))
+        .thenAnswer {
+          started.complete(it.getArgument<libtailscale.InputStream>(3).readJsonBody())
+          apiResponse(204, "")
+        }
+
+    val client = Client(this) { app }
+    val edit = Ipn.MaskedPrefs().apply { LoggedOut = false }
+    withTimeout(5_000) {
+      awaitSingleCallback<Unit> { client.editPrefsAndStart(edit, "tskey-auth", it) }.getOrThrow()
     }
-    val response = CompletableDeferred<Result<Unit>>()
-
-    Client(this) { app }
-        .editPrefsAndStart(Ipn.MaskedPrefs(), "tskey-auth") { response.complete(it) }
-
-    assertTrue(withTimeout(5_000) { response.await() }.isSuccess)
     assertTrue("Login reported success without calling /start", started.isCompleted)
     val options = started.await()
     assertEquals("tskey-auth", options["AuthKey"]?.jsonPrimitive?.content)

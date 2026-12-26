@@ -67,13 +67,14 @@ class Client(
       responseHandler: (Result<Unit>) -> Unit,
   ) {
     val edit = Json.encodeToString(prefs).toByteArray()
-    patch<JsonObject>(Endpoint.PREFS, edit) { result ->
+    request<JsonObject>("PATCH", Endpoint.PREFS, edit) { result ->
       result
           .onFailure { responseHandler(Result.failure(it)) }
           .onSuccess { current ->
             val running = JsonObject(current + ("WantRunning" to JsonPrimitive(true)))
             val options = Ipn.Options(UpdatePrefs = running, AuthKey = authKey)
-            post(
+            request(
+                "POST",
                 Endpoint.START,
                 Json.encodeToString(options).toByteArray(),
                 responseHandler = responseHandler,
@@ -83,7 +84,7 @@ class Client(
   }
 
   internal fun loginStatus(responseHandler: (Result<IpnState.Status>) -> Unit) {
-    get(Endpoint.STATUS + "?peers=false", responseHandler = responseHandler)
+    request("GET", Endpoint.STATUS + "?peers=false", responseHandler = responseHandler)
   }
 
   fun ping(peer: Tailcfg.Node, responseHandler: (Result<IpnState.PingResult>) -> Unit) {
@@ -94,71 +95,71 @@ class Client(
     }
 
     val path = "${Endpoint.PING}?ip=${ip}&type=disco"
-    post(path, timeoutMillis = 2000L, responseHandler = responseHandler)
+    request("POST", path, timeoutMillis = 2000L, responseHandler = responseHandler)
   }
 
   fun bugReportId(responseHandler: (Result<BugReportID>) -> Unit) {
-    post(Endpoint.BUG_REPORT, responseHandler = responseHandler)
+    request("POST", Endpoint.BUG_REPORT, responseHandler = responseHandler)
   }
 
   fun prefs(responseHandler: (Result<Ipn.Prefs>) -> Unit) {
-    get(Endpoint.PREFS, responseHandler = responseHandler)
+    request("GET", Endpoint.PREFS, responseHandler = responseHandler)
   }
 
   fun editPrefs(prefs: Ipn.MaskedPrefs, responseHandler: (Result<Ipn.Prefs>) -> Unit) {
     val body = Json.encodeToString(prefs).toByteArray()
-    return patch(Endpoint.PREFS, body, responseHandler = responseHandler)
+    request("PATCH", Endpoint.PREFS, body, responseHandler = responseHandler)
   }
 
   fun dnsConfig(responseHandler: (Result<Tailcfg.DNSConfig>) -> Unit) {
-    get(Endpoint.DNS_CONFIG, responseHandler = responseHandler)
+    request("GET", Endpoint.DNS_CONFIG, responseHandler = responseHandler)
   }
 
   fun setUseExitNode(use: Boolean, responseHandler: (Result<Ipn.Prefs>) -> Unit) {
     val path = "${Endpoint.ENABLE_EXIT_NODE}?enabled=$use"
-    return post(path, responseHandler = responseHandler)
+    request("POST", path, responseHandler = responseHandler)
   }
 
   fun profiles(responseHandler: (Result<List<IpnLocal.LoginProfile>>) -> Unit) {
-    get(Endpoint.PROFILES, responseHandler = responseHandler)
+    request("GET", Endpoint.PROFILES, responseHandler = responseHandler)
   }
 
   fun currentProfile(responseHandler: (Result<IpnLocal.LoginProfile>) -> Unit) {
-    return get(Endpoint.PROFILES_CURRENT, responseHandler = responseHandler)
+    request("GET", Endpoint.PROFILES_CURRENT, responseHandler = responseHandler)
   }
 
   fun addProfile(responseHandler: (Result<String>) -> Unit = {}) {
-    return put(Endpoint.PROFILES, responseHandler = responseHandler)
+    request("PUT", Endpoint.PROFILES, responseHandler = responseHandler)
   }
 
   fun deleteProfile(
       profile: IpnLocal.LoginProfile,
       responseHandler: (Result<String>) -> Unit = {},
   ) {
-    return delete(Endpoint.PROFILES + profile.ID, responseHandler = responseHandler)
+    request("DELETE", Endpoint.PROFILES + profile.ID, responseHandler = responseHandler)
   }
 
   fun switchProfile(
       profile: IpnLocal.LoginProfile,
       responseHandler: (Result<String>) -> Unit = {},
   ) {
-    return post(Endpoint.PROFILES + profile.ID, responseHandler = responseHandler)
+    request("POST", Endpoint.PROFILES + profile.ID, responseHandler = responseHandler)
   }
 
   fun startLoginInteractive(responseHandler: (Result<Unit>) -> Unit) {
-    return post(Endpoint.LOGIN_INTERACTIVE, responseHandler = responseHandler)
+    request("POST", Endpoint.LOGIN_INTERACTIVE, responseHandler = responseHandler)
   }
 
   fun logout(responseHandler: (Result<String>) -> Unit) {
-    return post(Endpoint.LOGOUT, responseHandler = responseHandler)
+    request("POST", Endpoint.LOGOUT, responseHandler = responseHandler)
   }
 
   fun tailnetLockStatus(responseHandler: (Result<IpnState.NetworkLockStatus>) -> Unit) {
-    get(Endpoint.TKA_STATUS, responseHandler = responseHandler)
+    request("GET", Endpoint.TKA_STATUS, responseHandler = responseHandler)
   }
 
   fun fileTargets(responseHandler: (Result<List<Ipn.FileTarget>>) -> Unit) {
-    get(Endpoint.FILE_TARGETS, responseHandler = responseHandler)
+    request("GET", Endpoint.FILE_TARGETS, responseHandler = responseHandler)
   }
 
   fun putTaildropFiles(
@@ -198,119 +199,42 @@ class Client(
       return
     }
 
-    return postMultipart(
-        "${Endpoint.FILE_PUT}/${peerId}",
-        parts,
-        responseHandler,
-    )
+    Request(
+            scope = scope,
+            appProvider = appProvider,
+            method = "POST",
+            path = "${Endpoint.FILE_PUT}/${peerId}",
+            parts = parts,
+            timeoutMillis = 24 * 60 * 60 * 1000L,
+            responseType = typeOf<String>(),
+            responseHandler = responseHandler,
+        )
+        .execute()
   }
 
   fun getFavorites(responseHandler: (Result<Favorites>) -> Unit) {
-    get(Endpoint.FAVORITES, responseHandler = responseHandler)
+    request("GET", Endpoint.FAVORITES, responseHandler = responseHandler)
   }
 
   fun setFavorites(favorites: FavoritesRequest, responseHandler: (Result<Favorites>) -> Unit) {
     val body = Json.encodeToString(favorites).toByteArray()
-    return post(Endpoint.FAVORITES, body, responseHandler = responseHandler)
+    request("POST", Endpoint.FAVORITES, body, responseHandler = responseHandler)
   }
 
-  private inline fun <reified T> get(
+  private inline fun <reified T> request(
+      method: String,
       path: String,
       body: ByteArray? = null,
+      timeoutMillis: Long = 30_000L,
       noinline responseHandler: (Result<T>) -> Unit,
   ) {
     Request(
             scope = scope,
             appProvider = appProvider,
-            method = "GET",
-            path = path,
-            body = body,
-            responseType = typeOf<T>(),
-            responseHandler = responseHandler,
-        )
-        .execute()
-  }
-
-  private inline fun <reified T> put(
-      path: String,
-      body: ByteArray? = null,
-      noinline responseHandler: (Result<T>) -> Unit,
-  ) {
-    Request(
-            scope = scope,
-            appProvider = appProvider,
-            method = "PUT",
-            path = path,
-            body = body,
-            responseType = typeOf<T>(),
-            responseHandler = responseHandler,
-        )
-        .execute()
-  }
-
-  private inline fun <reified T> post(
-      path: String,
-      body: ByteArray? = null,
-      timeoutMillis: Long = 30000,
-      noinline responseHandler: (Result<T>) -> Unit,
-  ) {
-    Request(
-            scope = scope,
-            appProvider = appProvider,
-            method = "POST",
+            method = method,
             path = path,
             body = body,
             timeoutMillis = timeoutMillis,
-            responseType = typeOf<T>(),
-            responseHandler = responseHandler,
-        )
-        .execute()
-  }
-
-  private inline fun <reified T> postMultipart(
-      path: String,
-      parts: FileParts,
-      noinline responseHandler: (Result<T>) -> Unit,
-  ) {
-    Request(
-            scope = scope,
-            appProvider = appProvider,
-            method = "POST",
-            path = path,
-            parts = parts,
-            timeoutMillis = 24 * 60 * 60 * 1000, // 24 hours
-            responseType = typeOf<T>(),
-            responseHandler = responseHandler,
-        )
-        .execute()
-  }
-
-  private inline fun <reified T> patch(
-      path: String,
-      body: ByteArray? = null,
-      noinline responseHandler: (Result<T>) -> Unit,
-  ) {
-    Request(
-            scope = scope,
-            appProvider = appProvider,
-            method = "PATCH",
-            path = path,
-            body = body,
-            responseType = typeOf<T>(),
-            responseHandler = responseHandler,
-        )
-        .execute()
-  }
-
-  private inline fun <reified T> delete(
-      path: String,
-      noinline responseHandler: (Result<T>) -> Unit,
-  ) {
-    Request(
-            scope = scope,
-            appProvider = appProvider,
-            method = "DELETE",
-            path = path,
             responseType = typeOf<T>(),
             responseHandler = responseHandler,
         )
@@ -325,7 +249,7 @@ private class Request<T>(
     path: String,
     private val body: ByteArray? = null,
     private val parts: FileParts? = null,
-    private val timeoutMillis: Long = 30000,
+    private val timeoutMillis: Long,
     private val responseType: KType,
     private val responseHandler: (Result<T>) -> Unit,
 ) {
