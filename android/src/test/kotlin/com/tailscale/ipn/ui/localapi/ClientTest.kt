@@ -36,7 +36,7 @@ import kotlinx.serialization.MissingFieldException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -116,15 +116,17 @@ class ClientTest {
   fun profileRequestsUseTheCollectionAndTheDecodedProfileID() = runBlocking {
     val app = mock<libtailscale.Application>()
     val client = Client(this) { app }
-    val profiles =
-        apiResponse(
-            200,
-            """[{"ID":"p1","Name":"Work","Key":"k","UserProfile":{},"LocalUserID":""}]""",
-        )
+    val work =
+        """{"ID":"p1","Name":"Work","Key":"profile-p1","LocalUserID":"",
+           "UserProfile":{"ID":7,"LoginName":"alice@example.com"},
+           "NetworkProfile":{"DomainName":"example.com","MagicDNSName":"example.ts.net"},
+           "ControlURL":"https://control.example"}"""
+    val profiles = apiResponse(200, "[$work]")
+    val current = apiResponse(200, work)
     val empty = apiResponse(204, "")
     val created = apiResponse(201, "")
     whenever(app.callLocalAPI(any(), any(), any(), anyOrNull()))
-        .thenReturn(profiles, empty, created, empty)
+        .thenReturn(profiles, empty, current, created, empty)
 
     withTimeout(5_000) {
       val profile = awaitSingleCallback(client::profiles).getOrThrow().single()
@@ -133,6 +135,11 @@ class ClientTest {
           "",
           awaitSingleCallback<String> { client.switchProfile(profile, it) }.getOrThrow(),
       )
+      val active = awaitSingleCallback(client::currentProfile).getOrThrow()
+      assertEquals(profile.ID, active.ID)
+      assertEquals("alice@example.com", active.UserProfile.LoginName)
+      assertEquals("example.com", active.NetworkProfile?.tailnetNameForDisplay())
+      assertEquals("control.example", active.customControlServerHostname())
       assertEquals("", awaitSingleCallback(client::addProfile).getOrThrow())
       assertEquals(
           "",
@@ -143,9 +150,50 @@ class ClientTest {
     val calls = Mockito.inOrder(app)
     calls.verify(app).callLocalAPI(30_000L, "GET", "/localapi/v0/profiles/", null)
     calls.verify(app).callLocalAPI(30_000L, "POST", "/localapi/v0/profiles/p1", null)
+    calls.verify(app).callLocalAPI(30_000L, "GET", "/localapi/v0/profiles/current", null)
     calls.verify(app).callLocalAPI(30_000L, "PUT", "/localapi/v0/profiles/", null)
     calls.verify(app).callLocalAPI(30_000L, "DELETE", "/localapi/v0/profiles/p1", null)
     Mockito.verifyNoMoreInteractions(app)
+  }
+
+  @Test
+  fun loginStatusReturnsPendingLoginWithoutRequestingPeers() = runBlocking {
+    val app = mock<libtailscale.Application>()
+    val client = Client(this) { app }
+    val response =
+        apiResponse(
+            200,
+            """{"Version":"1.106.7","TUN":true,"BackendState":"NeedsLogin",
+               "AuthURL":"https://control.example/login","TailscaleIPs":null,"Health":[],
+               "CertDomains":null,"ClientVersion":{"RunningLatest":true}}""",
+        )
+    whenever(app.callLocalAPI(30_000L, "GET", "/localapi/v0/status?peers=false", null))
+        .thenReturn(response)
+
+    val status = withTimeout(5_000) { awaitSingleCallback(client::loginStatus) }.getOrThrow()
+    assertEquals("NeedsLogin", status.BackendState)
+    assertEquals("https://control.example/login", status.AuthURL)
+  }
+
+  @Test
+  fun tailnetLockStatusRecognizesTheTrustedLocalKey() = runBlocking {
+    val app = mock<libtailscale.Application>()
+    val client = Client(this) { app }
+    val response =
+        apiResponse(
+            200,
+            """{"Enabled":true,"PublicKey":"nlpub:ab","NodeKey":"nodekey:cd","NodeKeySigned":true,
+               "TrustedKeys":[{"Key":"nlpub:ef"},{"Key":"nlpub:ab","Votes":1}],"StateID":18446744073709551615,
+               "FilteredPeers":[{"Name":"other.example.com.","NodeKey":"nodekey:12",
+                                 "TailscaleIPs":["100.64.0.2"]}]}""",
+        )
+    whenever(app.callLocalAPI(30_000L, "GET", "/localapi/v0/tka/status", null)).thenReturn(response)
+
+    val status = withTimeout(5_000) { awaitSingleCallback(client::tailnetLockStatus) }.getOrThrow()
+    assertEquals(true, status.Enabled)
+    assertEquals("nodekey:cd", status.NodeKey)
+    assertEquals(true, status.NodeKeySigned)
+    assertTrue(status.IsPublicKeyTrusted())
   }
 
   @Test
@@ -153,13 +201,20 @@ class ClientTest {
     val app = mock<libtailscale.Application>()
     val client = Client(this) { app }
     val targets =
-        apiResponse(200, """[{"Node":{"StableID":"peer"},"PeerAPIURL":"http://100.64.0.2:80"}]""")
+        apiResponse(
+            200,
+            """[{"Node":{"StableID":"peer","Hostinfo":{"OS":"linux","Hostname":"storage",
+                   "Distro":"debian","Services":[{"Proto":"tcp","Port":443}]}},
+                 "PeerAPIURL":"http://100.64.0.2:80"}]""",
+        )
     whenever(app.callLocalAPI(30_000L, "GET", "/localapi/v0/file-targets", null))
         .thenReturn(targets)
 
     val target =
         withTimeout(5_000) { awaitSingleCallback(client::fileTargets) }.getOrThrow().single()
     assertEquals("peer", target.Node.StableID)
+    assertEquals("storage", target.Node.Hostinfo.Hostname)
+    assertEquals("linux", target.Node.Hostinfo.OS)
     assertEquals("http://100.64.0.2:80", target.PeerAPIURL)
   }
 
@@ -444,36 +499,67 @@ class ClientTest {
 
   @Test
   fun loginStartKeepsPrefsTheAppDoesNotModel() = runBlocking {
-    val started = CompletableDeferred<JsonObject>()
-    val app = mock<libtailscale.Application>()
-    whenever(app.callLocalAPI(eq(30_000L), eq("PATCH"), eq("/localapi/v0/prefs"), any()))
-        .thenAnswer {
-          val edit = it.getArgument<libtailscale.InputStream>(3).readJsonBody()
-          assertEquals(Json.parseToJsonElement("""{"LoggedOutSet":true,"LoggedOut":false}"""), edit)
-          apiResponse(
-              200,
-              """{"ControlURL":"https://control.example","Hostname":"box","RunWebClient":true,"AdvertiseServices":["svc:web"],"WantRunning":false}""",
-          )
-        }
-    whenever(app.callLocalAPI(eq(30_000L), eq("POST"), eq("/localapi/v0/start"), any()))
-        .thenAnswer {
-          started.complete(it.getArgument<libtailscale.InputStream>(3).readJsonBody())
-          apiResponse(204, "")
-        }
+    val patched =
+        """{"ControlURL":"https://control.example","Hostname":"box","WantRunning":false,
+           "RunWebClient":true,"AdvertiseServices":["svc:web"],"AdvertiseTags":["tag:work"],
+           "Config":{"UserProfile":{"ID":7,"LoginName":"alice@example.com"}},"ForceDaemon":true,
+           "AutoUpdate":{"Check":false,"Apply":null},
+           "FuturePref":{"items":[null,{"WantRunning":false}]}}"""
+    for (authKey in listOf("tskey-auth", null)) {
+      val started = CompletableDeferred<JsonObject>()
+      val app = mock<libtailscale.Application>()
+      whenever(app.callLocalAPI(eq(30_000L), eq("PATCH"), eq("/localapi/v0/prefs"), any()))
+          .thenAnswer {
+            val edit = it.getArgument<libtailscale.InputStream>(3).readJsonBody()
+            assertEquals(
+                Json.parseToJsonElement("""{"LoggedOutSet":true,"LoggedOut":false}"""),
+                edit,
+            )
+            apiResponse(200, patched)
+          }
+      whenever(app.callLocalAPI(eq(30_000L), eq("POST"), eq("/localapi/v0/start"), any()))
+          .thenAnswer {
+            started.complete(it.getArgument<libtailscale.InputStream>(3).readJsonBody())
+            apiResponse(204, "")
+          }
 
-    val client = Client(this) { app }
-    val edit = Ipn.MaskedPrefs().apply { LoggedOut = false }
-    withTimeout(5_000) {
-      awaitSingleCallback<Unit> { client.editPrefsAndStart(edit, "tskey-auth", it) }.getOrThrow()
+      val client = Client(this) { app }
+      val edit = Ipn.MaskedPrefs().apply { LoggedOut = false }
+      withTimeout(5_000) {
+        awaitSingleCallback<Unit> { client.editPrefsAndStart(edit, authKey, it) }.getOrThrow()
+      }
+      assertTrue("Login reported success without calling /start", started.isCompleted)
+      val options = started.await()
+      if (authKey == null) {
+        assertEquals(setOf("UpdatePrefs"), options.keys)
+      } else {
+        assertEquals(setOf("AuthKey", "UpdatePrefs"), options.keys)
+        assertEquals(JsonPrimitive(authKey), options["AuthKey"])
+      }
+      val prefs = options.getValue("UpdatePrefs").jsonObject
+      assertEquals(JsonPrimitive(true), prefs["WantRunning"])
+      assertEquals(
+          Json.parseToJsonElement(patched).jsonObject - "WantRunning",
+          prefs - "WantRunning",
+      )
     }
-    assertTrue("Login reported success without calling /start", started.isCompleted)
-    val options = started.await()
-    assertEquals("tskey-auth", options["AuthKey"]?.jsonPrimitive?.content)
-    val prefs = options["UpdatePrefs"]!!.jsonObject
-    assertEquals("box", prefs["Hostname"]?.jsonPrimitive?.content)
-    assertEquals(true, prefs["RunWebClient"]?.jsonPrimitive?.boolean)
-    assertEquals("svc:web", prefs["AdvertiseServices"]?.jsonArray?.single()?.jsonPrimitive?.content)
-    assertEquals(true, prefs["WantRunning"]?.jsonPrimitive?.boolean)
+  }
+
+  @Test
+  fun failedLoginEditDoesNotStartTheBackend() {
+    val app = mock<libtailscale.Application>()
+    val failure = apiResponse(403, """{"error":"forbidden"}""")
+    whenever(app.callLocalAPI(eq(30_000L), eq("PATCH"), eq("/localapi/v0/prefs"), any()))
+        .thenReturn(failure)
+    val result = runBlocking {
+      val client = Client(this) { app }
+      withTimeout(5_000) {
+        awaitSingleCallback<Unit> { client.editPrefsAndStart(Ipn.MaskedPrefs(), null, it) }
+      }
+    }
+    assertEquals("HTTP 403", result.exceptionOrNull()?.message)
+    verify(app).callLocalAPI(eq(30_000L), eq("PATCH"), eq("/localapi/v0/prefs"), any())
+    Mockito.verifyNoMoreInteractions(app)
   }
 
   @Test

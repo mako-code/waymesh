@@ -317,9 +317,16 @@ class RoutingProfilesTest {
   @Test
   fun automaticExpressionSurvivesPrefsDecodingAndCopyingTheWriteMask() {
     val prefs = Json.decodeFromString<Ipn.Prefs>("""{"AutoExitNode":"any"}""")
-    val mask = Ipn.MaskedPrefs().apply { AutoExitNode = prefs.AutoExitNode }
+    val mask =
+        Ipn.MaskedPrefs().apply {
+          AutoExitNode = prefs.AutoExitNode
+          ExitNodeAllowLANAccess = false
+        }
     assertEquals(
-        Json.parseToJsonElement("""{"AutoExitNode":"any","AutoExitNodeSet":true}"""),
+        Json.parseToJsonElement(
+            """{"AutoExitNode":"any","AutoExitNodeSet":true,
+               "ExitNodeAllowLANAccess":false,"ExitNodeAllowLANAccessSet":true}""",
+        ),
         Json.parseToJsonElement(Json.encodeToString(mask.deepCopy())),
     )
     assertEquals("{}", Json.encodeToString(Ipn.MaskedPrefs().deepCopy()))

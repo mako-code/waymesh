@@ -161,13 +161,23 @@ class NotifierTest {
     val wrapper = TSLog.libtailscaleWrapper
     TSLog.libtailscaleWrapper = mock()
     try {
-      val notify = Json {
-        ignoreUnknownKeys = true
-      }
-          .decodeNotify(
-              """{"State":6,"Health":{"Warnings":{"w":{"WarnableCode":"w","Severity":"critical","Title":"","Text":""}}},"PeersRemoved":[7]}"""
+      val decoder = Json { ignoreUnknownKeys = true }
+      fun decode(severity: String) =
+          decoder.decodeNotify(
+              """{"State":6,"BackendLogId":"backend","LocalTCPPort":41112,
+                "ClientVersion":{"LatestVersion":"1.106.7","Notify":true},
+                "Health":{"Warnings":{"dns":{"WarnableCode":"dns","Severity":"$severity",
+                  "Title":"DNS","Text":"Resolver unavailable","BrokenSince":"2026-03-01T10:00:00Z",
+                  "Args":{"server":"100.100.100.100"},"DependsOn":["warming-up"],"ETag":"v1"}}},
+                "PeersRemoved":[7]}"""
                   .toByteArray(),
           )
+
+      val warning = decode("medium").Health!!.Warnings!!["dns"]!!
+      assertEquals("dns: DNS\nResolver unavailable", warning.clipboardText)
+      assertTrue(warning.hiddenByDependencies(setOf("warming-up")))
+
+      val notify = decode("critical")
       assertEquals(6, notify.State)
       assertEquals(listOf(7L), notify.PeersRemoved)
       assertNull(notify.Health)

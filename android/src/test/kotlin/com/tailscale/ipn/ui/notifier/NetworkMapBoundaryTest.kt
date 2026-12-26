@@ -92,6 +92,24 @@ class NetworkMapBoundaryTest {
   }
 
   @Test
+  fun loginFinishedClearsThePendingUrlEvenWhenTheBatchIncludesAStaleUrl() {
+    val previous = Notifier.browseToURL.value
+    val url = "https://login.example.com/start"
+    try {
+      send("""{"BrowseToURL":"$url"}""")
+      assertEquals(url, Notifier.browseToURL.value)
+      send("""{"LoginFinished":{},"BrowseToURL":"$url"}""")
+      assertNull(Notifier.browseToURL.value)
+      send("""{"LoginFinished":null,"BrowseToURL":"$url"}""")
+      assertEquals(url, Notifier.browseToURL.value)
+      send("""{"BrowseToURL":"$url","LoginFinished":{"SessionID":"new"}}""")
+      assertNull(Notifier.browseToURL.value)
+    } finally {
+      Notifier.browseToURL.value = previous
+    }
+  }
+
+  @Test
   fun malformedNotificationsNeverLogTheirContents() {
     send("""{"State":"private-state","PeersRemoved":[7]}""")
     send("""{"private-truncated":""")
@@ -128,13 +146,46 @@ class NetworkMapBoundaryTest {
   @Test
   fun snapshotNamesMatchBusNamesOutsideTheTailnet() {
     send(
-        """{"InitialStatus":{"BackendState":"Running","CurrentTailnet":{"Name":"a","MagicDNSSuffix":"a.ts.net","MagicDNSEnabled":true},
-          "Self":{"ID":"a","NodeID":1,"DNSName":"phone.a.ts.net."},
-          "Peer":{"k":{"ID":"p2","NodeID":2,"PublicKey":"k","HostName":"nas","DNSName":"nas.other.ts.net."}}}}""",
+        """{"InitialStatus":{"Version":"1.106.5","BackendState":"Running","TUN":true,"HaveNodeKey":true,
+          "CurrentTailnet":{"Name":"a","MagicDNSSuffix":"a.ts.net","MagicDNSEnabled":true},
+          "ClientVersion":{"LatestVersion":"1.106.7","Notify":true},
+          "Self":{"ID":"a","NodeID":1,"DNSName":"phone.a.ts.net.","CapMap":{"https://tailscale.com/cap/is-owner":null}},
+          "Peer":{"k":{"ID":"p2","NodeID":2,"PublicKey":"k","HostName":"nas","DNSName":"nas.other.ts.net.",
+            "UserID":7,"AltSharerUserID":8,"ShareeNode":true,"Relay":"fra","RxBytes":512,
+            "TailscaleIPs":["100.64.0.2"],"PrimaryRoutes":["192.168.1.0/24"],"ExitNodeOption":true,
+            "KeyExpiry":"2027-01-02T03:04:05Z"}}}}""",
     )
-    val snapshot = Notifier.netmap.value!!.Peers!!.single()
+    val map = Notifier.netmap.value!!
+    assertEquals("phone", map.SelfNode.ComputedName)
+    assertTrue(map.hasCap("https://tailscale.com/cap/is-owner"))
+    val snapshot = map.getPeer("p2")!!
+    assertEquals(2L, snapshot.ID)
     assertEquals("nas.other.ts.net", snapshot.ComputedName)
+    assertEquals("nas.other.ts.net (nas)", snapshot.ComputedNameWithHost)
     assertEquals("nas.other.ts.net.", snapshot.Name)
-    assertEquals("phone", Notifier.netmap.value!!.SelfNode.ComputedName)
+    assertEquals(7L, snapshot.User)
+    assertEquals(8L, snapshot.Sharer)
+    assertEquals(true, snapshot.Hostinfo.ShareeNode)
+    assertTrue(snapshot.isExitNode)
+    assertTrue("192.168.1.0/24" in snapshot.AllowedIPs!!)
+    assertFalse(snapshot.keyDoesNotExpire)
+
+    // A bad state forces fallback decoding. Go has already stripped .local from the display name.
+    send(
+        """{"State":"unknown","PeersChanged":[{"ID":2,"StableID":"p2","Name":"nas.other.ts.net.",
+          "User":7,"Sharer":8,"AllowedIPs":["100.64.0.2/32"],"HomeDERP":4,
+          "ComputedName":"nas.other.ts.net","ComputedNameWithHost":"nas.other.ts.net (vault)",
+          "Hostinfo":{"IPNVersion":"1.106.7","OS":"linux","Distro":"debian","GoArch":"amd64",
+            "Services":[{"Proto":"tcp","Port":443}],"Hostname":"vault.local","ShareeNode":true}}]}""",
+    )
+    val updated = Notifier.netmap.value!!.Peers!!.single()
+    assertEquals(snapshot.StableID, updated.StableID)
+    assertEquals(snapshot.ComputedName, updated.ComputedName)
+    assertEquals("nas.other.ts.net (vault)", updated.ComputedNameWithHost)
+    assertEquals("vault.local", updated.Hostinfo.Hostname)
+    assertEquals(snapshot.Sharer, updated.Sharer)
+    assertEquals(true, updated.Hostinfo.ShareeNode)
+    assertFalse(updated.isExitNode)
+    assertTrue(updated.keyDoesNotExpire)
   }
 }
