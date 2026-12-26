@@ -157,7 +157,7 @@ class ShareFileHelperTest {
   @Test
   fun existingUserPartialCannotBeResumedOrOverwritten() = withHelper { contract ->
     val fresh = fakeUri("$pickedDir/document/fresh.partial")
-    val created = regularFile(fresh)
+    val created = regularFile(fresh, "fresh.partial")
     whenever(dir.findFile("a.partial")).thenReturn(partial)
     whenever(dir.createFile(any(), any())).thenReturn(created)
     val original = stored().apply { writeText("user") }
@@ -179,6 +179,56 @@ class ShareFileHelperTest {
         .thenReturn(fresh)
     assertEquals(listOf("a.partial"), ShareFileHelper.listPartialFiles("a.partial").toList())
     assertEquals(fresh.toString(), ShareFileHelper.getFileURI("a.partial"))
+  }
+
+  @Test
+  fun zeroOffsetRetryLeavesARenamedPartialAlone() = withHelper {
+    receive("data")
+    // The provider preserves the URI, inode, timestamps and size across a rename.
+    whenever(partial.name).thenReturn("kept.pdf")
+    val fresh = regularFile(fakeUri("$pickedDir/document/new-id"), "a (1).partial")
+    whenever(dir.createFile("application/octet-stream", "a.partial")).thenReturn(fresh)
+
+    receive("new")
+    assertEquals("data", stored().readText())
+    assertEquals("new", stored(fresh.uri).readText())
+    assertEquals("new", readPartial())
+  }
+
+  @Test
+  fun retryCannotReclaimARenamedEmptyPartialAsANewFile() = withHelper {
+    receive("")
+    whenever(partial.name).thenReturn("kept.partial")
+    // createFile returns the same document even though the old name is free.
+    withWriter(0) { writer -> assertEquals(-1L, writer.write("new".toByteArray())) }
+    assertEquals(0L, stored().length())
+    verify(partial, never()).delete()
+  }
+
+  @Test
+  fun renamedPartialCannotBeListedForResumeReadOrStat() = withHelper {
+    receive("data")
+    whenever(partial.name).thenReturn("kept.partial")
+    val cursor = listing()
+    whenever(cursor.moveToNext()).thenReturn(true, false)
+    whenever(cursor.getString(0)).thenReturn("kept.partial")
+    assertTrue(ShareFileHelper.listPartialFiles(".partial").isEmpty())
+    assertThrows(IOException::class.java) { readPartial() }
+    mockStatic(org.json.JSONObject::class.java).use {
+      assertThrows(IOException::class.java) { ShareFileHelper.getFileInfo("a.partial") }
+    }
+    assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 2) }
+    assertTrue(openFiles.all { !it.fd.valid() })
+  }
+
+  @Test
+  fun missingOrInvalidNameCannotEstablishOwnership() = withHelper {
+    for (invalid in listOf(null, "   ", ".", "..", "dir/a.partial", "bad\u0000.partial")) {
+      whenever(partial.name).thenReturn(invalid)
+      assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 0) }
+    }
+    verify(resolver, never()).openFileDescriptor(any(), any())
+    verify(partial, never()).delete()
   }
 
   @Test
@@ -327,6 +377,46 @@ class ShareFileHelperTest {
   }
 
   @Test
+  fun renameBetweenRetryOpenAndFirstWritePreventsTruncation() = withHelper { contract ->
+    receive("data")
+    val handle =
+        withWriter(0) { writer ->
+          val handle = ShareFileHelper.getFileURI("a.partial")
+          whenever(partial.name).thenReturn("kept.pdf")
+          assertEquals(-1L, writer.write("!".toByteArray()))
+          handle
+        }
+    assertEquals("data", stored().readText())
+    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(handle, "a.pdf") }
+    contract.verify({ DocumentsContract.renameDocument(any(), any(), any()) }, never())
+    assertTrue(openFiles.all { !it.fd.valid() })
+  }
+
+  @Test
+  fun emptyRetryCannotTruncateAPartialRenamedBeforeFinalization() = withHelper { contract ->
+    receive("data")
+    val handle = receive("", 2)
+    whenever(partial.name).thenReturn("kept.partial")
+    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(handle, "a.pdf") }
+    assertEquals("data", stored().readText())
+    contract.verify({ DocumentsContract.renameDocument(any(), any(), any()) }, never())
+  }
+
+  @Test
+  fun finalizationUsesTheNameAtCreationEvenAfterARenameDuringTheTransfer() =
+      withHelper { contract ->
+        val handle =
+            withWriter(0) { writer ->
+              assertEquals(4L, writer.write("data".toByteArray()))
+              whenever(partial.name).thenReturn("kept.pdf")
+              ShareFileHelper.getFileURI("a.partial")
+            }
+        assertThrows(IOException::class.java) { ShareFileHelper.renameFile(handle, "a.pdf") }
+        contract.verify({ DocumentsContract.renameDocument(any(), any(), any()) }, never())
+        verify(dir, never()).createFile("application/octet-stream", "a.pdf")
+      }
+
+  @Test
   fun aShortWriteAtCloseCannotBePublishedOrUsedAsProofForCleanup() = withHelper { contract ->
     val writer = ShareFileHelper.openFileWriter("a.partial", 0)
     val handle = ShareFileHelper.getFileURI("a.partial")
@@ -425,6 +515,38 @@ class ShareFileHelperTest {
     contract.verify({ DocumentsContract.deleteDocument(resolver, src) }, never())
     assertEquals("data", stored(dest.uri).readText())
     assertEquals("user", stored().readText())
+  }
+
+  @Test
+  fun copyCannotDeleteASourceRenamedDuringTheCopy() = withHelper { contract ->
+    val handle = receive("data")
+    val dest = copyTarget(-1, "data")
+    afterWriteClose = { whenever(partial.name).thenReturn("kept.partial") }
+    withNotificationFailure { ShareFileHelper.renameFile(handle, "a.pdf") }
+    contract.verify({ DocumentsContract.deleteDocument(resolver, src) }, never())
+    assertEquals("data", stored(dest.uri).readText())
+  }
+
+  @Test
+  fun shortCopyCannotDeleteARenamedDestination() = withHelper { contract ->
+    val handle = receive("data")
+    val dest = copyTarget(-1, "ab")
+    afterWriteClose = { whenever(dest.name).thenReturn("kept.pdf") }
+    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(handle, "a.pdf") }
+    verify(dest, never()).delete()
+    contract.verify({ DocumentsContract.deleteDocument(resolver, src) }, never())
+    assertEquals("data", stored().readText())
+  }
+
+  @Test
+  fun copyCannotWriteToADestinationRenamedAfterCreation() = withHelper { contract ->
+    val handle = receive("data")
+    val dest = copyTarget(-1, "data")
+    whenever(dest.name).thenReturn("a (1).pdf", "kept.pdf")
+    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(handle, "a.pdf") }
+    assertEquals(0L, stored(dest.uri).length())
+    verify(dest, never()).delete()
+    contract.verify({ DocumentsContract.deleteDocument(resolver, src) }, never())
   }
 
   @Test
@@ -636,6 +758,18 @@ class ShareFileHelperTest {
   }
 
   @Test
+  fun delayedCleanupLeavesARenamedPartialWithTheSameSuffixAlone() = withHelper {
+    receive("data")
+    val uri = ShareFileHelper.getFileURI("a.partial")
+    now += hour
+    whenever(partial.name).thenReturn("kept.partial")
+    whenever(partial.delete()).thenReturn(true)
+    ShareFileHelper.deleteFile(uri)
+    verify(partial, never()).delete()
+    assertEquals("data", stored().readText())
+  }
+
+  @Test
   fun cleanupPreservesAReplacementEvenIfItsUriAndLengthAreIdentical() = withHelper {
     receive("data")
     val uri = ShareFileHelper.getFileURI("a.partial")
@@ -714,7 +848,7 @@ class ShareFileHelperTest {
       withHelper { contract ->
         val handle = receive("data")
         val destUri = fakeUri("$pickedDir/document/a.pdf")
-        val dest = regularFile(destUri)
+        val dest = regularFile(destUri, "a.pdf")
         val saved = stored(destUri)
         whenever(dir.createFile("application/octet-stream", "a.pdf")).thenReturn(dest)
         contract
@@ -744,6 +878,7 @@ class ShareFileHelperTest {
   fun shortFallbackCopyOnlyDeletesTheIncompleteDestination() = withHelper { contract ->
     val handle = receive("data")
     val dest = copyTarget(4, "ab")
+    whenever(dest.name).thenReturn("a (1).pdf")
     whenever(dest.delete()).thenReturn(true)
     assertThrows(IOException::class.java) { ShareFileHelper.renameFile(handle, "a.pdf") }
     verify(dest).delete()
@@ -897,10 +1032,10 @@ class ShareFileHelperTest {
     verify(log).sendLog("ShareFileHelper", "Failed to notify about received Taildrop file")
   }
 
-  private fun regularFile(location: Uri): DocumentFile = mock {
+  private fun regularFile(location: Uri, displayName: String = "a.partial"): DocumentFile = mock {
     on { uri } doReturn location
     on { isFile } doReturn true
-    on { name } doReturn "a.partial"
+    on { name } doReturn displayName
   }
 
   private fun directory(partial: DocumentFile): DocumentFile = mock {
@@ -920,7 +1055,7 @@ class ShareFileHelperTest {
 
   private fun copyTarget(size: Long, contents: String): DocumentFile {
     val destUri = fakeUri("$pickedDir/document/a.pdf")
-    val dest = regularFile(destUri)
+    val dest = regularFile(destUri, "a.pdf")
     val afd = mock<AssetFileDescriptor> { on { length } doReturn size }
     whenever(resolver.openAssetFileDescriptor(src, "r")).thenReturn(afd)
     providerBytes = contents.toByteArray()
@@ -1074,10 +1209,6 @@ class ShareFileHelperTest {
                 }
               }
           mockStatic(DocumentFile::class.java).use { docs ->
-            docs.`when`<DocumentFile> { DocumentFile.fromSingleUri(ctx, src) }.thenReturn(partial)
-            docs
-                .`when`<DocumentFile> { DocumentFile.fromSingleUri(ctx, replacement) }
-                .thenReturn(otherPartial)
             docs
                 .`when`<DocumentFile> { DocumentFile.fromTreeUri(any(), any()) }
                 .thenAnswer {

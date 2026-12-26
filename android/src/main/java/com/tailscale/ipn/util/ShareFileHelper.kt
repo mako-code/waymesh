@@ -168,15 +168,40 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
         }
       }
 
+  // A provider can keep the URI and every fstat field unchanged when the user
+  // renames a document. Capture the name it actually assigned (including any
+  // collision suffix) once, at creation. DocumentFile.name queries it anew.
+  private class CreatedDocument(val file: DocumentFile) {
+    val uri = file.uri
+    val displayName =
+        providerResult("Invalid Taildrop document name") {
+          file.name?.takeIf {
+            it.isNotBlank() && it != "." && it != ".." && '/' !in it && '\u0000' !in it
+          }
+        }
+
+    fun matches(expected: FileVersion, actual: FileVersion): Boolean =
+        expected.inode != 0L &&
+            expected == actual &&
+            providerResult("Cannot check Taildrop document name") { file.name == displayName }
+
+    fun matches(ctx: Context, expected: FileVersion): Boolean =
+        matches(expected, fileVersion(ctx, uri))
+  }
+
   private data class Partial(
       val tree: String,
-      val uri: Uri,
+      val document: CreatedDocument,
       val version: FileVersion,
       val idleSince: Long = SystemClock.elapsedRealtime(),
   ) {
-    fun matches(ctx: Context): Boolean = version.inode != 0L && version == fileVersion(ctx, uri)
+    val uri
+      get() = document.uri
 
-    fun sameVersion(other: Partial): Boolean = uri == other.uri && version == other.version
+    fun matches(ctx: Context): Boolean = document.matches(ctx, version)
+
+    fun sameVersion(other: Partial): Boolean =
+        document === other.document && version == other.version
   }
 
   private data class ClosedWriter(
@@ -216,11 +241,16 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
     }
   }
 
-  private fun claimDocument(name: String, uri: Uri) {
+  private fun claimDocument(name: String, document: CreatedDocument) {
+    val uri = document.uri
     synchronized(active) {
+      // Even createFile can hand a retry the renamed, still-empty original.
       if (
           active.any { it.key != name && uri in it.value.documents } ||
-              partials.any { it.key != name && it.value.uri == uri }
+              partials.any { (key, partial) ->
+                partial.uri == uri &&
+                    (key != name || partial.document.displayName != document.displayName)
+              }
       ) {
         throw IOException("Taildrop document is in use")
       }
@@ -236,10 +266,6 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
     return this
   }
 
-  private fun document(ctx: Context, uri: Uri): DocumentFile =
-      providerResult("Cannot resolve Taildrop document") { DocumentFile.fromSingleUri(ctx, uri) }
-          .regularFile()
-
   private fun ownedPartial(name: String): Partial {
     val partial = synchronized(active) { partials[name] }
     if (partial == null || partial.tree != savedUri) {
@@ -248,7 +274,7 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
     return partial
   }
 
-  private fun createPartial(ctx: Context, tree: String, name: String): Uri {
+  private fun createPartial(ctx: Context, tree: String, name: String): CreatedDocument {
     val dir = root(ctx, tree)
     val existing = dir.findFile(name)
     // An identically named file, even an empty one, may belong to the user.
@@ -257,10 +283,13 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
         dir.createFile("application/octet-stream", actual)?.regularFile()
             ?: throw IOException("Failed to create Taildrop file")
     if (created.uri == existing?.uri) throw IOException("Taildrop file already exists")
-    return created.uri
+    return CreatedDocument(created)
   }
 
-  private class OpenFile(val uri: Uri, private val descriptor: ParcelFileDescriptor) : Closeable {
+  private class OpenFile(
+      val document: CreatedDocument,
+      private val descriptor: ParcelFileDescriptor,
+  ) : Closeable {
     val output = FileOutputStream(descriptor.fileDescriptor)
     var finished: FileVersion? = null
       private set
@@ -283,29 +312,29 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
       previous: Partial?,
       offset: Long,
   ): OpenFile {
-    val uri = previous?.uri ?: createPartial(ctx, tree, name)
-    claimDocument(name, uri)
-    return openWriterFD(ctx, uri, previous?.version, offset)
+    val document = previous?.document ?: createPartial(ctx, tree, name)
+    claimDocument(name, document)
+    return openWriterFD(ctx, document, previous?.version, offset)
   }
 
   private fun openWriterFD(
       ctx: Context,
-      uri: Uri,
+      document: CreatedDocument,
       expected: FileVersion?,
       offset: Long,
   ): OpenFile {
     val pfd =
         providerResult("Failed to open Taildrop file descriptor") {
-          ctx.contentResolver.openFileDescriptor(uri, DOCUMENT_MODE)
+          ctx.contentResolver.openFileDescriptor(document.uri, DOCUMENT_MODE)
         }
     try {
       val actual = fileVersion(pfd.fileDescriptor)
-      val valid = if (expected == null) actual.size == 0L else actual == expected
+      val valid = if (expected == null) actual.size == 0L else document.matches(expected, actual)
       if (!valid || actual.inode == 0L) {
         throw IOException("Taildrop partial changed before write")
       }
       if (offset > actual.size) throw IOException("Resume offset exceeds partial file length")
-      return OpenFile(uri, pfd).also {
+      return OpenFile(document, pfd).also {
         it.output.channel.position(offset)
         if (actual.size > offset) it.output.channel.truncate(offset)
       }
@@ -352,7 +381,7 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
             claim(fileName, reservation)
             openPartial(ctx, tree, fileName, null, 0)
           } else null
-      val path = fresh?.uri ?: previous?.uri ?: tree
+      val path = fresh?.document?.uri ?: previous?.uri ?: tree
       val handle = "$path#waymesh-writer=${UUID.randomUUID()}"
       synchronized(active) {
         if (active[fileName] !== reservation) throw IOException("Taildrop transfer superseded")
@@ -393,13 +422,13 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
         // Only a successful empty retry can reach here. Honor its own offset.
         val file = openPartial(ctx, writer.tree, writer.name, partial, writer.length)
         file.close()
-        partial = Partial(writer.tree, file.uri, checkNotNull(file.finished))
+        partial = Partial(writer.tree, file.document, checkNotNull(file.finished))
         synchronized(active) { partials[writer.name] = partial }
       }
       if (partial.version.size != writer.length) {
         throw IOException("Taildrop partial changed before rename")
       }
-      claimDocument(writer.name, partial.uri)
+      claimDocument(writer.name, partial.document)
       val result = finishFile(ctx, partial, targetName, writer)
       synchronized(active) {
         partials.remove(writer.name)
@@ -418,7 +447,7 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
       writer: ClosedWriter,
   ): String {
     val srcUri = partial.uri
-    val source = document(ctx, srcUri)
+    val source = partial.document.file.regularFile()
     val dir = root(ctx, partial.tree)
 
     // Even an empty destination can be a user's file.
@@ -447,7 +476,8 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
       throw IOException("Invalid Taildrop destination")
     }
 
-    claimDocument(writer.name, dest.uri)
+    val destination = CreatedDocument(dest)
+    claimDocument(writer.name, destination)
     val empty = fileVersion(ctx, dest.uri)
     if (empty.size != 0L) throw IOException("Taildrop destination is not empty")
     var output: OpenFile? = null
@@ -455,7 +485,7 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
       partial.openReader(ctx).use { input ->
         // "w" may truncate a replacement on open. Verify the actual writable
         // descriptor against the newly created file before copying any bytes.
-        val target = openWriterFD(ctx, dest.uri, empty, 0)
+        val target = openWriterFD(ctx, destination, empty, 0)
         output = target
         target.use {
           if (input.copyTo(it.output) != writer.length)
@@ -463,7 +493,7 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
         }
         // Check what the provider actually kept before removing the source.
         val saved = checkNotNull(target.finished)
-        if (saved.size != writer.length || saved != fileVersion(ctx, dest.uri)) {
+        if (saved.size != writer.length || !destination.matches(ctx, saved)) {
           throw IOException("Incomplete Taildrop destination")
         }
       }
@@ -472,7 +502,7 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
       // someone else's file. Leave both documents in that case.
       val lastKnown = output?.finished ?: empty
       val removed = runCatching {
-        dest.isFile && lastKnown == fileVersion(ctx, dest.uri) && dest.delete()
+        dest.isFile && destination.matches(ctx, lastKnown) && dest.delete()
       }
           .getOrDefault(false)
       if (!removed) {
@@ -560,8 +590,10 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
       reservation.documents.add(partial.uri)
     }
     try {
-      val doc = document(ctx, partial.uri)
-      if (doc.name?.endsWith(".partial") == true && partial.matches(ctx) && !doc.delete()) {
+      val doc = partial.document.file.regularFile()
+      if (
+          partial.document.displayName.endsWith(".partial") && partial.matches(ctx) && !doc.delete()
+      ) {
         throw IOException("Could not delete Taildrop partial")
       }
       synchronized(active) {
@@ -578,9 +610,9 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
   override fun getFileInfo(fileName: String): String {
     val context = appContext ?: throw IOException("App context not initialized")
     val partial = ownedPartial(fileName)
+    val modTime = partial.document.file.regularFile().lastModified()
     if (!partial.matches(context)) throw IOException("Taildrop partial changed before stat")
     val size = partial.version.size
-    val modTime = document(context, partial.uri).lastModified()
     synchronized(active) { observed[fileName] = partial }
     return """{"name":${JSONObject.quote(fileName)},"size":$size,"modTime":$modTime}"""
   }
@@ -634,7 +666,9 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
             synchronized(active) {
               partials.entries
                   .filter { entry -> entry.value.tree == root }
-                  .associate { entry -> entry.value.uri.toString() to entry.key }
+                  .associate { (name, partial) ->
+                    (partial.uri.toString() to partial.document.displayName) to name
+                  }
             }
         val names = mutableListOf<String>()
         while (it.moveToNext()) {
@@ -647,7 +681,7 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
           }
           val documentId = it.getString(id) ?: throw IOException("Missing Taildrop document ID")
           val uri = DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
-          val name = known[uri.toString()] ?: continue
+          val name = known[uri.toString() to displayName] ?: continue
           if (name.endsWith(suffix)) names.add(name)
         }
         names.toTypedArray()
@@ -680,7 +714,7 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
     try {
       // Hash or copy the same descriptor we checked. Opening the URI again
       // could expose the contents of a replacement to the sender.
-      if (fileVersion(pfd.fileDescriptor) != version) {
+      if (!document.matches(version, fileVersion(pfd.fileDescriptor))) {
         throw IOException("Taildrop partial changed before read")
       }
       return ParcelFileDescriptor.AutoCloseInputStream(pfd)
@@ -753,7 +787,7 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
               partial =
                   opened.finished
                       ?.takeIf { !failed && it.size == length }
-                      ?.let { Partial(tree, opened.uri, it) }
+                      ?.let { Partial(tree, opened.document, it) }
               if (partial != null) partials[name] = partial
             } else if (partial != null && complete) {
               // An empty resume may still be about to rename. Its older timer
