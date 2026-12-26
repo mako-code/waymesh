@@ -4,7 +4,6 @@
 package androidvmtest
 
 import (
-	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -15,11 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
-	"tailscale.com/ipn/store/mem"
 	"tailscale.com/tailcfg"
-	"tailscale.com/tsnet"
 	"tailscale.com/types/dnstype"
-	"tailscale.com/types/logger"
 )
 
 const (
@@ -71,22 +67,7 @@ func magicDNSConfig() *tailcfg.DNSConfig {
 
 func (e *androidEnv) startDNSPeer(t *testing.T) (netip.Addr, *sync.Map) {
 	t.Helper()
-	s := &tsnet.Server{
-		Dir:        t.TempDir(),
-		ControlURL: e.peer.ControlURL,
-		AuthKey:    authKey,
-		Hostname:   dnsPeerHostname,
-		Ephemeral:  true,
-		Logf:       logger.WithPrefix(t.Logf, "dns tsnet: "),
-		Store:      new(mem.Store),
-	}
-	t.Cleanup(func() { s.Close() })
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if _, err := s.Up(ctx); err != nil {
-		t.Fatalf("DNS tsnet peer Up: %v", err)
-	}
+	s := e.startAuthenticatedPeer(t, dnsPeerHostname, "DNS")
 	ip, _ := s.TailscaleIPs()
 	if !ip.IsValid() {
 		t.Fatal("DNS tsnet peer has no IPv4 address")

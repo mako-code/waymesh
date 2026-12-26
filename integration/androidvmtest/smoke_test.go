@@ -98,7 +98,8 @@ func TestAndroidSmoke(t *testing.T) {
 	var sp *tsnet.Server
 	if loggedIn {
 		e.control.SetDNSConfig(nil)
-		sp = e.startSubnetPeer(t)
+		// The primary peer's exit node handler resets other flows.
+		sp = e.startAuthenticatedPeer(t, subnetPeerHostname, "subnet")
 	}
 	t.Run("4 Via 6", func(t *testing.T) {
 		requireLoginAndRecord(t)

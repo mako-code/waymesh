@@ -13,12 +13,10 @@ import (
 	"time"
 
 	"tailscale.com/ipn"
-	"tailscale.com/ipn/store/mem"
 	"tailscale.com/net/tsaddr"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 	"tailscale.com/types/key"
-	"tailscale.com/types/logger"
 	"tailscale.com/types/views"
 )
 
@@ -74,27 +72,6 @@ func runningAsSubnetRouter(t *testing.T, e *androidEnv, sp *tsnet.Server) {
 		t.Fatalf("want GET %s to fail after deleting %v, got error %v and %d LAN requests", lanURL, route, err, hits.Load()-before)
 	}
 	e.control.SetSubnetRoutes(phone, nil)
-}
-
-// startSubnetPeer adds a peer apart from e.peer, whose exit node handler resets other flows.
-func (e *androidEnv) startSubnetPeer(t *testing.T) *tsnet.Server {
-	t.Helper()
-	s := &tsnet.Server{
-		Dir:        t.TempDir(),
-		ControlURL: e.peer.ControlURL,
-		AuthKey:    authKey,
-		Hostname:   subnetPeerHostname,
-		Ephemeral:  true,
-		Logf:       logger.WithPrefix(t.Logf, "subnet tsnet: "),
-		Store:      new(mem.Store),
-	}
-	t.Cleanup(func() { s.Close() })
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if _, err := s.Up(ctx); err != nil {
-		t.Fatalf("subnet tsnet peer Up: %v", err)
-	}
-	return s
 }
 
 func (e *androidEnv) advertiseVia(t *testing.T, sp *tsnet.Server) (addr netip.Addr, want string) {

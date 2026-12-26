@@ -246,6 +246,28 @@ func newAndroidEnv(t *testing.T, suite androidSuite) *androidEnv {
 	return &androidEnv{adb: adb, control: control, controlURL: controlURL, peer: peer, peerIP: peerIP, derpMap: derpMap}
 }
 
+// startAuthenticatedPeer starts an additional peer on the primary peer's control server.
+func (e *androidEnv) startAuthenticatedPeer(t *testing.T, hostname, label string) *tsnet.Server {
+	t.Helper()
+	s := &tsnet.Server{
+		Dir:        t.TempDir(),
+		ControlURL: e.peer.ControlURL,
+		AuthKey:    authKey,
+		Hostname:   hostname,
+		Ephemeral:  true,
+		Logf:       logger.WithPrefix(t.Logf, strings.ToLower(label)+" tsnet: "),
+		Store:      new(mem.Store),
+	}
+	t.Cleanup(func() { s.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := s.Up(ctx); err != nil {
+		t.Fatalf("%s tsnet peer Up: %v", label, err)
+	}
+	return s
+}
+
 func (e *androidEnv) loginWithDebugBroadcast(t *testing.T) {
 	t.Helper()
 	e.adb.shell(t, "am", "force-stop", androidPackage)
