@@ -192,6 +192,30 @@ func TestLocalAPIRequest(t *testing.T) {
 	}
 }
 
+func TestLocalAPIEditPrefs(t *testing.T) {
+	app := &App{ready: make(chan struct{})}
+	mux := http.NewServeMux()
+	mux.HandleFunc("PATCH /localapi/v0/prefs", func(w http.ResponseWriter, r *http.Request) {
+		var edit ipn.MaskedPrefs
+		if err := json.NewDecoder(r.Body).Decode(&edit); err != nil || !edit.WantRunningSet || edit.WantRunning {
+			t.Errorf("invalid stop edit, decode error %v", err)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	app.localAPIHandler = mux
+	app.finishStartup(nil)
+	res, err := app.EditPrefs(ipn.MaskedPrefs{WantRunningSet: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := res.BodyBytes(); err != nil {
+		t.Fatal(err)
+	}
+	if got := res.StatusCode(); got != http.StatusNoContent {
+		t.Fatalf("preference edit returned %d, want 204", got)
+	}
+}
+
 func TestLocalAPIStatusDuringWrite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		app := &App{ready: make(chan struct{})}

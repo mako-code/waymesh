@@ -118,7 +118,7 @@ func (app *App) EditPrefs(prefs ipn.MaskedPrefs) (LocalAPIResponse, error) {
 			log.Printf("Error encoding preferences: %v", err)
 		}
 	}()
-	return app.callLocalAPI(30000, "PATCH", "prefs", nil, r)
+	return app.callLocalAPI(30000, "PATCH", "/localapi/v0/prefs", nil, r)
 }
 
 func (app *App) callLocalAPI(timeoutMillis int, method, endpoint string, header http.Header, body io.ReadCloser) (LocalAPIResponse, error) {
