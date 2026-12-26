@@ -10,10 +10,12 @@ import (
 	"maps"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"tailscale.com/control/controlclient"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnext"
+	"tailscale.com/ipn/store"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
@@ -29,11 +31,39 @@ type origin struct {
 	Node, Server [sha256.Size]byte
 }
 
+// ProfileStore preserves the pre-upgrade login server even if Android
+// applies policy before the backend has initialized its extension hooks.
+type ProfileStore struct {
+	store.ExportableStore
+	pending atomic.Pointer[migration]
+}
+
+type migration struct {
+	server   *controlServer
+	profiles map[ipn.StateKey]origin
+}
+
+func (s *ProfileStore) WriteState(k ipn.StateKey, data []byte) error {
+	if m := s.pending.Load(); m != nil && len(data) != 0 {
+		if old, ok := m.profiles[k]; ok && old != profileOrigin(data) {
+			m.server.mu.Lock()
+			saved := m.server.commit()
+			m.server.mu.Unlock()
+			if !saved {
+				return errors.New("cannot replace profile before saving its login server")
+			}
+			s.pending.CompareAndSwap(m, nil)
+		}
+	}
+	return s.ExportableStore.WriteState(k, data)
+}
+
 type controlServer struct {
 	policy policyclient.Client
 	store  ipn.StateStore
 	mu     sync.Mutex
 	known  map[ipn.ProfileID]origin
+	saved  map[ipn.ProfileID]origin
 }
 
 func init() {
@@ -41,7 +71,9 @@ func init() {
 		s := &controlServer{policy: b.Sys().PolicyClientOrDefault(), store: b.Sys().StateStore.Get()}
 		// Read pre-upgrade profiles before the backend applies Android policy.
 		// Never update a binding just because its saved URL has changed.
-		s.load()
+		if err := s.load(); err != nil {
+			return nil, err
+		}
 		return s, nil
 	})
 }
@@ -61,54 +93,105 @@ func fingerprint(node key.NodePublic, server string) origin {
 	}
 }
 
-func (s *controlServer) load() {
+// Decoding full preferences would require a live Android attestation key.
+func profileOrigin(data []byte) origin {
+	var prefs struct {
+		ControlURL string
+		Config     struct{ PrivateNodeKey key.NodePrivate }
+	}
+	if json.Unmarshal(data, &prefs) != nil || prefs.Config.PrivateNodeKey.IsZero() {
+		return origin{}
+	}
+	saved := ipn.Prefs{ControlURL: prefs.ControlURL}
+	return fingerprint(prefs.Config.PrivateNodeKey.Public(), saved.ControlURLOrDefault(policyclient.NoPolicyClient{}))
+}
+
+// A transient read error is not an absent account. Retry before permitting
+// policy or the next network map to overwrite the only saved copy.
+func (s *controlServer) read(k ipn.StateKey) ([]byte, error) {
+	data, err := s.store.ReadState(k)
+	if err != nil && !errors.Is(err, ipn.ErrStateNotExist) {
+		return s.store.ReadState(k)
+	}
+	return data, err
+}
+
+func (s *controlServer) load() error {
+	s.saved = nil
 	s.known = make(map[ipn.ProfileID]origin)
-	data, err := s.store.ReadState(originsKey)
+	data, err := s.read(originsKey)
 	if !errors.Is(err, ipn.ErrStateNotExist) {
 		var saved map[ipn.ProfileID]origin
 		if err == nil && json.Unmarshal(data, &saved) == nil && saved != nil {
-			s.known = saved
+			s.known = maps.Clone(saved)
+			s.saved = saved
 		}
-		return
+		return err
 	}
-	data, err = s.store.ReadState(ipn.KnownProfilesStateKey)
+	data, err = s.read(ipn.KnownProfilesStateKey)
+	if errors.Is(err, ipn.ErrStateNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	var old map[ipn.ProfileID]struct{ Key ipn.StateKey }
-	if err != nil || json.Unmarshal(data, &old) != nil {
-		return
+	if err := json.Unmarshal(data, &old); err != nil {
+		return err
 	}
 	for id, p := range old {
-		data, err := s.store.ReadState(p.Key)
-		var prefs ipn.Prefs
-		if err != nil || ipn.PrefsFromBytes(data, &prefs) != nil || prefs.Persist == nil {
-			continue
+		data, err := s.read(p.Key)
+		if err != nil && !errors.Is(err, ipn.ErrStateNotExist) {
+			return err
 		}
-		if node, ok := prefs.Persist.PublicNodeKeyOK(); ok {
-			s.known[id] = fingerprint(node, prefs.ControlURLOrDefault(policyclient.NoPolicyClient{}))
+		if o := profileOrigin(data); o != (origin{}) {
+			s.known[id] = o
 		}
 	}
-	s.save(s.known)
+	if s.commit() {
+		return nil
+	}
+	if st, ok := s.store.(*ProfileStore); ok {
+		// A manual stop can still be saved. Protect just the original
+		// identity until its independent copy is durable.
+		keys := make(map[ipn.StateKey]origin, len(s.known))
+		for id, o := range s.known {
+			keys[old[id].Key] = o
+		}
+		st.pending.Store(&migration{server: s, profiles: keys})
+	}
+	return nil
 }
 
-func (s *controlServer) save(updated map[ipn.ProfileID]origin) {
-	data, err := json.Marshal(updated)
-	if err == nil && s.store.WriteState(originsKey, data) == nil {
-		s.known = updated
+// Keep the observed and durable bindings separate across a failed write.
+// The VPN may already be paused, so logout must also retry pending writes.
+func (s *controlServer) commit() bool {
+	if maps.Equal(s.known, s.saved) {
+		return true
 	}
+	data, err := json.Marshal(s.known)
+	if err != nil || s.store.WriteState(originsKey, data) != nil {
+		return false
+	}
+	s.saved = maps.Clone(s.known)
+	return true
 }
 
 func (s *controlServer) record(id ipn.ProfileID, candidate origin) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.known[id].Node == candidate.Node {
-		return
+	if s.known[id].Node != candidate.Node {
+		s.known[id] = candidate
 	}
-	// Publish only after the write succeeds. A later map can retry the update.
-	updated := maps.Clone(s.known)
-	updated[id] = candidate
-	s.save(updated)
+	s.commit()
 }
 
 func (s *controlServer) Init(h ipnext.Host) error {
+	h.Hooks().ProfileStateChange.Add(func(ipn.LoginProfileView, ipn.PrefsView, bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.commit()
+	})
 	// Both hooks run under the backend lock. A new client alone is not proof
 	// that authentication completed. Wait for its own node on the network map.
 	var server string
@@ -135,7 +218,9 @@ func (s *controlServer) Init(h ipnext.Host) error {
 func (s *controlServer) matches(owner identity) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.known[owner.profile] == fingerprint(owner.node, owner.control)
+	s.commit()
+	wanted := fingerprint(owner.node, owner.control)
+	return s.known[owner.profile] == wanted && s.saved[owner.profile] == wanted
 }
 
 // A login can finish while the backend lists profiles. Only remove
@@ -152,13 +237,10 @@ func (s *controlServer) prune(listProfiles func() []ipn.LoginProfileView) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	updated := maps.Clone(s.known)
 	for id, prior := range before {
-		if updated[id] == prior {
-			delete(updated, id)
+		if s.known[id] == prior {
+			delete(s.known, id)
 		}
 	}
-	if len(updated) != len(s.known) {
-		s.save(updated)
-	}
+	s.commit()
 }

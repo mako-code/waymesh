@@ -317,8 +317,7 @@ func TestLogoutAfterReauthentication(t *testing.T) {
 	}
 	// Both profile URLs now name the new server, but the login was abandoned.
 	// Recreate the extension against exactly the state available on restart.
-	reloaded := &controlServer{store: s.Store}
-	reloaded.load()
+	reloaded := loadServer(t, s.Store)
 	if !reloaded.matches(old) || reloaded.matches(h.current()) {
 		t.Fatal("lost the original server on restart")
 	}
@@ -334,7 +333,7 @@ func TestLogoutAfterReauthentication(t *testing.T) {
 	if got := expired.Load(); got == nil || *got != next.node || len(b.ListProfiles()) != 0 {
 		t.Fatal("did not log out the new account on its own server")
 	}
-	reloaded.load()
+	reloaded = loadServer(t, s.Store)
 	if len(reloaded.known) != 0 {
 		t.Fatal("retained a deleted account")
 	}

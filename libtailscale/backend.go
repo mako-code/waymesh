@@ -337,7 +337,7 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 			sys.Bus.Get().Close()
 		}
 	}()
-	sys.Set(store)
+	sys.Set(&signout.ProfileStore{ExportableStore: store})
 
 	if pemData, err := appCtx.GetUserCACertsPEM(); err != nil {
 		log.Printf("GetUserCACertsPEM: %v", err)
