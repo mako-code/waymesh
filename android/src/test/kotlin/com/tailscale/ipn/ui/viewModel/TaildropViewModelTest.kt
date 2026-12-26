@@ -124,7 +124,7 @@ class TaildropViewModelTest {
   private fun senderFor(id: String, user: Long) =
       TaildropSender(
           TaildropAccount(id, user, "nodekey:" + "a".repeat(64)),
-          AccountMutations.state.value,
+          checkNotNull(AccountMutations.state.value.identity),
       )
 
   private fun <T : ViewModel> test(vm: () -> T, block: suspend TestScope.(T) -> Unit) = runTest {
@@ -537,6 +537,43 @@ class TaildropViewModelTest {
     assertFalse(saved.contains(source.self.Key))
     assertFalse(sender.toString().contains(source.self.Key))
     assertFalse(sender.account.toString().contains(source.self.Key))
+  }
+
+  @Test
+  fun deletingAnInactiveAccountDoesNotInterruptAQueuedBatch() = runTest {
+    val source = FakeSource()
+    val sender = source.peers.sender
+    val files = List(3) { file("$it.txt").prepare("peer") }
+    val finish = CompletableDeferred<Unit>()
+    val sent = mutableListOf<String>()
+    FailedSends().sendBatch(
+        sender,
+        files,
+        currentSender = source.netmap::currentTaildropSender,
+        completionHandler = { id, result ->
+          result.getOrThrow()
+          sent += id
+        },
+        recordUsage = {},
+    ) { part, isCurrent ->
+      when (part) {
+        files.first() ->
+            checkNotNull(
+                AccountMutations.start(this, preserveIdentity = true) {
+                  finish.await()
+                  Result.success(Unit)
+                },
+            )
+        files[1] -> {
+          finish.complete(Unit)
+          runCurrent()
+        }
+      }
+      assertTrue(isCurrent())
+      Result.success("")
+    }
+    assertEquals(files.map { it.ID }, sent)
+    assertFalse(AccountMutations.state.value.busy)
   }
 
   @Test

@@ -16,6 +16,8 @@ import java.net.InetAddress
 import java.net.UnknownHostException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
 // Do not send queries to public Tailscale hosts for a custom control server.
@@ -52,15 +54,28 @@ internal suspend fun diagnoseLogin(): LoginStatus? =
 
 // Use the engine's normal interactive endpoint so URL validation and expiry stay
 // in the backend. Never launch, log or persist the raw URL from local status.
-internal suspend fun CoroutineScope.recoverBrowserNotification() {
-  val client = Client(this)
+internal suspend fun CoroutineScope.recoverBrowserNotification(
+    appScope: CoroutineScope = App.get().applicationScope,
+    clientFor: (CoroutineScope) -> Client = { Client(it) },
+    state: StateFlow<Ipn.State> = Notifier.state,
+    pending: StateFlow<String?> = Notifier.browseToURL,
+    tvLogin: TvAccountLogin? = null,
+) {
+  val owner = AccountMutations.state.value
+  if (owner.busy) return
+  val client = clientFor(this)
   val snapshot = awaitSingleCallback(client::loginStatus).getOrNull() ?: return
   if (
       snapshot.BackendState == "NeedsLogin" &&
           snapshot.AuthURL.isNotBlank() &&
-          Notifier.state.value == Ipn.State.NeedsLogin &&
-          Notifier.browseToURL.value == null
+          state.value == Ipn.State.NeedsLogin &&
+          pending.value == null
   ) {
-    awaitSingleCallback(client::startLoginInteractive)
+    // Both profiles can need login. Claim only the exact state that owned this status read,
+    // and keep the interactive call alive if its URL ends the browser observer early.
+    AccountMutations.start(appScope, owner, onSuccess = tvLogin?.onAccepted()) {
+          coroutineScope { awaitSingleCallback(clientFor(this)::startLoginInteractive) }
+        }
+        ?.awaitAccountResult()
   }
 }

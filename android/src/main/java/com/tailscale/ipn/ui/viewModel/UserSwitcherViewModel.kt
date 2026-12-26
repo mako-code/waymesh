@@ -8,7 +8,9 @@ import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.App
 import com.tailscale.ipn.Everyday
 import com.tailscale.ipn.awaitSingleCallback
+import com.tailscale.ipn.ui.dataSource.IncompleteProfileSwitch
 import com.tailscale.ipn.ui.dataSource.LoginActionsDataSource
+import com.tailscale.ipn.ui.dataSource.SwitchedProfileVpnFailure
 import com.tailscale.ipn.ui.dataSource.UserSwitcherDataSource
 import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.util.LoadingIndicator
@@ -35,6 +37,13 @@ data class UserSwitcherNav(
     val onNavigateToAuthKey: () -> Unit,
 )
 
+internal enum class AccountCompletion {
+  Home,
+  IncompleteSwitch,
+  ReconnectFailed,
+  PauseFailed,
+}
+
 internal sealed interface AccountProfiles {
   data object Loading : AccountProfiles
 
@@ -55,7 +64,9 @@ internal sealed interface AccountProfiles {
 // Back removes the overlay, but the backend may still be changing accounts. A fresh
 // idle state also forces a reread when a fast switch never publishes a new IPN state.
 internal object AccountMutations {
-  class State(val busy: Boolean)
+  // A transfer can keep using the current sender while another, inactive account is removed.
+  // Every mutation still publishes fresh State instances to invalidate profile lists.
+  class State(val busy: Boolean, val identity: Any? = if (busy) null else Any())
 
   private val _state = MutableStateFlow(State(false))
   val state = _state.asStateFlow()
@@ -63,24 +74,28 @@ internal object AccountMutations {
   fun <T> start(
       scope: CoroutineScope,
       expected: State = state.value,
+      preserveIdentity: Boolean = false,
+      onSuccess: ((State) -> Unit)? = null,
       action: suspend (CoroutineScope) -> Result<T>,
   ): Deferred<Result<T>>? {
     // A previous operation may have finished before the screen saw the refresh.
-    if (expected.busy || !_state.compareAndSet(expected, State(true))) return null
+    val identity = if (preserveIdentity) expected.identity else null
+    if (expected.busy || !_state.compareAndSet(expected, State(true, identity))) return null
+    val idle = State(false, identity ?: Any())
     // Record a deliberate sign-in before yielding to a later Disconnect. Once
     // the first request suspends, the application scope owns the rest.
     return scope
         .async(start = CoroutineStart.UNDISPATCHED) {
           ensureActive()
           try {
-            action(scope)
+            action(scope).onSuccess { onSuccess?.invoke(idle) }
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {
             Result.failure(e)
           }
         }
-        .also { it.invokeOnCompletion { _state.value = State(false) } }
+        .also { it.invokeOnCompletion { _state.value = idle } }
   }
 }
 
@@ -94,16 +109,19 @@ internal suspend fun <T> Deferred<Result<T>>.awaitAccountResult(): Result<T> =
       Result.failure(e)
     }
 
-class UserSwitcherViewModel(
+class UserSwitcherViewModel
+internal constructor(
     private val dataSource: UserSwitcherDataSource,
     private val loginActions: LoginActionsDataSource,
     private val onManualConnect: () -> Unit = { Everyday.onManualConnect() },
+    private val tvLogin: TvAccountLogin? = null,
     private val appScope: () -> CoroutineScope = { App.get().applicationScope },
 ) : ViewModel() {
 
   private val tag = this::class.simpleName
 
   val netmap = dataSource.netmap
+  internal val completion = MutableStateFlow<AccountCompletion?>(null)
   private val _profiles = MutableStateFlow<AccountProfiles>(AccountProfiles.Loading)
   internal val profiles = _profiles.asStateFlow()
 
@@ -176,8 +194,11 @@ class UserSwitcherViewModel(
 
   // Only the overlay and UI completion belong to this screen.
   private fun <T> perform(
+      error: ErrorDialogType,
+      success: AccountCompletion? = null,
       profileId: String? = null,
-      completion: (Result<T>) -> Unit,
+      preserveIdentity: Boolean = false,
+      login: TvAccountLogin? = null,
       action: suspend (CoroutineScope) -> Result<T>,
   ) {
     viewModelScope.launch {
@@ -189,7 +210,13 @@ class UserSwitcherViewModel(
             } else {
               val owner = loadedFor?.takeIf { it.isCurrent() } ?: return@launch
               val operation =
-                  AccountMutations.start(appScope(), owner.mutation, action) ?: return@launch
+                  AccountMutations.start(
+                      appScope(),
+                      owner.mutation,
+                      preserveIdentity,
+                      onSuccess = login?.onAccepted(),
+                      action = action,
+                  ) ?: return@launch
               _switchingTo.value = profileId
               operation.awaitAccountResult()
             }
@@ -197,62 +224,57 @@ class UserSwitcherViewModel(
             _switchingTo.value = null
             LoadingIndicator.stop()
           }
-      completion(result)
+      when (val cause = result.exceptionOrNull()) {
+        null -> completion.value = success
+        is IncompleteProfileSwitch -> completion.value = AccountCompletion.IncompleteSwitch
+        is SwitchedProfileVpnFailure ->
+            completion.value =
+                if (cause.reconnect) AccountCompletion.ReconnectFailed
+                else AccountCompletion.PauseFailed
+        else -> _errorDialog.value = error
+      }
     }
   }
 
   fun login() {
-    perform<Unit>(
-        completion = { result ->
-          if (result.isFailure) showErrorDialog(ErrorDialogType.LOGIN_FAILED)
-        },
-    ) { scope ->
+    perform<Unit>(ErrorDialogType.LOGIN_FAILED, login = tvLogin) { scope ->
       onManualConnect()
       awaitSingleCallback { loginActions.login(scope, completionHandler = it) }
     }
   }
 
-  fun logout(completionHandler: (Result<String>) -> Unit = {}) {
-    perform(completion = completionHandler) { scope ->
+  fun logout() {
+    perform<String>(ErrorDialogType.LOGOUT_FAILED, AccountCompletion.Home) { scope ->
       awaitSingleCallback { dataSource.logout(scope, it) }
     }
   }
 
-  fun switchProfile(
-      profile: IpnLocal.LoginProfile,
-      completionHandler: (Result<String>) -> Unit,
-  ) {
-    perform(profile.ID, completionHandler) { scope ->
+  fun switchProfile(profile: IpnLocal.LoginProfile) {
+    perform<String>(
+        ErrorDialogType.SWITCH_USER_FAILED,
+        AccountCompletion.Home,
+        profileId = profile.ID,
+    ) { scope ->
       awaitSingleCallback { dataSource.switchProfile(scope, profile, it) }
     }
   }
 
-  fun addProfile(completionHandler: (Result<String>) -> Unit) {
-    perform(completion = completionHandler) { scope ->
+  fun addProfile() {
+    perform<Unit>(ErrorDialogType.ADD_PROFILE_FAILED, login = tvLogin) { scope ->
       // The engine changes profile at once. Start the sign-in even if the user leaves
       // this screen mid-request, or they would be left on a blank account.
       onManualConnect()
-      val profile =
-          awaitSingleCallback<String> { dataSource.addProfile(scope, it) }
-              .getOrElse {
-                return@perform Result.failure(it)
-              }
-      awaitSingleCallback<Unit> { loginActions.login(scope, completionHandler = it) }
-          .map { profile }
+      val failure =
+          awaitSingleCallback<String> { dataSource.addProfile(scope, it) }.exceptionOrNull()
+      if (failure != null) return@perform Result.failure(failure)
+      awaitSingleCallback { loginActions.login(scope, completionHandler = it) }
     }
   }
 
-  fun deleteProfile(
-      profile: IpnLocal.LoginProfile,
-      completionHandler: (Result<String>) -> Unit,
-  ) {
-    perform(completion = completionHandler) { scope ->
+  fun deleteProfile(profile: IpnLocal.LoginProfile) {
+    perform<String>(ErrorDialogType.REMOVE_ACCOUNT_FAILED, preserveIdentity = true) { scope ->
       awaitSingleCallback { dataSource.deleteProfile(scope, profile, it) }
     }
-  }
-
-  fun showErrorDialog(type: ErrorDialogType) {
-    _errorDialog.value = type
   }
 
   fun clearErrorDialog() {

@@ -57,6 +57,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.withResumed
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -142,6 +143,7 @@ import com.tailscale.ipn.ui.view.TaildropDirectoryPickerPrompt
 import com.tailscale.ipn.ui.view.TailnetLockSetupView
 import com.tailscale.ipn.ui.view.UpdateView
 import com.tailscale.ipn.ui.view.UserSwitcherView
+import com.tailscale.ipn.ui.view.attachRunningVpn
 import com.tailscale.ipn.ui.view.openAppSettings
 import com.tailscale.ipn.ui.view.pickTaildropDir
 import com.tailscale.ipn.ui.view.rememberLaunchFailure
@@ -672,6 +674,7 @@ class MainActivity : ComponentActivity() {
                       userSwitcherNav = remember(entry) { userSwitcherNav(entry) },
                       dataSource = dataSource,
                       loginActions = loginActions,
+                      tvLogin = viewModel.tvLogin,
                   )
                 }
               }
@@ -718,6 +721,14 @@ class MainActivity : ComponentActivity() {
           }
         }
         if (television) {
+          // QR login has no browser return. Away from Home, use the same guarded tunnel
+          // attachment without changing the destination the user chose in the meantime.
+          LaunchedEffect(navController) {
+            viewModel.tvLogin?.attachWhenRunning(lifecycle) {
+              if (navController.currentDestination?.hasRoute<MainRoute>() == false)
+                  lifecycle.attachRunningVpn(viewModel)
+            }
+          }
           Notifier.browseToURL.collectAsStateWithLifecycle().value?.let { url ->
             LoginQRView(
                 // A late dismissal must not consume a newer login request.

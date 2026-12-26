@@ -8,27 +8,31 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.App
-import com.tailscale.ipn.Everyday
 import com.tailscale.ipn.R
 import com.tailscale.ipn.hasVpnConsent
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.dataSource.LoginActionsDataSourceImpl
 import com.tailscale.ipn.ui.model.CONTROL_HOST
 import com.tailscale.ipn.ui.model.Favorites
+import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.Ipn.State
 import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.notifier.Notifier
+import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.PeerCategorizer
 import com.tailscale.ipn.ui.util.PeerSet
 import com.tailscale.ipn.ui.util.TimeUtil
 import com.tailscale.ipn.ui.util.withPinnedSection
 import java.time.Duration
 import java.time.Instant
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -46,6 +50,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
@@ -96,6 +101,41 @@ internal fun MainViewModel.peerForAction(renderedSelfId: String?, id: String): T
 // Home returns to the same rows and scroll position.
 internal val RetainedDevices = SharingStarted.WhileSubscribed(stopTimeoutMillis = 500)
 
+// A QR login can finish on a different TV screen, including after Accounts has been popped.
+internal class TvAccountLogin(scope: CoroutineScope, private val state: StateFlow<State>) {
+  private class Request(val identity: Any?, val previousRun: Any?)
+
+  private val pending = MutableStateFlow<Request?>(null)
+  // An Add reply may arrive while the notifier still shows the previous account as Running.
+  private val running =
+      state
+          .map { if (it == State.Running) Any() else null }
+          .stateIn(scope, SharingStarted.Eagerly, null)
+
+  fun onAccepted(): (AccountMutations.State) -> Unit {
+    val previousRun = running.value
+    return { account -> pending.value = Request(account.identity, previousRun) }
+  }
+
+  suspend fun attachWhenRunning(lifecycle: Lifecycle, attach: suspend () -> Unit) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      merge(pending, AccountMutations.state, running).collect {
+        val request = pending.value ?: return@collect
+        val current = AccountMutations.state.value
+        val session = running.value ?: return@collect
+        if (
+            !current.busy &&
+                current.identity === request.identity &&
+                session !== request.previousRun &&
+                state.value == State.Running &&
+                pending.compareAndSet(request, null)
+        )
+            attach()
+      }
+    }
+  }
+}
+
 private class DeviceIndex(val selfId: String, val categorizer: PeerCategorizer)
 
 class MainViewModelFactory(private val appViewModel: AppViewModel) : ViewModelProvider.Factory {
@@ -110,14 +150,18 @@ class MainViewModelFactory(private val appViewModel: AppViewModel) : ViewModelPr
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
+  val ipnState = Notifier.state
+  internal val tvLogin =
+      if (AndroidTVUtil.isAndroidTV()) TvAccountLogin(viewModelScope, ipnState) else null
   internal val browserLogin =
       BrowserLogin(
           viewModelScope,
           ::diagnoseLogin,
           onAbandoned = { App.get().releaseLoginService() },
           errors = Notifier.errors,
+          tvLogin = tvLogin,
       ) {
-        recoverBrowserNotification()
+        recoverBrowserNotification(tvLogin = tvLogin)
       }
 
   init {
@@ -135,27 +179,16 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
   // An abandoned alternate login leaves its server in the engine's preferences.
   // Change it back only after an explicit selection on an unmanaged device.
   fun signInWithTailscale() {
-    if (AccountMutations.state.value.busy || !MDMSettings.loginURL.flow.value.value.isNullOrBlank())
-        return
-    browserLogin.start { completion ->
-      Everyday.onManualConnect()
-      val prefs =
-          com.tailscale.ipn.ui.model.Ipn.MaskedPrefs().apply {
-            ControlURL = "https://$CONTROL_HOST"
-          }
-      loginActionsDataSource.login(this, prefs, completionHandler = completion)
-    }
+    if (!MDMSettings.loginURL.flow.value.value.isNullOrBlank()) return
+    val prefs = Ipn.MaskedPrefs().apply { ControlURL = "https://$CONTROL_HOST" }
+    browserLogin.startFromHome(loginActionsDataSource, prefs)
   }
 
   internal fun trackedLogin(): TrackedLoginDataSource =
       LoginActionsDataSourceImpl().let { TrackedLoginDataSource(browserLogin, it, it) }
 
   fun startBrowserLogin() {
-    if (AccountMutations.state.value.busy) return
-    browserLogin.start { completion ->
-      Everyday.onManualConnect()
-      loginActionsDataSource.login(this, completionHandler = completion)
-    }
+    browserLogin.startFromHome(loginActionsDataSource)
   }
 
   private val _stateRes = MutableStateFlow(R.string.placeholder)
@@ -168,8 +201,6 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
   val isToggleInProgress: StateFlow<Boolean> = _isToggleInProgress
 
   private var vpnPermissionLauncher: ActivityResultLauncher<Intent>? = null
-
-  val ipnState = Notifier.state
 
   // Kept here because Home leaves the composition while another page is open.
   val startStalled: StateFlow<Boolean> =

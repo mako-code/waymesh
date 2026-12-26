@@ -3,10 +3,16 @@
 
 package com.tailscale.ipn.ui.viewModel
 
+import com.tailscale.ipn.App
+import com.tailscale.ipn.Everyday
+import com.tailscale.ipn.awaitSingleCallback
+import com.tailscale.ipn.ui.dataSource.LoginActionsDataSource
+import com.tailscale.ipn.ui.model.Ipn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,13 +56,31 @@ internal class BrowserLogin(
     private val diagnose: suspend () -> LoginStatus? = { null },
     private val onAbandoned: () -> Unit = {},
     private val errors: Flow<String> = emptyFlow(),
+    private val tvLogin: TvAccountLogin? = null,
     private val recover: suspend CoroutineScope.() -> Unit = {},
 ) {
   private val status = MutableStateFlow<LoginStatus>(LoginStatus.Idle)
   val state = status.asStateFlow()
   private var active: Job? = null
 
-  fun start(request: CoroutineScope.((Result<Unit>) -> Unit) -> Unit) {
+  fun startFromHome(
+      actions: LoginActionsDataSource,
+      prefs: Ipn.MaskedPrefs? = null,
+      appScope: CoroutineScope = App.get().applicationScope,
+      onManualConnect: () -> Unit = Everyday::onManualConnect,
+  ) {
+    // The interactive request can return before the browser opens. Ignore a second
+    // tap during that wait, even though the account is already available again.
+    if (status.value == LoginStatus.Waiting) return
+    submit(appScope, onManualConnect) { scope, completion ->
+      actions.login(scope, prefs, completionHandler = completion)
+    }
+  }
+
+  fun start(
+      recoveryOwner: () -> AccountMutations.State? = { AccountMutations.state.value },
+      request: CoroutineScope.((Result<Unit>) -> Unit) -> Unit,
+  ) {
     if (status.value == LoginStatus.Waiting) return
     active?.cancel()
     val attempt = Job(scope.coroutineContext[Job])
@@ -77,6 +101,7 @@ internal class BrowserLogin(
     }
     try {
       work.request { result ->
+        val owner = recoveryOwner()
         work.launch {
           if (result.isFailure) {
             if (status.value == LoginStatus.Waiting || status.value == LoginStatus.Delayed)
@@ -88,7 +113,7 @@ internal class BrowserLogin(
             work.launch { errors.firstOrNull()?.let { finish(loginRejection(it)) } }
             // A normal handoff cancels this job before the first status read.
             delay(1_200)
-            optionalLoginCheck { recover() }
+            if (owner === AccountMutations.state.value) optionalLoginCheck { recover() }
           }
         }
       }
@@ -100,11 +125,32 @@ internal class BrowserLogin(
     }
   }
 
-  // Only an accepted form replaces the pending attempt. The form observes
-  // its reply independently because a browser handoff can finish us first.
-  fun submit(request: Deferred<Result<Unit>>) {
+  // Claim the account before replacing the browser attempt. Back, browser handoff and
+  // the UI deadline may stop our observer, but the backend owns the entire request.
+  fun submit(
+      appScope: CoroutineScope,
+      onManualConnect: () -> Unit,
+      request: (CoroutineScope, (Result<Unit>) -> Unit) -> Unit,
+  ): Deferred<Result<Unit>>? {
+    // Capture this request's state before another switch can finish on a busy main dispatcher.
+    var owner: AccountMutations.State? = null
+    val accepted = tvLogin?.onAccepted()
+    val operation =
+        AccountMutations.start(
+            appScope,
+            onSuccess = {
+              owner = it
+              accepted?.invoke(it)
+            },
+        ) {
+          onManualConnect()
+          coroutineScope { awaitSingleCallback<Unit> { done -> request(this, done) } }
+        } ?: return null
     finish()
-    start { completion -> launch { completion(request.awaitAccountResult()) } }
+    start(recoveryOwner = { owner }) { completion ->
+      launch { completion(operation.awaitAccountResult()) }
+    }
+    return operation
   }
 
   // An unavailable DNS or status service must never cancel the login attempt

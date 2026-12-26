@@ -7,12 +7,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.App
 import com.tailscale.ipn.Everyday
-import com.tailscale.ipn.awaitSingleCallback
 import com.tailscale.ipn.ui.dataSource.AuthKeyLoginDataSource
 import com.tailscale.ipn.ui.dataSource.CustomControlURLLoginDataSource
 import com.tailscale.ipn.ui.view.ErrorDialogType
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -35,14 +33,8 @@ internal class TrackedLoginDataSource(
       completionHandler: (Result<Unit>) -> Unit,
       request: (CoroutineScope, (Result<Unit>) -> Unit) -> Unit,
   ) {
-    // Claim the account before replacing the browser attempt. Back, browser
-    // handoff and the UI timeout must all leave the backend request intact.
-    val operation =
-        AccountMutations.start(appScope()) {
-          onManualConnect()
-          coroutineScope { awaitSingleCallback<Unit> { done -> request(this, done) } }
-        }
-    if (operation != null) browserLogin.submit(operation)
+    // The form still needs its own reply if browser handoff finishes the shared observer first.
+    val operation = browserLogin.submit(appScope(), onManualConnect, request)
     formScope.launch {
       completionHandler(
           operation?.awaitAccountResult()
@@ -71,6 +63,7 @@ internal class TrackedLoginDataSource(
 }
 
 private class LoginSubmission {
+  val completion = MutableStateFlow<AccountCompletion?>(null)
   private val _errorDialog = MutableStateFlow<ErrorDialogType?>(null)
   val errorDialog = _errorDialog.asStateFlow()
   private val _submitting = MutableStateFlow(false)
@@ -80,12 +73,12 @@ private class LoginSubmission {
     _errorDialog.value = error
   }
 
-  fun submit(onSuccess: () -> Unit, request: ((Result<Unit>) -> Unit) -> Unit) {
+  fun submit(request: ((Result<Unit>) -> Unit) -> Unit) {
     if (!_submitting.compareAndSet(false, true)) return
     request { result ->
       _submitting.value = false
       result.onFailure { setError(ErrorDialogType.ADD_PROFILE_FAILED) }
-      result.onSuccess { onSuccess() }
+      result.onSuccess { completion.value = AccountCompletion.Home }
     }
   }
 }
@@ -94,12 +87,13 @@ class LoginWithAuthKeyViewModel(
     private val loginActions: AuthKeyLoginDataSource,
 ) : ViewModel() {
   private val submission = LoginSubmission()
+  internal val completion = submission.completion
   val errorDialog = submission.errorDialog
   val submitting = submission.submitting
 
-  fun setAuthKey(authKey: String, onSuccess: () -> Unit) {
+  fun setAuthKey(authKey: String) {
     if (authKey.isEmpty()) return submission.setError(ErrorDialogType.INVALID_AUTH_KEY)
-    submission.submit(onSuccess) { loginActions.loginWithAuthKey(viewModelScope, authKey, it) }
+    submission.submit { loginActions.loginWithAuthKey(viewModelScope, authKey, it) }
   }
 
   fun clearErrorDialog() = submission.setError(null)
@@ -109,12 +103,13 @@ class LoginWithCustomControlURLViewModel(
     private val loginActions: CustomControlURLLoginDataSource,
 ) : ViewModel() {
   private val submission = LoginSubmission()
+  internal val completion = submission.completion
   val errorDialog = submission.errorDialog
   val submitting = submission.submitting
 
-  fun setControlURL(urlStr: String, onSuccess: () -> Unit) {
+  fun setControlURL(urlStr: String) {
     if (!validControlServer(urlStr)) return submission.setError(ErrorDialogType.INVALID_CUSTOM_URL)
-    submission.submit(onSuccess) {
+    submission.submit {
       loginActions.loginWithCustomControlURL(viewModelScope, urlStr, it)
     }
   }

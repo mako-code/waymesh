@@ -22,6 +22,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,7 +36,10 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.R
 import com.tailscale.ipn.mdm.MDMSettings
@@ -43,9 +47,7 @@ import com.tailscale.ipn.ui.Links
 import com.tailscale.ipn.ui.components.DropdownMenuItem
 import com.tailscale.ipn.ui.components.Header
 import com.tailscale.ipn.ui.components.ListItemText
-import com.tailscale.ipn.ui.dataSource.IncompleteProfileSwitch
 import com.tailscale.ipn.ui.dataSource.LoginActionsDataSource
-import com.tailscale.ipn.ui.dataSource.SwitchedProfileVpnFailure
 import com.tailscale.ipn.ui.dataSource.UserSwitcherDataSource
 import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.model.Tailcfg
@@ -53,18 +55,57 @@ import com.tailscale.ipn.ui.model.isTailscaleControl
 import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.Lists
+import com.tailscale.ipn.ui.viewModel.AccountCompletion
 import com.tailscale.ipn.ui.viewModel.AccountProfiles
+import com.tailscale.ipn.ui.viewModel.TvAccountLogin
 import com.tailscale.ipn.ui.viewModel.UserSwitcherNav
 import com.tailscale.ipn.ui.viewModel.UserSwitcherViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+
+// The destination's ViewModel survives recreation. Only its resumed entry may claim a reply.
+internal suspend fun Lifecycle.collectAccountCompletions(
+    pending: MutableStateFlow<AccountCompletion?>,
+    navigateHome: () -> Unit,
+    warn: (Int) -> Unit,
+) {
+  repeatOnLifecycle(Lifecycle.State.RESUMED) {
+    pending.filterNotNull().collect { result ->
+      if (!pending.compareAndSet(result, null)) return@collect
+      when (result) {
+        AccountCompletion.Home -> navigateHome()
+        AccountCompletion.IncompleteSwitch -> warn(R.string.account_switched_incomplete)
+        AccountCompletion.ReconnectFailed -> warn(R.string.account_switched_reconnect_failed)
+        AccountCompletion.PauseFailed -> warn(R.string.account_switched_pause_failed)
+      }
+    }
+  }
+}
 
 @Composable
-fun UserSwitcherView(
+internal fun AccountCompletionEffect(
+    pending: MutableStateFlow<AccountCompletion?>,
+    navigateHome: () -> Unit,
+) {
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  var warning by rememberSaveable { mutableStateOf<Int?>(null) }
+  LaunchedEffect(lifecycle, pending, navigateHome) {
+    lifecycle.collectAccountCompletions(pending, navigateHome) {
+      warning = it
+    }
+  }
+  warning?.let { ErrorDialog(message = it, onDismiss = { warning = null }) }
+}
+
+@Composable
+internal fun UserSwitcherView(
     userSwitcherNav: UserSwitcherNav,
     dataSource: UserSwitcherDataSource,
     loginActions: LoginActionsDataSource,
+    tvLogin: TvAccountLogin?,
 ) {
   val userSwitcherViewModel: UserSwitcherViewModel = viewModel {
-    UserSwitcherViewModel(dataSource, loginActions)
+    UserSwitcherViewModel(dataSource, loginActions, tvLogin = tvLogin)
   }
 
   val profiles by userSwitcherViewModel.profiles.collectAsStateWithLifecycle()
@@ -74,7 +115,8 @@ fun UserSwitcherView(
   val showErrorDialog by userSwitcherViewModel.errorDialog.collectAsStateWithLifecycle()
   val managed by MDMSettings.isMDMConfiguredFlow.collectAsStateWithLifecycle()
 
-  var switchError by rememberSaveable { mutableStateOf<Int?>(null) }
+  AccountCompletionEffect(userSwitcherViewModel.completion, userSwitcherNav.onNavigateHome)
+
   var showDeleteDialog by remember(currentProfileId) { mutableStateOf(false) }
   var removeId by rememberSaveable(managed, currentProfileId) { mutableStateOf<String?>(null) }
   val capabilityIsOwner = "https://tailscale.com/cap/is-owner"
@@ -95,34 +137,10 @@ fun UserSwitcherView(
           ),
       retry = userSwitcherViewModel::loadProfiles,
       toggleHeaderMenu = { menuExpanded = it },
-      switchProfile = { profile ->
-        userSwitcherViewModel.switchProfile(profile) { result ->
-          when (val error = result.exceptionOrNull()) {
-            null -> userSwitcherNav.onNavigateHome()
-            is IncompleteProfileSwitch -> switchError = R.string.account_switched_incomplete
-            is SwitchedProfileVpnFailure ->
-                switchError =
-                    if (error.reconnect) R.string.account_switched_reconnect_failed
-                    else R.string.account_switched_pause_failed
-            else -> userSwitcherViewModel.showErrorDialog(ErrorDialogType.SWITCH_USER_FAILED)
-          }
-        }
-      },
-      addProfile = {
-        userSwitcherViewModel.addProfile { result ->
-          if (result.isFailure) {
-            userSwitcherViewModel.showErrorDialog(ErrorDialogType.ADD_PROFILE_FAILED)
-          }
-        }
-      },
-      logout = {
-        userSwitcherViewModel.logout { result ->
-          result
-              .onSuccess { userSwitcherNav.onNavigateHome() }
-              .onFailure { userSwitcherViewModel.showErrorDialog(ErrorDialogType.LOGOUT_FAILED) }
-        }
-      },
-      login = { userSwitcherViewModel.login() },
+      switchProfile = userSwitcherViewModel::switchProfile,
+      addProfile = userSwitcherViewModel::addProfile,
+      logout = userSwitcherViewModel::logout,
+      login = userSwitcherViewModel::login,
       showDeleteDialog = { showDeleteDialog = true },
       removeProfile = { removeId = it.ID },
       nav = userSwitcherNav,
@@ -132,7 +150,6 @@ fun UserSwitcherView(
   showErrorDialog?.let {
     ErrorDialog(type = it, action = { userSwitcherViewModel.clearErrorDialog() })
   }
-  switchError?.let { ErrorDialog(message = it, onDismiss = { switchError = null }) }
 
   // Removing the current account would disconnect it, so close if it becomes current.
   loaded
@@ -148,12 +165,7 @@ fun UserSwitcherView(
               TextButton(
                   onClick = {
                     removeId = null
-                    userSwitcherViewModel.deleteProfile(profile) { result ->
-                      if (result.isFailure)
-                          userSwitcherViewModel.showErrorDialog(
-                              ErrorDialogType.REMOVE_ACCOUNT_FAILED,
-                          )
-                    }
+                    userSwitcherViewModel.deleteProfile(profile)
                   },
               ) {
                 Text(

@@ -66,6 +66,7 @@ fun LoginWithCustomControlURLView(
   val error by model.errorDialog.collectAsStateWithLifecycle()
   val submitting by model.submitting.collectAsStateWithLifecycle()
 
+  AccountCompletionEffect(model.completion, customLoginNav.onNavigateHome)
   AddAccountForm(
       nav = customLoginNav,
       strings =
@@ -95,6 +96,7 @@ fun LoginWithAuthKeyView(
   val managedServer by MDMSettings.loginURL.flow.collectAsStateWithLifecycle()
   val host = authKeyHost(state, prefs?.ControlURL, managedServer.value)
 
+  AccountCompletionEffect(model.completion, customLoginNav.onNavigateHome)
   AddAccountForm(
       nav = customLoginNav,
       strings =
@@ -118,7 +120,7 @@ private fun AddAccountForm(
     strings: LoginViewStrings,
     submitting: Boolean,
     maskInput: Boolean = false,
-    onSubmit: (String, () -> Unit) -> Unit,
+    onSubmit: (String) -> Unit,
 ) {
   Scaffold(
       topBar = {
@@ -134,7 +136,7 @@ private fun AddAccountForm(
         strings = strings,
         submitting = submitting,
         maskInput = maskInput,
-        onSubmitAction = { onSubmit(it, nav.onNavigateHome) },
+        onSubmitAction = onSubmit,
     )
   }
 }

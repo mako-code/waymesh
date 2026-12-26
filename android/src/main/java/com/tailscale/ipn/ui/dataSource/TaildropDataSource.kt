@@ -57,14 +57,13 @@ private fun Netmap.NetworkMap?.taildropAccount() =
 data class TaildropSender
 internal constructor(
     internal val account: TaildropAccount,
-    private val generation: AccountMutations.State,
+    private val generation: Any,
 )
 
 internal fun StateFlow<Netmap.NetworkMap?>.currentTaildropSender(): TaildropSender? {
-  val generation = AccountMutations.state.value
-  if (generation.busy) return null
+  val generation = AccountMutations.state.value.identity ?: return null
   val account = value.taildropAccount() ?: return null
-  if (generation !== AccountMutations.state.value) return null
+  if (generation !== AccountMutations.state.value.identity) return null
   return TaildropSender(account, generation)
 }
 
