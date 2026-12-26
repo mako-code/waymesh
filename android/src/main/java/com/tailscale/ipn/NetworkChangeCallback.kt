@@ -79,7 +79,7 @@ object NetworkChangeCallback {
   // All currently active non-VPN networks we know about.
   private val activeNetworks = mutableMapOf<Network, NetworkInfo>()
   private var lastPublishedNetwork: PublishedNetwork? = null
-  private var dnsConfig: DnsConfig? = null
+  private var monitoringStarted = false
 
   // Cached chosen default network for outbound sockets.
   @Volatile
@@ -97,8 +97,8 @@ object NetworkChangeCallback {
     underlyingNetworkListener = listener
   }
 
-  fun monitorDnsChanges(connectivityManager: ConnectivityManager, dns: DnsConfig) {
-    lock.withLock { dnsConfig = dns }
+  fun monitorDnsChanges(connectivityManager: ConnectivityManager) {
+    lock.withLock { monitoringStarted = true }
     val networkConnectivityRequest =
         NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -150,7 +150,7 @@ object NetworkChangeCallback {
               info.candidate = candidate
 
               if (recomputeDefaultNetworkLocked("onCapabilitiesChanged")) {
-                maybeUpdateDNSConfig("onCapabilitiesChanged", dns)
+                maybeUpdateDNSConfig("onCapabilitiesChanged")
               }
             }
           }
@@ -167,7 +167,7 @@ object NetworkChangeCallback {
                   recomputeDefaultNetworkLocked("onLinkPropertiesChanged") ||
                       network == cachedDefaultNetwork
               ) {
-                maybeUpdateDNSConfig("onLinkPropertiesChanged", dns)
+                maybeUpdateDNSConfig("onLinkPropertiesChanged")
               }
             }
           }
@@ -183,7 +183,7 @@ object NetworkChangeCallback {
                   recomputeDefaultNetworkLocked("onLost") ||
                       network == lastPublishedNetwork?.network
               ) {
-                maybeUpdateDNSConfig("onLost", dns)
+                maybeUpdateDNSConfig("onLost")
               }
             }
           }
@@ -193,7 +193,7 @@ object NetworkChangeCallback {
 
   /** Applies a changed DNS choice without waiting for the network to change. */
   fun republishDns() {
-    lock.withLock { dnsConfig?.let { maybeUpdateDNSConfig("republishDns", it) } }
+    lock.withLock { if (monitoringStarted) maybeUpdateDNSConfig("republishDns") }
   }
 
   // pickDefaultNetwork returns a non-VPN network to use as the 'default'
@@ -254,7 +254,7 @@ object NetworkChangeCallback {
     return false
   }
 
-  private fun maybeUpdateDNSConfig(why: String, dns: DnsConfig) {
+  private fun maybeUpdateDNSConfig(why: String) {
     val defaultNetwork = cachedDefaultNetwork
     val next =
         if (defaultNetwork == null) {
@@ -288,9 +288,6 @@ object NetworkChangeCallback {
 
     if (next == lastPublishedNetwork) return
     lastPublishedNetwork = next
-    if (next.network != null) {
-      dns.updateDNSFromNetwork(next.dnsConfig)
-    }
     TSLog.d(TAG, "$why: updated network config for iface=${next.interfaceName}")
     Libtailscale.onAndroidNetworkChanged(
         next.interfaceName,

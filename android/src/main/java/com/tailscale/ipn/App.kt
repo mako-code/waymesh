@@ -86,7 +86,6 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     }
   }
 
-  val dns = DnsConfig()
   private lateinit var app: libtailscale.Application
   override val viewModelStore: ViewModelStore by lazy { ViewModelStore() }
   var healthNotifier: HealthNotifier? = null
@@ -184,7 +183,7 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     favoritesManager = FavoritesManager(Notifier.state, Notifier.netmap, applicationScope)
     val connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     NextDns.load(this)
-    NetworkChangeCallback.monitorDnsChanges(connectivityManager, dns)
+    NetworkChangeCallback.monitorDnsChanges(connectivityManager)
     VpnValidation.monitor(connectivityManager, applicationScope)
     initViewModels()
     Everyday.start(this)
