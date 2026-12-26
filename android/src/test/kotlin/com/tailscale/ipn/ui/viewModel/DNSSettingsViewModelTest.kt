@@ -8,11 +8,13 @@ import android.os.Bundle
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.NetworkChangeCallback
 import com.tailscale.ipn.NextDns
+import com.tailscale.ipn.NextDnsStatus
 import com.tailscale.ipn.mdm.AlwaysNeverUserDecides
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.mdm.SettingState
 import com.tailscale.ipn.mdm.withTestPolicies
 import com.tailscale.ipn.ui.dataSource.DNSSettingsDataSource
+import com.tailscale.ipn.ui.model.DnsType
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.notifier.SelfNodeUpdate
@@ -175,6 +177,65 @@ class DNSSettingsViewModelTest {
       source.requests.removeFirst()(Result.failure(Exception("503 no netmap")))
       runCurrent()
       assertEquals(config, vm.uiState.value.dnsConfig)
+    }
+  }
+
+  @Test
+  fun failedSameNodeRefreshCannotConfirmAnOldEmptyResolverList() = runTest {
+    val cached = Tailcfg.DNSConfig(Resolvers = emptyList(), Domains = listOf("cached.example"))
+    withSettings(cached) { source, vm ->
+      fun status() = vm.uiState.value.nextDnsStatus("00a1b2")
+      assertEquals(NextDnsStatus.ON, status())
+      source.publishSelfNodeUpdate("A")
+      runCurrent()
+      source.requests.removeFirst()(Result.failure(Exception("503 no netmap")))
+      runCurrent()
+      assertEquals(cached, vm.uiState.value.dnsConfig)
+      assertEquals(DNSEnablementState.UNKNOWN, vm.uiState.value.enablementState)
+      assertEquals(NextDnsStatus.UNKNOWN, status())
+
+      vm.retryFailedFetch()
+      runCurrent()
+      assertEquals(NextDnsStatus.UNKNOWN, status())
+      source.requests.removeFirst()(Result.success(cached))
+      runCurrent()
+      assertEquals(NextDnsStatus.ON, status())
+    }
+  }
+
+  @Test
+  fun nextDnsWaitsForARealConfigurationAfterAnInitialLookupFailure() = runTest {
+    withSettings { source, vm ->
+      fun status() = vm.uiState.value.nextDnsStatus("00a1b2")
+      assertEquals(NextDnsStatus.UNKNOWN, status())
+      source.requests.removeFirst()(Result.failure(Exception("503 no netmap")))
+      runCurrent()
+      assertEquals(DNSEnablementState.UNKNOWN, vm.uiState.value.enablementState)
+      assertEquals(NextDnsStatus.UNKNOWN, status())
+
+      vm.retryFailedFetch()
+      runCurrent()
+      source.requests.removeFirst()(Result.success(Tailcfg.DNSConfig()))
+      runCurrent()
+      assertEquals(NextDnsStatus.ON, status())
+      source.dnsWarning.value = true
+      runCurrent()
+      assertEquals(NextDnsStatus.UNKNOWN, status())
+      source.dnsWarning.value = false
+
+      source.publishSelfNodeUpdate("B")
+      runCurrent()
+      assertEquals(NextDnsStatus.UNKNOWN, status())
+      source.requests.removeFirst()(Result.success(Tailcfg.DNSConfig(Resolvers = emptyList())))
+      runCurrent()
+      assertEquals(NextDnsStatus.ON, status())
+
+      source.publishSelfNodeUpdate("B")
+      runCurrent()
+      val servers = listOf(DnsType.Resolver(Addr = "192.0.2.1"))
+      source.requests.removeFirst()(Result.success(Tailcfg.DNSConfig(Resolvers = servers)))
+      runCurrent()
+      assertEquals(NextDnsStatus.TAILNET, status())
     }
   }
 

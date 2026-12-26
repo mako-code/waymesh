@@ -23,36 +23,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.tailscale.ipn.NetworkChangeCallback
 import com.tailscale.ipn.NextDns
 import com.tailscale.ipn.NextDnsStatus
 import com.tailscale.ipn.R
 import com.tailscale.ipn.nextDnsProfileId
-import com.tailscale.ipn.nextDnsStatus
-import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.util.Lists
+import com.tailscale.ipn.ui.viewModel.DNSSettingsUiState
 
 @Composable
 internal fun NextDnsPanel(
-    running: Boolean,
-    tailscaleDns: Boolean,
-    tailnetServers: Boolean,
+    state: DNSSettingsUiState,
     editing: Boolean,
     onEditingChange: (Boolean) -> Unit,
 ) {
   val context = LocalContext.current
   val profile by NextDns.profile.collectAsStateWithLifecycle()
-  val privateDns by NetworkChangeCallback.namedPrivateDns.collectAsStateWithLifecycle()
-  val prefs by Notifier.prefs.collectAsStateWithLifecycle()
-  val status =
-      nextDnsStatus(
-          profile = profile,
-          running = running,
-          privateDns = privateDns,
-          tailscaleDns = tailscaleDns,
-          exitNode = prefs?.activeExitNodeID != null,
-          tailnetServers = tailnetServers,
-      )
+  val status = state.nextDnsStatus(profile)
   SettingsGroup {
     ListItem(
         headlineContent = {

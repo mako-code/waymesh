@@ -228,6 +228,40 @@ class ExitNodeChoicesTest {
 
   @Test
   @OptIn(ExperimentalCoroutinesApi::class)
+  fun aStalePickerRowCannotEnableAnUnavailablePeerOrOverrideAdvertising() = runViewModelTest {
+    val source = PickerSource(Ipn.Prefs(InternalExitNodePrior = exit.StableID))
+    source.netmap.value = map(exit)
+    val vm = ExitNodePickerViewModel(source)
+    try {
+      val row = vm.choices.value.tailnetNodes.single()
+      assertTrue(row.online)
+      for (peer in
+          listOf(
+              exit.copy(Online = false),
+              exit.copy(Online = null),
+              exit.copy(AllowedIPs = null),
+          )) {
+        source.netmap.value = map(peer)
+        assertTrue(vm.setExitNode(row).isFailure)
+      }
+      source.netmap.value = map(exit)
+      source.prefs.value = Ipn.Prefs(AdvertiseRoutes = routes)
+      assertTrue(vm.setExitNode(row).isFailure)
+      assertTrue(source.writes.isEmpty())
+
+      source.netmap.value = map()
+      source.prefs.value = Ipn.Prefs(ExitNodeID = exit.StableID)
+      source.reply = Result.success(Ipn.Prefs())
+      assertTrue(vm.setExitNode(row.copy(id = null, label = "None")).isSuccess)
+      assertEquals(true, source.writes.single().ExitNodeIDSet)
+      assertNull(source.writes.single().ExitNodeID)
+    } finally {
+      vm.stopAndJoin()
+    }
+  }
+
+  @Test
+  @OptIn(ExperimentalCoroutinesApi::class)
   fun failureToSaveExitNodeIsReported() = runViewModelTest {
     val source = PickerSource()
     val vm = ExitNodePickerViewModel(source)

@@ -27,16 +27,16 @@ import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.components.ListItemSwitch
 import com.tailscale.ipn.ui.components.SettingsPage
 import com.tailscale.ipn.ui.model.DnsType
+import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.ClipboardValueView
 import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.util.LoadingIndicator
 import com.tailscale.ipn.ui.viewModel.DNSEnablementState
+import com.tailscale.ipn.ui.viewModel.DNSSettingsUiState
 import com.tailscale.ipn.ui.viewModel.DNSSettingsViewModel
 import kotlinx.coroutines.launch
-
-data class ViewableRoute(val name: String, val resolvers: List<DnsType.Resolver>)
 
 @Composable
 fun DNSSettingsView(
@@ -49,28 +49,8 @@ fun DNSSettingsView(
   LaunchedEffect(dnsSettingsViewModel) { dnsSettingsViewModel.retryFailedFetch() }
   val screenState by dnsSettingsViewModel.uiState.collectAsStateWithLifecycle()
 
-  val dnsConfig =
-      screenState.dnsConfig.takeUnless {
-        screenState.enablementState == DNSEnablementState.PRIVATE || !screenState.useCorpDNS
-      }
-  val resolvers = dnsConfig?.Resolvers.orEmpty()
-  val domains = dnsConfig?.Domains.orEmpty()
-  val routes =
-      dnsConfig?.Routes.orEmpty().mapNotNull { (name, resolvers) ->
-        resolvers?.let { ViewableRoute(name = name, resolvers = it) }
-      }
-
   DNSSettingsScreen(
-      state =
-          DNSSettingsUIState(
-              enablement = screenState.enablementState,
-              resolvers = resolvers.map { it.Addr.orEmpty() },
-              domains = domains,
-              routes = routes,
-              mdmHiddenFromUser = screenState.mdmHiddenFromUser,
-              showNextDns = screenState.showNextDns,
-              useCorpDNS = screenState.useCorpDNS,
-          ),
+      state = screenState,
       searchDevices = searchDevices,
       onToggle = { enabled ->
         actionScope.launch {
@@ -87,24 +67,17 @@ fun DNSSettingsView(
   )
 }
 
-private data class DNSSettingsUIState(
-    val enablement: DNSEnablementState,
-    val resolvers: List<String>,
-    val domains: List<String>,
-    val routes: List<ViewableRoute>,
-    val mdmHiddenFromUser: Boolean,
-    val showNextDns: Boolean,
-    val useCorpDNS: Boolean,
-)
-
 @Composable
 private fun DNSSettingsScreen(
-    state: DNSSettingsUIState,
+    state: DNSSettingsUiState,
     onToggle: (Boolean) -> Unit,
     backToSettings: () -> Unit,
     isTv: Boolean,
     searchDevices: () -> Unit = {},
 ) {
+  val enablement = state.enablementState
+  val dnsConfig =
+      state.dnsConfig.takeUnless { enablement == DNSEnablementState.PRIVATE || !state.useCorpDNS }
   // Keep the dialog outside the lazy item's saved state so that enrollment also closes it.
   var editingNextDns by rememberSaveable(state.showNextDns) { mutableStateOf(false) }
   SettingsPage(R.string.dns_settings, backToSettings, isTv = isTv) {
@@ -116,25 +89,25 @@ private fun DNSSettingsScreen(
             ListItem(
                 leadingContent = {
                   Icon(
-                      painter = painterResource(state.enablement.symbolDrawable),
+                      painter = painterResource(enablement.symbolDrawable),
                       contentDescription = null,
-                      tint = state.enablement.tint(),
+                      tint = enablement.tint(),
                       modifier = Modifier.size(36.dp),
                   )
                 },
                 headlineContent = {
                   Text(
-                      stringResource(state.enablement.title),
+                      stringResource(enablement.title),
                       style = MaterialTheme.typography.titleMedium,
                   )
                 },
-                supportingContent = { Text(stringResource(state.enablement.caption)) },
+                supportingContent = { Text(stringResource(enablement.caption)) },
             )
 
             if (!state.mdmHiddenFromUser) {
               Lists.ItemDivider()
               ListItemSwitch(
-                  if (state.enablement == DNSEnablementState.PRIVATE) R.string.dns_when_private_off
+                  if (enablement == DNSEnablementState.PRIVATE) R.string.dns_when_private_off
                   else R.string.use_ts_dns,
                   isOn = state.useCorpDNS,
                   onToggle = onToggle,
@@ -147,7 +120,7 @@ private fun DNSSettingsScreen(
             item("smart-dns") {
               Lists.SectionDivider()
               SettingsGroup {
-                val running = state.enablement != DNSEnablementState.NOT_RUNNING
+                val running = enablement != DNSEnablementState.NOT_RUNNING
                 ListItem(
                     headlineContent = {
                       Text(
@@ -173,17 +146,16 @@ private fun DNSSettingsScreen(
             item("nextdns") {
               Lists.SectionDivider()
               NextDnsPanel(
-                  running = state.enablement != DNSEnablementState.NOT_RUNNING,
-                  tailscaleDns = state.useCorpDNS,
-                  tailnetServers = state.resolvers.isNotEmpty(),
+                  state = state,
                   editing = editingNextDns,
                   onEditingChange = { editingNextDns = it },
               )
             }
-        dnsGroup(R.string.resolvers, state.resolvers)
-        dnsGroup(R.string.search_domains, state.domains)
-        state.routes.forEach { route ->
-          dnsGroup(R.string.wm_dns_route, route.resolvers.mapNotNull { it.Addr }, route.name)
+        dnsGroup(R.string.resolvers, dnsConfig?.Resolvers.orEmpty().mapNotNull { it.Addr })
+        dnsGroup(R.string.search_domains, dnsConfig?.Domains.orEmpty())
+        dnsConfig?.Routes.orEmpty().forEach { (name, resolvers) ->
+          if (resolvers != null)
+              dnsGroup(R.string.wm_dns_route, resolvers.mapNotNull { it.Addr }, name)
         }
       }
     }
@@ -213,11 +185,14 @@ fun DNSSettingsPreview() {
   AppTheme {
     DNSSettingsScreen(
         state =
-            DNSSettingsUIState(
-                enablement = DNSEnablementState.ENABLED,
-                resolvers = listOf("1.1.1.1"),
-                domains = listOf("tailscale.com"),
-                routes = listOf(ViewableRoute(name = "Route", resolvers = emptyList())),
+            DNSSettingsUiState(
+                enablementState = DNSEnablementState.ENABLED,
+                dnsConfig =
+                    Tailcfg.DNSConfig(
+                        Resolvers = listOf(DnsType.Resolver("1.1.1.1")),
+                        Domains = listOf("tailscale.com"),
+                        Routes = mapOf("Route" to emptyList()),
+                    ),
                 mdmHiddenFromUser = false,
                 showNextDns = true,
                 useCorpDNS = true,

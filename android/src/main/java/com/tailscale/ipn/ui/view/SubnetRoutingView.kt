@@ -50,6 +50,7 @@ fun SubnetRoutingView(
 
   val subnetRoutes by subnetRoutingViewModel.advertisedRoutes.collectAsStateWithLifecycle()
   val isPresentingDialog by subnetRoutingViewModel.isPresentingDialog.collectAsStateWithLifecycle()
+  val saving by subnetRoutingViewModel.saving.collectAsStateWithLifecycle()
   val useSubnets by subnetRoutingViewModel.routeAll.collectAsStateWithLifecycle()
   val currentError by subnetRoutingViewModel.currentError.collectAsStateWithLifecycle()
 
@@ -69,10 +70,9 @@ fun SubnetRoutingView(
       isTv = AndroidTVUtil.isAndroidTV(),
   )
 
-  if (subnetRoutingViewModel.saving.collectAsStateWithLifecycle().value) {
+  if (saving) {
     Dialog(onDismissRequest = {}) { androidx.compose.material3.CircularProgressIndicator() }
-  }
-  if (isPresentingDialog) {
+  } else if (isPresentingDialog) {
     Dialog(onDismissRequest = { subnetRoutingViewModel.stopEditingRoute() }) {
       Card {
         EditSubnetRouteDialogView(

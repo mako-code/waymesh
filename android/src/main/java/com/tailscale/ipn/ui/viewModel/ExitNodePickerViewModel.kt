@@ -68,6 +68,19 @@ class ExitNodePickerViewModel(private val dataSource: ExitNodePickerDataSource) 
       this != null && AdvertisedRoutesHelper.exitNodeOnFromPrefs(this)
 
   suspend fun setExitNode(node: ExitNode): Result<Ipn.Prefs> {
+    // The tailnet or Mullvad list can still contain an enabled row from an older map.
+    // None must remain selectable even when the active peer is gone.
+    if (node.id != null) {
+      val prefs = dataSource.prefs.value
+      val peer = dataSource.netmap.value?.Peers?.find { it.StableID == node.id }
+      if (
+          prefs == null ||
+              prefs.isRunningExitNode() ||
+              peer?.isExitNode != true ||
+              peer.Online != true
+      )
+          return Result.failure(IllegalStateException("Exit node is no longer available"))
+    }
     val prefsOut = Ipn.MaskedPrefs()
     prefsOut.ExitNodeID = node.id
 

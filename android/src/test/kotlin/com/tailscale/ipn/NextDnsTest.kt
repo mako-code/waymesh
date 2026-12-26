@@ -64,7 +64,7 @@ class NextDnsTest {
         privateDns: Boolean = false,
         tailscaleDns: Boolean = true,
         exitNode: Boolean = false,
-        tailnetServers: Boolean = false,
+        tailnetServers: Boolean? = false,
     ) = nextDnsStatus(profile, running, privateDns, tailscaleDns, exitNode, tailnetServers)
     assertEquals(NextDnsStatus.ON, status())
     assertEquals(NextDnsStatus.OFF, status(profile = null))
@@ -73,5 +73,9 @@ class NextDnsTest {
     assertEquals(NextDnsStatus.TAILSCALE_DNS_OFF, status(tailscaleDns = false))
     assertEquals(NextDnsStatus.EXIT_NODE, status(exitNode = true))
     assertEquals(NextDnsStatus.TAILNET, status(tailnetServers = true))
+    assertEquals(NextDnsStatus.UNKNOWN, status(tailnetServers = null))
+    assertEquals(NextDnsStatus.OFF, status(profile = null, tailnetServers = null))
+    assertEquals(NextDnsStatus.EXIT_NODE, status(exitNode = true, tailnetServers = null))
+    assertEquals(NextDnsStatus.DISCONNECTED, status(running = false, tailnetServers = null))
   }
 }

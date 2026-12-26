@@ -28,7 +28,6 @@ class MainViewTest {
             NodeState.ACTIVE_AND_RUNNING,
             NodeState.ACTIVE_NOT_RUNNING,
             NodeState.OFFLINE_ENABLED,
-            NodeState.OFFLINE_DISABLED,
             NodeState.WAITING,
         )) {
       assertFalse(state.name, showExitNodeAction(state, "forced"))
@@ -36,6 +35,7 @@ class MainViewTest {
     }
     assertFalse(showExitNodeAction(NodeState.OFFLINE_MDM, "forced"))
     assertFalse(showExitNodeAction(NodeState.OFFLINE_MDM, null))
+    assertFalse(showExitNodeAction(NodeState.OFFLINE_DISABLED, null))
     assertFalse(showExitNodeAction(NodeState.NONE, null))
     assertFalse(showExitNodeAction(null, null))
     assertTrue(showExitNodeAction(NodeState.RUNNING_AS_EXIT_NODE, "forced"))

@@ -4,16 +4,60 @@
 package com.tailscale.ipn.ui.viewModel
 
 import android.util.Log
-import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.dataSource.SubnetRoutingDataSource
+import com.tailscale.ipn.ui.dataSource.advertisedRouteEdits
+import com.tailscale.ipn.ui.dataSource.currentRoutePrefs
+import com.tailscale.ipn.ui.dataSource.routePrefsRequest
 import com.tailscale.ipn.ui.model.Ipn
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
+
+/** The subnet list and the local exit switch both display AdvertiseRoutes. */
+internal class AdvertisedRouteState(
+    private val source: SubnetRoutingDataSource,
+    private val scope: CoroutineScope,
+) {
+  private val _routes = MutableStateFlow(source.prefs.value?.AdvertiseRoutes.orEmpty())
+  val routes = _routes.asStateFlow()
+  private var saves = 0L
+
+  init {
+    scope.launch {
+      // The bus has no revision. After a save, a different list could be an older
+      // notification or a newer external edit. Check the backend to distinguish them.
+      source.prefs
+          .map { prefs -> prefs?.let { it.AdvertiseRoutes.orEmpty() } }
+          .distinctUntilChanged()
+          .collectLatest { observed ->
+            val before = saves
+            if (observed == null || before == 0L) _routes.value = observed.orEmpty()
+            else if (observed != _routes.value) {
+              val current = read().getOrDefault(observed)
+              // A newer PATCH can finish while this notification is being checked.
+              if (saves == before) _routes.value = current
+            }
+          }
+    }
+  }
+
+  suspend fun read() = source.currentRoutePrefs(scope).map { it.AdvertiseRoutes.orEmpty() }
+
+  fun applied(prefs: Ipn.Prefs) {
+    saves++
+    if (source.prefs.value != null) _routes.value = prefs.AdvertiseRoutes.orEmpty()
+  }
+}
 
 class SubnetRoutingViewModel(
     private val dataSource: SubnetRoutingDataSource,
@@ -23,8 +67,8 @@ class SubnetRoutingViewModel(
   private val _routeAll = MutableStateFlow(dataSource.prefs.value?.RouteAll == true)
   val routeAll: StateFlow<Boolean> = _routeAll.asStateFlow()
 
-  private val _advertisedRoutes = MutableStateFlow<List<String>>(emptyList())
-  val advertisedRoutes: StateFlow<List<String>> = _advertisedRoutes.asStateFlow()
+  private val routeState = AdvertisedRouteState(dataSource, viewModelScope)
+  val advertisedRoutes = routeState.routes
 
   private val _isPresentingDialog = MutableStateFlow(false)
   val isPresentingDialog: StateFlow<Boolean> = _isPresentingDialog.asStateFlow()
@@ -64,10 +108,7 @@ class SubnetRoutingViewModel(
     // Observing a preference must never write it back. The initial local
     // RouteAll default could override a saved off setting when opening this page.
     viewModelScope.launch {
-      dataSource.prefs.collect { prefs ->
-        _routeAll.value = prefs?.RouteAll == true
-        _advertisedRoutes.value = prefs?.AdvertiseRoutes.orEmpty()
-      }
+      dataSource.prefs.collect { prefs -> _routeAll.value = prefs?.RouteAll == true }
     }
   }
 
@@ -77,7 +118,7 @@ class SubnetRoutingViewModel(
   fun toggleUseSubnets(enabled: Boolean) {
     val prefs = dataSource.prefs.value ?: return
     if (prefs.RouteAll == enabled) return
-    save(Ipn.MaskedPrefs().apply { RouteAll = enabled })
+    save { Ipn.MaskedPrefs().apply { RouteAll = enabled } }
   }
 
   fun updateDialogTextFieldValue(value: String) {
@@ -93,12 +134,7 @@ class SubnetRoutingViewModel(
    *   does not exist in the list, no changes are made.
    */
   fun deleteRoute(route: String) {
-    val currentRoutes = dataSource.prefs.value?.AdvertiseRoutes.orEmpty().toMutableList()
-    if (!currentRoutes.remove(route)) {
-      Log.e(TAG, "Attempted to delete route, but it does not exist: $route")
-      return
-    }
-    save(Ipn.MaskedPrefs().apply { AdvertiseRoutes = currentRoutes })
+    editRoute(route, null)
   }
 
   fun startEditingRoute(route: String) {
@@ -111,8 +147,7 @@ class SubnetRoutingViewModel(
   /** Commits the changes made so far in the editing dialog, or keeps it open with an error. */
   fun doneEditingRoute(newValue: String) {
     Log.d(TAG, "doneEditingRoute: $newValue")
-    val error = editRoute(editingRoute, newValue)
-    if (error == null) stopEditingRoute() else _dialogError.value = error
+    editRoute(editingRoute, newValue)
   }
 
   fun stopEditingRoute() {
@@ -123,41 +158,71 @@ class SubnetRoutingViewModel(
     _dialogError.value = null
   }
 
-  /**
-   * This makes the actual changes whenever adding or editing a route. If adding a new route,
-   * oldRoute will be empty. This function validates the input before making any changes, and
-   * returns the message to show when it does not apply them.
-   */
-  @StringRes
-  private fun editRoute(oldRoute: String, newRoute: String): Int? {
-    val prefs = dataSource.prefs.value ?: return R.string.route_not_saved
-    val currentRoutes = prefs.AdvertiseRoutes.orEmpty().toMutableList()
-    val index = currentRoutes.indexOf(oldRoute)
-    if (oldRoute.isNotEmpty() && index == -1) return R.string.route_no_longer_advertised
-
-    val prefix = parsePrefix(newRoute) ?: return R.string.enter_valid_route
-    if (prefix == parsePrefix(oldRoute)) return null
-    if (currentRoutes.any { parsePrefix(it) == prefix }) return R.string.route_already_exists
-    if (oldRoute.isEmpty()) currentRoutes.add(newRoute) else currentRoutes[index] = newRoute
-    return if (save(Ipn.MaskedPrefs().apply { AdvertiseRoutes = currentRoutes })) null
-    else R.string.route_not_saved
+  // PATCH replaces the entire list, including any exit routes. Apply just the requested
+  // change to a fresh read even when the previous PATCH has not reached the notification bus.
+  private fun editRoute(oldRoute: String, newRoute: String?) {
+    val prefix = newRoute?.let { parsePrefix(it) }
+    if (newRoute != null && prefix == null) {
+      _dialogError.value = R.string.enter_valid_route
+      return
+    }
+    val started = save {
+      val routes =
+          routeState
+              .read()
+              .getOrElse {
+                if (newRoute != null) _dialogError.value = R.string.route_not_saved
+                else _currentError.value = it.localizedMessage ?: it.toString()
+                return@save null
+              }
+              .toMutableList()
+      val index = routes.indexOf(oldRoute)
+      if ((oldRoute.isNotEmpty() || newRoute == null) && index == -1) {
+        if (newRoute != null) _dialogError.value = R.string.route_no_longer_advertised
+        return@save null
+      }
+      if (newRoute == null) {
+        routes.removeAt(index)
+      } else {
+        if (prefix == parsePrefix(oldRoute)) {
+          stopEditingRoute()
+          return@save null
+        }
+        if (routes.any { parsePrefix(it) == prefix }) {
+          _dialogError.value = R.string.route_already_exists
+          return@save null
+        }
+        if (oldRoute.isEmpty()) routes.add(newRoute) else routes[index] = newRoute
+        stopEditingRoute()
+      }
+      Ipn.MaskedPrefs().apply { AdvertiseRoutes = routes }
+    }
+    if (!started && newRoute != null) _dialogError.value = R.string.route_not_saved
   }
 
-  /** Returns false without writing when preferences are unknown or another write is running. */
-  private fun save(prefs: Ipn.MaskedPrefs): Boolean {
+  /** Serialize the read and the write. A completed write need not wait for a bus notification. */
+  private fun save(prepare: suspend () -> Ipn.MaskedPrefs?): Boolean {
     if (dataSource.prefs.value == null || !_saving.compareAndSet(false, true)) return false
-    dataSource.editPrefs(viewModelScope, prefs) { result ->
-      _saving.value = false
-      _currentError.value =
-          result.fold(
-              onSuccess = {
-                if (prefs.RouteAllSet == true && prefs.RouteAll != it.RouteAll)
-                    "The subnet routing setting was not applied."
-                else null
-              },
-              onFailure = { it.localizedMessage ?: it.toString() },
-          )
-      // The preference flow is authoritative, even on rejected or delayed writes.
+    // Begin the request in the tap handler, including RouteAll changes that need no read.
+    viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+      try {
+        advertisedRouteEdits.withLock {
+          val prefs = prepare() ?: return@launch
+          val result = routePrefsRequest { dataSource.editPrefs(viewModelScope, prefs, it) }
+          _currentError.value =
+              result.fold(
+                  onSuccess = {
+                    if (prefs.AdvertiseRoutesSet == true) routeState.applied(it)
+                    if (prefs.RouteAllSet == true && prefs.RouteAll != it.RouteAll)
+                        "The subnet routing setting was not applied."
+                    else null
+                  },
+                  onFailure = { it.localizedMessage ?: it.toString() },
+              )
+        }
+      } finally {
+        _saving.value = false
+      }
     }
     return true
   }

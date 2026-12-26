@@ -12,10 +12,14 @@ import com.tailscale.ipn.ui.dataSource.LoginActionsDataSource
 import com.tailscale.ipn.ui.dataSource.LoginActionsDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.RunExitNodeDataSource
 import com.tailscale.ipn.ui.dataSource.RunExitNodeDataSourceImpl
+import com.tailscale.ipn.ui.dataSource.advertisedRouteEdits
+import com.tailscale.ipn.ui.dataSource.currentRoutePrefs
+import com.tailscale.ipn.ui.dataSource.routePrefsRequest
 import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.model.Netmap
+import com.tailscale.ipn.ui.model.StableNodeID
 import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.util.AdvertisedRoutesHelper
@@ -37,6 +41,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 
 open class IpnViewModel(
     protected val loginActionsDataSource: LoginActionsDataSource = LoginActionsDataSourceImpl(),
@@ -108,11 +113,10 @@ open class IpnViewModel(
     // Last selected exit node is currently offline.
     OFFLINE_ENABLED,
 
-    // Last selected exit node has been de-selected and is currently offline.
+    // The saved peer is offline or its online status isn't known. It can't be enabled.
     OFFLINE_DISABLED,
 
-    // Exit node selection is managed by an administrator, and last selected exit node is currently
-    // offline
+    // The active exit node is managed by an administrator and is unavailable.
     OFFLINE_MDM,
 
     // The engine picks the exit node and has not found one yet.
@@ -159,26 +163,33 @@ open class IpnViewModel(
 
   fun stopVPN() = UninitializedApp.get().stopVPN()
 
-  fun toggleExitNode() {
-    val current = prefs.value ?: return
-    if (current.activeExitNodeID == null && current.selectedExitNodeID == null) return
-    changeExitNode { done ->
-      Client(viewModelScope).setUseExitNode(current.activeExitNodeID == null, done)
-    }
-  }
-
-  fun setRunningExitNode(isOn: Boolean) {
-    val current = prefs.value ?: return
-    changeExitNode { done ->
-      runExitNodeDataSource.setRunningExitNode(viewModelScope, current, isOn, done)
-    }
-  }
-
-  private fun changeExitNode(write: ((Result<Ipn.Prefs>) -> Unit) -> Unit) {
+  internal fun toggleExitNode(displayed: ExitStatus?) {
     viewModelScope.launch {
-      if (!LoadingIndicator.tryStart()) return@launch
+      if (displayed == null || !LoadingIndicator.tryStart()) return@launch
       try {
-        awaitSingleCallback(write).onFailure { TSLog.e(TAG, "Could not change exit node") }
+        advertisedRouteEdits.withLock {
+          // The toggle endpoint uses the backend's current selection, which can be ahead of
+          // the bus. Stopping advertising also needs the latest subnets to keep in the PATCH.
+          val current =
+              runExitNodeDataSource.currentRoutePrefs(viewModelScope).getOrElse {
+                TSLog.e(TAG, "Could not read exit node settings")
+                return@launch
+              }
+          val map = netmap.value.takeIf { Notifier.state.value == Ipn.State.Running }
+          val managed = MDMSettings.exitNodeID.flow.value.value != null
+          if (displayed != resolveExitStatus(prefs.value, map, managed)) return@launch
+          val action = displayed.actionFor(current, map, managed) ?: return@launch
+          routePrefsRequest { done ->
+            when (action) {
+              ExitAction.STOP ->
+                  runExitNodeDataSource.setRunningExitNode(viewModelScope, current, false, done)
+              ExitAction.ENABLE,
+              ExitAction.DISABLE ->
+                  Client(viewModelScope).setUseExitNode(action == ExitAction.ENABLE, done)
+            }
+          }
+              .onFailure { TSLog.e(TAG, "Could not change exit node") }
+        }
       } finally {
         LoadingIndicator.stop()
       }
@@ -281,11 +292,31 @@ internal data class ExitStatus(
     val state: IpnViewModel.NodeState,
     val name: String? = null,
     val displayName: String? = name,
-)
+    val exitID: StableNodeID? = null,
+    val selfID: StableNodeID? = null,
+) {
+  // The TV button may still be showing an earlier map or account. Names alone aren't unique.
+  fun actionFor(prefs: Ipn.Prefs?, map: Netmap.NetworkMap?, managed: Boolean): ExitAction? {
+    if (this != resolveExitStatus(prefs, map, managed)) return null
+    if (state == IpnViewModel.NodeState.RUNNING_AS_EXIT_NODE) return ExitAction.STOP
+    if (managed) return null
+    return when (state) {
+      IpnViewModel.NodeState.ACTIVE_NOT_RUNNING -> ExitAction.ENABLE
+      IpnViewModel.NodeState.ACTIVE_AND_RUNNING,
+      IpnViewModel.NodeState.OFFLINE_ENABLED,
+      IpnViewModel.NodeState.WAITING -> ExitAction.DISABLE
+      else -> null
+    }
+  }
+}
+
+internal enum class ExitAction {
+  ENABLE,
+  DISABLE,
+  STOP,
+}
 
 private val NoExit = ExitStatus(IpnViewModel.NodeState.NONE)
-private val WaitingExit = ExitStatus(IpnViewModel.NodeState.WAITING)
-private val AdvertisingExit = ExitStatus(IpnViewModel.NodeState.RUNNING_AS_EXIT_NODE)
 
 internal fun resolveExitStatus(
     prefs: Ipn.Prefs?,
@@ -293,24 +324,33 @@ internal fun resolveExitStatus(
     managed: Boolean,
 ): ExitStatus? {
   if (prefs == null || map == null) return null
-  if (prefs.waitingForExitNode) return WaitingExit
+  val selfID = map.SelfNode.StableID
   val active = prefs.activeExitNodeID
-  val peer =
-      (active ?: prefs.selectedExitNodeID)?.let { id -> map.Peers?.find { it.StableID == id } }
-  // The engine keeps blocking traffic when the active node is gone or stops being an exit node.
-  val lost = active != null && peer?.isExitNode != true
-  if (peer == null && !lost) {
-    return if (AdvertisedRoutesHelper.exitNodeOnFromPrefs(prefs)) AdvertisingExit else NoExit
+  if (prefs.waitingForExitNode)
+      return ExitStatus(IpnViewModel.NodeState.WAITING, exitID = active, selfID = selfID)
+  // Stopping local advertising takes precedence over enabling a previously used peer.
+  if (active == null && AdvertisedRoutesHelper.exitNodeOnFromPrefs(prefs))
+      return ExitStatus(IpnViewModel.NodeState.RUNNING_AS_EXIT_NODE, selfID = selfID)
+
+  val id = active ?: prefs.selectedExitNodeID ?: return NoExit
+  val peer = map.Peers?.find { it.StableID == id }
+  if (active == null) {
+    if (peer?.isExitNode != true) return NoExit
+    // Match the picker. Only a confirmed online peer can be selected again.
+    val state =
+        if (peer.Online == true) IpnViewModel.NodeState.ACTIVE_NOT_RUNNING
+        else IpnViewModel.NodeState.OFFLINE_DISABLED
+    return ExitStatus(state, displayName = peer.exitNodeName, exitID = id, selfID = selfID)
   }
-  val offline = lost || peer?.Online == false
+
+  // Traffic stays blocked if the active node disappears or loses its exit routes. Unknown
+  // presence alone doesn't mean an existing connection has gone offline.
+  val unavailable = peer?.isExitNode != true || peer.Online == false
   val state =
       when {
-        offline && managed -> IpnViewModel.NodeState.OFFLINE_MDM
-        offline && active != null -> IpnViewModel.NodeState.OFFLINE_ENABLED
-        offline -> IpnViewModel.NodeState.OFFLINE_DISABLED
-        active != null -> IpnViewModel.NodeState.ACTIVE_AND_RUNNING
-        else -> IpnViewModel.NodeState.ACTIVE_NOT_RUNNING
+        unavailable && managed -> IpnViewModel.NodeState.OFFLINE_MDM
+        unavailable -> IpnViewModel.NodeState.OFFLINE_ENABLED
+        else -> IpnViewModel.NodeState.ACTIVE_AND_RUNNING
       }
-  val displayName = peer?.exitNodeName
-  return ExitStatus(state, if (active == null) null else displayName, displayName)
+  return ExitStatus(state, peer?.exitNodeName, exitID = id, selfID = selfID)
 }

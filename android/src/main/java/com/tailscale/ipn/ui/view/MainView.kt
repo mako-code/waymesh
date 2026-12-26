@@ -399,6 +399,7 @@ internal fun showExitNodeAction(state: NodeState?, forcedExitNodeId: String?): B
     when (state) {
       null,
       NodeState.NONE,
+      NodeState.OFFLINE_DISABLED,
       NodeState.OFFLINE_MDM -> false
       // Stopping this device from advertising is independent of the forced remote exit.
       NodeState.RUNNING_AS_EXIT_NODE -> true
@@ -522,21 +523,15 @@ private fun ExitNodeStatus(navAction: () -> Unit, viewModel: MainViewModel) {
                   colors =
                       when (nodeState) {
                         NodeState.OFFLINE_ENABLED -> MaterialTheme.colorScheme.errorButton
-                        NodeState.OFFLINE_DISABLED -> MaterialTheme.colorScheme.errorButton
                         NodeState.RUNNING_AS_EXIT_NODE -> MaterialTheme.colorScheme.warningButton
                         NodeState.ACTIVE_NOT_RUNNING ->
                             MaterialTheme.colorScheme.exitNodeToggleButton
                         else -> MaterialTheme.colorScheme.secondaryButton
                       },
-                  onClick = {
-                    if (nodeState == NodeState.RUNNING_AS_EXIT_NODE)
-                        viewModel.setRunningExitNode(false)
-                    else viewModel.toggleExitNode()
-                  },
+                  onClick = { viewModel.toggleExitNode(status) },
               ) {
                 Text(
                     when (nodeState) {
-                      NodeState.OFFLINE_DISABLED -> stringResource(id = R.string.enable)
                       NodeState.ACTIVE_NOT_RUNNING -> stringResource(id = R.string.enable)
                       NodeState.RUNNING_AS_EXIT_NODE -> stringResource(id = R.string.stop)
                       else -> stringResource(id = R.string.disable)

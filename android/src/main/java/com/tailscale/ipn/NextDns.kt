@@ -35,6 +35,7 @@ internal enum class NextDnsStatus(val detail: Int) {
   TAILSCALE_DNS_OFF(R.string.nextdns_needs_ts),
   EXIT_NODE(R.string.nextdns_exit),
   TAILNET(R.string.nextdns_tailnet),
+  UNKNOWN(R.string.wm_dns_unknown),
   ON(R.string.nextdns_on),
 }
 
@@ -45,7 +46,7 @@ internal fun nextDnsStatus(
     privateDns: Boolean,
     tailscaleDns: Boolean,
     exitNode: Boolean,
-    tailnetServers: Boolean,
+    tailnetServers: Boolean?,
 ) =
     when {
       profile == null -> NextDnsStatus.OFF
@@ -53,6 +54,7 @@ internal fun nextDnsStatus(
       !tailscaleDns -> NextDnsStatus.TAILSCALE_DNS_OFF
       !running -> NextDnsStatus.DISCONNECTED
       exitNode -> NextDnsStatus.EXIT_NODE
+      tailnetServers == null -> NextDnsStatus.UNKNOWN
       tailnetServers -> NextDnsStatus.TAILNET
       else -> NextDnsStatus.ON
     }

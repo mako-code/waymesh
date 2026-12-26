@@ -3,27 +3,11 @@
 
 package com.tailscale.ipn.ui.dataSource
 
-import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Ipn
-import com.tailscale.ipn.ui.notifier.Notifier
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.StateFlow
 
-interface RunExitNodeDataSource {
-  val prefs: StateFlow<Ipn.Prefs?>
-
+interface RunExitNodeDataSource : SubnetRoutingDataSource {
   fun setRunningExitNode(
-      scope: CoroutineScope,
-      currentPrefs: Ipn.Prefs,
-      isOn: Boolean,
-      callback: (Result<Ipn.Prefs>) -> Unit,
-  )
-}
-
-class RunExitNodeDataSourceImpl : RunExitNodeDataSource {
-  override val prefs = Notifier.prefs
-
-  override fun setRunningExitNode(
       scope: CoroutineScope,
       currentPrefs: Ipn.Prefs,
       isOn: Boolean,
@@ -34,6 +18,9 @@ class RunExitNodeDataSourceImpl : RunExitNodeDataSource {
     val prefsOut =
         Ipn.MaskedPrefs().apply { AdvertiseRoutes = if (isOn) subnets + defaultRoutes else subnets }
 
-    Client(scope).editPrefs(prefsOut, callback)
+    editPrefs(scope, prefsOut, callback)
   }
 }
+
+class RunExitNodeDataSourceImpl :
+    RunExitNodeDataSource, SubnetRoutingDataSource by SubnetRoutingDataSourceImpl()

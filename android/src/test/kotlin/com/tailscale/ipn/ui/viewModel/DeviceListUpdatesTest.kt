@@ -16,6 +16,7 @@ import com.tailscale.ipn.ui.util.PeerSet
 import com.tailscale.ipn.ui.util.flag
 import com.tailscale.ipn.ui.util.withPinnedSection
 import com.tailscale.ipn.ui.view.refreshPeerTimes
+import com.tailscale.ipn.ui.view.showExitNodeAction
 import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -178,11 +179,19 @@ class DeviceListUpdatesTest {
     val prior = Ipn.Prefs(InternalExitNodePrior = peer.StableID)
     val offline = initial.copy(Peers = listOf(peer.copy(Online = false)))
     assertEquals(
-        ExitStatus(NodeState.ACTIVE_AND_RUNNING, "server"),
+        ExitStatus(NodeState.ACTIVE_AND_RUNNING, "server", exitID = "peer", selfID = "self"),
         resolveExitStatus(active, initial, false),
     )
     val selected = resolveExitStatus(prior, initial, false)
-    assertEquals(ExitStatus(NodeState.ACTIVE_NOT_RUNNING, displayName = "server"), selected)
+    assertEquals(
+        ExitStatus(
+            NodeState.ACTIVE_NOT_RUNNING,
+            displayName = "server",
+            exitID = "peer",
+            selfID = "self",
+        ),
+        selected,
+    )
     val renamed = initial.copy(Peers = listOf(peer.copy(Name = "renamed")))
     val updated = resolveExitStatus(prior, renamed, false)
     assertNotEquals(selected, updated)
@@ -196,7 +205,10 @@ class DeviceListUpdatesTest {
     assertNull(resolveExitStatus(null, initial, false))
     assertEquals(ExitStatus(NodeState.NONE), resolveExitStatus(Ipn.Prefs(), initial, false))
     val auto = Ipn.Prefs(ExitNodeID = "auto:any")
-    assertEquals(ExitStatus(NodeState.WAITING), resolveExitStatus(auto, initial, true))
+    assertEquals(
+        ExitStatus(NodeState.WAITING, exitID = "auto:any", selfID = "self"),
+        resolveExitStatus(auto, initial, true),
+    )
     val gone = initial.copy(Peers = emptyList())
     val revoked = initial.copy(Peers = listOf(peer.copy(AllowedIPs = null)))
     assertNull(resolveExitStatus(active, gone, false)?.displayName)
@@ -208,8 +220,91 @@ class DeviceListUpdatesTest {
     assertEquals(ExitStatus(NodeState.NONE), resolveExitStatus(prior, gone, false))
     val advertising = Ipn.Prefs(AdvertiseRoutes = listOf("0.0.0.0/0", "::/0"))
     assertEquals(
-        ExitStatus(NodeState.RUNNING_AS_EXIT_NODE),
+        ExitStatus(NodeState.RUNNING_AS_EXIT_NODE, selfID = "self"),
         resolveExitStatus(advertising, initial, false),
+    )
+  }
+
+  @Test
+  fun advertisingTakesPrecedenceOverEverySavedExitOnTvAndPhone() {
+    val defaults = listOf("0.0.0.0/0", "::/0")
+    val prefs = Ipn.Prefs(InternalExitNodePrior = peer.StableID, AdvertiseRoutes = defaults)
+    val gateway = peer.copy(AllowedIPs = defaults)
+    for (saved in listOf(gateway, gateway.copy(Online = false), peer)) {
+      val map = initial.copy(Peers = listOf(saved))
+      for (policy in listOf(null, "forced")) {
+        val status = resolveExitStatus(prefs, map, policy != null)!!
+        assertEquals(NodeState.RUNNING_AS_EXIT_NODE, status.state)
+        assertNull(status.name)
+        assertNull(status.displayName)
+        assertTrue(showExitNodeAction(status.state, policy))
+        assertEquals(ExitAction.STOP, status.actionFor(prefs, map, policy != null))
+        assertNull(status.actionFor(prefs.copy(AdvertiseRoutes = null), map, false))
+        assertNull(status.actionFor(prefs, map.copy(SelfNode = self.copy(StableID = "new")), false))
+      }
+    }
+  }
+
+  @Test
+  fun aSavedPeerMustStillOfferExitRoutesAndBeOnlineToEnableIt() {
+    val prefs = Ipn.Prefs(InternalExitNodePrior = peer.StableID)
+    val gateway = peer.copy(AllowedIPs = listOf("0.0.0.0/0", "::/0"))
+    val revoked = resolveExitStatus(prefs, initial, false)!!
+    assertEquals(NodeState.NONE, revoked.state)
+    assertNull(revoked.name)
+    assertNull(revoked.displayName)
+    assertFalse(showExitNodeAction(revoked.state, null))
+
+    for (online in listOf(false, null)) {
+      val map = initial.copy(Peers = listOf(gateway.copy(Online = online)))
+      val prior = resolveExitStatus(prefs, map, false)!!
+      assertEquals(NodeState.OFFLINE_DISABLED, prior.state)
+      assertNull(prior.name)
+      assertEquals("server", prior.displayName)
+      assertFalse(showExitNodeAction(prior.state, null))
+      assertNull(prior.actionFor(prefs, map, false))
+      assertFalse(exitNodeChoices(map, prefs).tailnetNodes.single().online)
+    }
+  }
+
+  @Test
+  fun tvTapRechecksIdentityEligibilityAndDirectionAgainstTheCurrentMap() {
+    val defaults = listOf("0.0.0.0/0", "::/0")
+    val gateway = peer.copy(AllowedIPs = defaults)
+    val other = gateway.copy(ID = 3, StableID = "other")
+    val prefs = Ipn.Prefs(InternalExitNodePrior = gateway.StableID)
+    val map = initial.copy(Peers = listOf(gateway, other))
+    val saved = resolveExitStatus(prefs, map, false)!!
+    assertEquals(ExitAction.ENABLE, saved.actionFor(prefs, map, false))
+    assertTrue(showExitNodeAction(saved.state, null))
+    assertNull(saved.actionFor(prefs, map, true))
+    assertNull(saved.actionFor(prefs, null, false))
+    assertNull(saved.actionFor(prefs, initial, false))
+    assertNull(saved.actionFor(prefs.copy(AdvertiseRoutes = defaults), map, false))
+    assertNull(saved.actionFor(prefs.copy(InternalExitNodePrior = other.StableID), map, false))
+    assertNull(saved.actionFor(prefs, map.copy(SelfNode = self.copy(StableID = "new")), false))
+    val offline = map.copy(Peers = listOf(gateway.copy(Online = false)))
+    assertNull(saved.actionFor(prefs, offline, false))
+
+    val active = prefs.copy(ExitNodeID = gateway.StableID)
+    assertNull(saved.actionFor(active, map, false))
+    val enabled = resolveExitStatus(active, map, false)!!
+    assertNull(enabled.actionFor(prefs, map, false))
+    assertNull(enabled.actionFor(active.copy(ExitNodeID = other.StableID), map, false))
+    assertNull(enabled.actionFor(active, map, true))
+
+    // Missing presence information does not invalidate an already active peer.
+    val unknown = map.copy(Peers = listOf(gateway.copy(Online = null)))
+    assertEquals(enabled, resolveExitStatus(active, unknown, false))
+    for (current in listOf(map, unknown, offline, initial, map.copy(Peers = emptyList()))) {
+      val status = resolveExitStatus(active, current, false)!!
+      assertTrue(showExitNodeAction(status.state, null))
+      assertEquals(ExitAction.DISABLE, status.actionFor(active, current, false))
+    }
+    val waiting = active.copy(ExitNodeID = "auto:any")
+    assertEquals(
+        ExitAction.DISABLE,
+        resolveExitStatus(waiting, map, false)!!.actionFor(waiting, map, false),
     )
   }
 
