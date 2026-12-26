@@ -97,7 +97,7 @@ type androidEnv struct {
 	dismissDialog func(uiScreen) (uiNode, bool)
 	adb           adbRunner
 	control       *testcontrol.Server
-	pendingLogout *atomic.Pointer[key.NodePublic]
+	pendingLogout *atomic.Pointer[logoutExpectation]
 	controlURL    string
 	peer          *tsnet.Server
 	peerIP        netip.Addr
@@ -186,7 +186,7 @@ func newAndroidEnv(t *testing.T, suite androidSuite) *androidEnv {
 	}
 	e := &androidEnv{adb: adb, control: control, derpMap: derpMap}
 	if suite == smokeSuite {
-		e.pendingLogout = new(atomic.Pointer[key.NodePublic])
+		e.pendingLogout = new(atomic.Pointer[logoutExpectation])
 		control.MaybeRejectRequest = e.checkRegistration
 	} else {
 		control.RequireAuthKey = authKey

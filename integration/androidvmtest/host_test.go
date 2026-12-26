@@ -26,7 +26,7 @@ import (
 )
 
 func TestSmokeRegistration(t *testing.T) {
-	e := androidEnv{pendingLogout: new(atomic.Pointer[key.NodePublic])}
+	e := androidEnv{pendingLogout: new(atomic.Pointer[logoutExpectation])}
 	phone := key.NewNode().Public()
 	check := func(req tailcfg.RegisterRequest, want int) {
 		t.Helper()
@@ -54,11 +54,16 @@ func TestSmokeRegistration(t *testing.T) {
 	expiry := time.Now().Add(-time.Hour)
 	req = tailcfg.RegisterRequest{NodeKey: phone, Expiry: expiry}
 	check(req, http.StatusForbidden)
-	e.pendingLogout.Store(&phone)
+	e.pendingLogout.Store(&logoutExpectation{phone: phone})
 	check(tailcfg.RegisterRequest{NodeKey: phone}, http.StatusForbidden)
 	check(tailcfg.RegisterRequest{NodeKey: phone, Expiry: time.Now().Add(time.Hour)}, http.StatusForbidden)
 	check(tailcfg.RegisterRequest{NodeKey: key.NewNode().Public(), Expiry: expiry}, http.StatusForbidden)
 	check(req, 0)
+	e.pendingLogout.Store(nil)
+	check(req, http.StatusForbidden)
+	e.pendingLogout.Store(&logoutExpectation{phone: phone})
+	check(req, 0)
+	check(req, 0) // The first request can time out before the server replies.
 	check(req, http.StatusForbidden)
 }
 

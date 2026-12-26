@@ -22,6 +22,7 @@ import (
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 	"tailscale.com/tstest/integration/testcontrol"
+	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
 )
 
@@ -132,9 +133,14 @@ func checkSettingsShowServer(t *testing.T, e *androidEnv) {
 	waitForAppNode(t, e, "the account row showing "+u.Hostname(), withText(u.Hostname()))
 }
 
+type logoutExpectation struct {
+	phone    key.NodePublic
+	attempts atomic.Int32
+}
+
 // testcontrol.RequireAuthKey requires the enrollment key again on logout.
-// The app opens a fresh control connection without retaining that key.
-// Accept exactly one keyless expiration for the phone selected by logOut.
+// The app opens a fresh connection without that key and can retry once
+// if the first response stalls. Only the selected phone may do this.
 func (e *androidEnv) checkRegistration(r *http.Request) (int, string, string) {
 	if r.URL.Path != "/machine/register" {
 		return 0, "", ""
@@ -150,7 +156,7 @@ func (e *androidEnv) checkRegistration(r *http.Request) (int, string, string) {
 		return 0, "", ""
 	}
 	if req.Auth == nil && !req.Expiry.IsZero() && req.Expiry.Before(time.Now()) {
-		if phone := e.pendingLogout.Load(); phone != nil && *phone == req.NodeKey && e.pendingLogout.CompareAndSwap(phone, nil) {
+		if pending := e.pendingLogout.Load(); pending != nil && pending.phone == req.NodeKey && pending.attempts.Add(1) <= 2 {
 			return 0, "", ""
 		}
 	}
@@ -161,18 +167,26 @@ func logOut(t *testing.T, e *androidEnv) {
 	login := e.peerLogin(t)
 	openAccounts(t, e)
 	button := appString(t, strLogOut)
+	action := waitForAppNode(t, e, button, withText(button))
+	var pending logoutExpectation
 	for _, n := range e.control.AllNodes() {
-		if n.Hostinfo.OS() == "android" && !e.pendingLogout.CompareAndSwap(nil, &n.Key) {
+		if n.Hostinfo.OS() != "android" {
+			continue
+		}
+		if !pending.phone.IsZero() {
 			t.Fatal("multiple phones on the test control server")
 		}
+		pending.phone = n.Key
 	}
-	if e.pendingLogout.Load() == nil {
+	if pending.phone.IsZero() {
 		t.Fatal("no registered phone to log out")
 	}
-	tap(t, e.adb, waitForAppNode(t, e, button, withText(button)))
+	e.pendingLogout.Store(&pending)
+	tap(t, e.adb, action)
 	waitForMainText(t, e, appString(t, strLoginToJoin))
-	if e.pendingLogout.Load() != nil {
-		t.Fatal("the test server did not receive the phone's logout")
+	e.pendingLogout.Store(nil)
+	if n := pending.attempts.Load(); n < 1 || n > 2 {
+		t.Fatalf("received %d logout requests for the phone, want one or a single retry", n)
 	}
 	openAccounts(t, e)
 	signIn := appString(t, strLogIn)
