@@ -96,6 +96,7 @@ type androidEnv struct {
 	// Optional one-shot handler scoped to a specific navigation flow.
 	dismissDialog func(uiScreen) (uiNode, bool)
 	adb           adbRunner
+	loginMarker   string
 	control       *testcontrol.Server
 	pendingLogout *atomic.Pointer[logoutExpectation]
 	controlURL    string
@@ -286,6 +287,11 @@ func (e *androidEnv) loginWithDebugBroadcast(t *testing.T) {
 	e.adb.shell(t, "appops", "set", androidPackage, "ACTIVATE_VPN", "allow")
 	e.waitForProbeBody(t, e.controlURL+"/waymesh-ready", "ready")
 
+	// A reused emulator can still contain a previous login's VPN events.
+	e.loginMarker = fmt.Sprintf("login-%d", time.Now().UnixNano())
+	if _, err := e.adb.outputWithin(5*time.Second, "shell", "log", "-t", "WaymeshLogin", e.loginMarker); err != nil {
+		e.loginMarker = ""
+	}
 	out := e.adb.shellOutput(t,
 		"am", "broadcast",
 		"-a", loginAction,
@@ -339,12 +345,31 @@ func vpnConnected(dump string) bool {
 // control server first, and connecting the tunnel closes the sockets that other apps have open.
 func (e *androidEnv) waitForVPN(t *testing.T) {
 	t.Helper()
+	var reads, failures int
+	var lastErr error
 	for deadline := time.Now().Add(*waitTimeout); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
-		if out, err := e.adb.runOutputAllowError("shell", "dumpsys", "connectivity"); err == nil && vpnConnected(out) {
+		// A stuck dumpsys must not consume the whole connection deadline.
+		out, err := e.adb.outputWithin(min(5*time.Second, time.Until(deadline)), "shell", "dumpsys", "connectivity")
+		if err != nil {
+			failures++
+			lastErr = err
+			continue
+		}
+		reads++
+		if vpnConnected(out) {
 			return
 		}
 	}
-	t.Fatalf("Android did not connect the VPN within %v", *waitTimeout)
+	if e.loginMarker != "" {
+		// Report only fixed markers. Logcat can contain account and server details.
+		out, err := e.adb.outputWithin(5*time.Second, "logcat", "-d", "-s", "WaymeshLogin:I", "IntegrationLoginWorker:E", "Vpn:I")
+		if _, log, ok := strings.Cut(out, e.loginMarker); err == nil && ok {
+			t.Logf("Android login events: login error=%t, start rejected=%t, VPN established=%t",
+				strings.Contains(log, "Login failed:"), strings.Contains(log, "VPN start rejected"),
+				strings.Contains(log, "Established by "+androidPackage+" on "))
+		}
+	}
+	t.Fatalf("Android did not report a connected VPN within %v (%d connectivity reads, %d errors, last error: %v)", *waitTimeout, reads, failures, lastErr)
 }
 
 func (e *androidEnv) probe(t *testing.T, rawURL string) string {
@@ -791,17 +816,22 @@ func (a adbRunner) startActivity(t *testing.T, component string, args ...string)
 }
 
 func (a adbRunner) runOutputAllowError(args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	return a.outputWithin(2*time.Minute, args...)
+}
+
+func (a adbRunner) outputWithin(limit time.Duration, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, a.path, a.args(args...)...).CombinedOutput()
+	if err != nil && ctx.Err() != nil {
+		return string(out), ctx.Err()
+	}
 	return string(out), err
 }
 
 func (a adbRunner) runAllowError(t *testing.T, args ...string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, a.path, a.args(args...)...).CombinedOutput()
+	out, err := a.outputWithin(30*time.Second, args...)
 	if err != nil {
 		t.Logf("adb %v failed during cleanup: %v\n%s", args, err, out)
 	}
