@@ -35,7 +35,6 @@ import com.tailscale.ipn.ui.util.flag
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerNav
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModel
 import com.tailscale.ipn.ui.viewModel.selected
-import kotlinx.coroutines.launch
 
 @Composable
 fun MullvadExitNodePickerListView(
@@ -65,20 +64,12 @@ fun MullvadExitNodePickerListView(
                 forcedExitNodeId = forcedExitNodeId.value,
                 isRunningExitNode = isRunningExitNode,
             ),
-        setExitNode = { node ->
-          actionScope.launch {
-            if (!LoadingIndicator.tryStart()) return@launch
-            try {
-              if (exitNodePickerViewModel.setExitNode(node).isFailure) {
-                reportFailure()
-                return@launch
-              }
-            } finally {
-              LoadingIndicator.stop()
-            }
-            exitNodePickerNav.onNavigateBackHome()
-          }
-        },
+        setExitNode =
+            actionScope.exitNodeSelectionHandler(
+                exitNodePickerViewModel::setExitNode,
+                reportFailure,
+                exitNodePickerNav.onNavigateBackHome,
+            ),
         nav = exitNodePickerNav,
         isTv = AndroidTVUtil.isAndroidTV(),
     )

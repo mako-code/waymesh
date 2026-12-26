@@ -34,6 +34,7 @@ import com.tailscale.ipn.ui.components.ListItemExitNode
 import com.tailscale.ipn.ui.components.ListItemSwitch
 import com.tailscale.ipn.ui.dataSource.ExitNodePickerDataSource
 import com.tailscale.ipn.ui.model.ExitNode
+import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.theme.disabledListItem
 import com.tailscale.ipn.ui.theme.listItem
@@ -44,7 +45,27 @@ import com.tailscale.ipn.ui.viewModel.ExitNodeChoices
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerNav
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModel
 import com.tailscale.ipn.ui.viewModel.selected
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+
+internal fun CoroutineScope.exitNodeSelectionHandler(
+    setExitNode: suspend (ExitNode) -> Result<Ipn.Prefs>,
+    reportFailure: () -> Unit,
+    onNavigateBackHome: () -> Unit,
+): (ExitNode) -> Unit = { node ->
+  launch {
+    if (!LoadingIndicator.tryStart()) return@launch
+    try {
+      if (setExitNode(node).isFailure) {
+        reportFailure()
+        return@launch
+      }
+    } finally {
+      LoadingIndicator.stop()
+    }
+    onNavigateBackHome()
+  }
+}
 
 @Composable
 fun ExitNodePickerView(
@@ -79,20 +100,12 @@ fun ExitNodePickerView(
                 showLanAccess = !allowLanAccessMDMDisposition.value.hiddenFromUser,
                 allowLanAccess = allowLANAccess?.ExitNodeAllowLANAccess == true,
             ),
-        setExitNode = { node ->
-          actionScope.launch {
-            if (!LoadingIndicator.tryStart()) return@launch
-            try {
-              if (exitNodePickerViewModel.setExitNode(node).isFailure) {
-                reportFailure()
-                return@launch
-              }
-            } finally {
-              LoadingIndicator.stop()
-            }
-            exitNodePickerNav.onNavigateBackHome()
-          }
-        },
+        setExitNode =
+            actionScope.exitNodeSelectionHandler(
+                exitNodePickerViewModel::setExitNode,
+                reportFailure,
+                exitNodePickerNav.onNavigateBackHome,
+            ),
         toggleAllowLANAccess = { allow ->
           actionScope.launch {
             if (!LoadingIndicator.tryStart()) return@launch
