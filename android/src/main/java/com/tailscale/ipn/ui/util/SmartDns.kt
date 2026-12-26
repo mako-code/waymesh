@@ -13,8 +13,7 @@ internal fun deviceHost(input: String): String? {
   val host = text.substringBefore(':').removeSuffix(".")
   if (':' in text) {
     val port = text.substringAfter(':')
-    if (port.isEmpty() || port.any { it !in '0'..'9' } || port.toIntOrNull() !in 1..65535)
-        return null
+    if (port.any { it !in '0'..'9' } || port.toIntOrNull() !in 1..65535) return null
   }
   if (host.length !in 1..253 || host.all { it == '.' || it.isDigit() }) return null
   if (

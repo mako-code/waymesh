@@ -18,7 +18,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailscale.ipn.R
+import com.tailscale.ipn.ui.model.CONTROL_HOST
 import com.tailscale.ipn.ui.model.Ipn
+import com.tailscale.ipn.ui.model.LOGIN_HOST
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.viewModel.*
 import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState

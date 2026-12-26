@@ -15,14 +15,7 @@ import (
 // backend by androidx.security.crypto.EncryptedSharedPreferences (see
 // App.kt).
 type stateStore struct {
-	// appCtx is the global Android app context.
 	appCtx AppContext
-}
-
-func newStateStore(appCtx AppContext) *stateStore {
-	return &stateStore{
-		appCtx: appCtx,
-	}
 }
 
 func (s *stateStore) All() iter.Seq2[ipn.StateKey, []byte] {
@@ -44,7 +37,6 @@ func (s *stateStore) All() iter.Seq2[ipn.StateKey, []byte] {
 	}
 }
 
-// compile-time assertion that store must implement ipn.StateStore to give immediate feedback on interface drift.
 var _ ipn.StateStore = (*stateStore)(nil)
 
 func prefKeyFor(id ipn.StateKey) string {

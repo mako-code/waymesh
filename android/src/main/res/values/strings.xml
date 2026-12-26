@@ -52,7 +52,6 @@
 
     <!-- Strings for the settings screen -->
     <string name="settings_title">Settings</string>
-    <string name="about_tailscale">About Waymesh</string>
     <string name="bug_report">Bug report</string>
     <string name="use_ts_dns">Use Tailscale DNS</string>
     <string name="internal_debug_options">Internal debug options</string>
@@ -111,7 +110,6 @@
     <!-- State strings -->
     <string name="placeholder" translatable="false">--</string>
     <string name="please_login">Login required</string>
-    <string name="stopped">Not connected</string>
     <string name="connect_to_vpn">Connect to VPN</string>
 
     <!-- Time conversion templates -->
@@ -200,7 +198,6 @@
     <string name="run_exit_node_explainer">Other devices in your tailnet will be able to route their internet traffic through this Android device. Make sure to approve this exit node in the admin console in order for other devices to see it.</string>
     <string name="run_exit_node_caution">Running an exit node will severely impact battery life. On a metered data plan, significant cellular data charges may also apply. Always disable this feature when no longer needed.</string>
     <string name="stop_running_as_exit_node">Stop running as exit node</string>
-    <string name="start_running_as_exit_node">Run as exit node</string>
     <string name="running_as_exit_node">Now running as exit node</string>
     <string name="run_exit_node_explainer_running">Other devices in your tailnet can now route their internet traffic through this Android device. Make sure to approve this exit node in the admin console in order for other devices to see it.</string>
     <string name="enabled">Enabled</string>
@@ -425,7 +422,6 @@
     </plurals>
     <string name="taildrop_copied_to_clipboard">Copied to clipboard</string>
     <string name="taildrop_done">Done</string>
-    <string name="taildrop_dismiss">Dismiss</string>
     <string name="taildrop_open_folder">Open Taildrop folder</string>
 
     <!-- Strings for Hardware Attestation MDM setting -->

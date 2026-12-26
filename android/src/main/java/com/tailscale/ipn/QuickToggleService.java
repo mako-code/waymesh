@@ -63,7 +63,7 @@ public class QuickToggleService extends TileService {
     }
 
     @Override
-    @SuppressWarnings("deprecation") // unlockAndRun is still required on pre-Android 14 devices.
+    @SuppressWarnings("deprecation")
     public void onClick() {
         unlockAndRun(this::secureOnClick);
     }
@@ -105,11 +105,9 @@ public class QuickToggleService extends TileService {
       Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
       if (i == null) return;
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        // Request code for opening activity.
           startActivityAndCollapse(PendingIntent.getActivity(this, 0, i,
               PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
       } else {
-            // Deprecated, but still required for older versions.
           startActivityAndCollapse(i);
       }
   }

@@ -3,12 +3,9 @@
 
 package com.tailscale.ipn.ui.util
 
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import com.tailscale.ipn.R
-import com.tailscale.ipn.ui.theme.on
 
 sealed class ConnectionMode {
   class NotConnected : ConnectionMode()
@@ -26,25 +23,6 @@ sealed class ConnectionMode {
       is Derp -> stringResource(R.string.relayed_connection, relayName)
       is Direct -> stringResource(R.string.direct_connection)
       is PeerRelay -> stringResource(R.string.peer_relayed_connection)
-    }
-  }
-
-  fun contentKey(): String {
-    return when (this) {
-      is NotConnected -> "NotConnected"
-      is Derp -> "Derp($relayName)"
-      is Direct -> "Direct"
-      is PeerRelay -> "PeerRelay"
-    }
-  }
-
-  @Composable
-  fun color(): Color {
-    return when (this) {
-      is NotConnected -> MaterialTheme.colorScheme.onPrimary
-      is Derp -> MaterialTheme.colorScheme.error
-      is Direct -> MaterialTheme.colorScheme.on
-      is PeerRelay -> MaterialTheme.colorScheme.on
     }
   }
 }

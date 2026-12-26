@@ -31,10 +31,6 @@ import com.tailscale.ipn.R
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 
-/**
- * EditSubnetRouteDialogView is the content of the dialog that allows the user to add or edit a
- * subnet route.
- */
 @Composable
 fun EditSubnetRouteDialogView(
     valueFlow: StateFlow<String>,

@@ -8,7 +8,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +49,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -125,9 +125,7 @@ import com.tailscale.ipn.ui.viewModel.LoginStatus
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 import com.tailscale.ipn.ui.viewModel.isConnecting
 import com.tailscale.ipn.ui.viewModel.peerForAction
-import com.tailscale.ipn.util.FeatureFlags
 
-// Navigation actions for the MainView
 data class MainViewNavigation(
     val onControls: () -> Unit = {},
     val onSetup: (() -> Unit)? = null,
@@ -146,6 +144,7 @@ fun MainView(
     navigation: MainViewNavigation,
     viewModel: MainViewModel,
 ) {
+  val television = isAndroidTV()
   val currentPingDevice by viewModel.pingViewModel.peer.collectAsStateWithLifecycle()
   val healthIcon by viewModel.healthIcon.collectAsStateWithLifecycle()
   val context = LocalContext.current
@@ -167,8 +166,8 @@ fun MainView(
         val isToggleInProgress by viewModel.isToggleInProgress.collectAsStateWithLifecycle()
         val showKeyExpiry by viewModel.showExpiry.collectAsStateWithLifecycle()
 
-        val hideHeader = (isAndroidTV() && state == Ipn.State.NeedsLogin)
-        if (!isAndroidTV()) {
+        val hideHeader = state == Ipn.State.NeedsLogin
+        if (!television) {
           WaymeshHeader(user, navigation, healthIcon)
         } else
             ListItem(
@@ -176,11 +175,9 @@ fun MainView(
                 leadingContent = {
                   if (!hideHeader) {
                     val isOn by viewModel.vpnToggleState.collectAsStateWithLifecycle()
-                    TintedSwitch(
+                    Switch(
                         checked = isOn,
-                        enabled =
-                            !disableToggle.value &&
-                                !isToggleInProgress, // Disable switch if toggle is in progress
+                        enabled = !disableToggle.value && !isToggleInProgress,
                         onCheckedChange = { desiredState -> viewModel.toggleVpn(desiredState) },
                     )
                   }
@@ -191,7 +188,6 @@ fun MainView(
                         text = domain,
                         style = MaterialTheme.typography.titleMedium.short,
                         minFontSize = MaterialTheme.typography.minTextSize,
-                        overflow = TextOverflow.Ellipsis,
                     )
                   }
                 },
@@ -224,9 +220,8 @@ fun MainView(
                         Avatar(
                             profile = user,
                             size = 36,
-                            isTv = isAndroidTV(),
-                            { navigation.onNavigateToSettings() },
-                            isFocusable = true,
+                            isTv = television,
+                            action = navigation.onNavigateToSettings,
                         )
                       }
                     }
@@ -238,14 +233,13 @@ fun MainView(
             val lifecycle = LocalLifecycleOwner.current.lifecycle
             LaunchedEffect(lifecycle, viewModel) { lifecycle.attachRunningVpn(viewModel) }
             // Phone notification consent is requested in context via Live connection status.
-            if (isAndroidTV() || android.os.Build.VERSION.SDK_INT < 30)
-                PromptForMissingPermissions(viewModel)
+            if (television) PromptForMissingPermissions(viewModel)
 
             if (showKeyExpiry) {
               val netmap by viewModel.netmap.collectAsStateWithLifecycle()
               netmap?.let { ExpiryNotification(netmap = it, action = viewModel::startBrowserLogin) }
             }
-            if (isAndroidTV() && showExitNodePicker.value == ShowHide.Show) {
+            if (television && showExitNodePicker.value == ShowHide.Show) {
               ExitNodeStatus(
                   navAction = navigation.onNavigateToExitNodes,
                   viewModel = viewModel,
@@ -255,7 +249,7 @@ fun MainView(
             if (pending.isNotEmpty()) {
               TaildropBannerView(viewModel = viewModel.pendingTaildrop)
             }
-            if (!isAndroidTV())
+            if (!television)
                 WaymeshHome(
                     viewModel,
                     navigation,
@@ -300,7 +294,7 @@ fun MainView(
                 isPrepared,
                 // If Tailscale is stopping, don't automatically restart; wait for user to take
                 // action (eg, if the user connected to another VPN).
-                isAndroidTV() && state != Ipn.State.Stopping,
+                television && state != Ipn.State.Stopping,
                 current.user,
                 current.needsLogin,
                 { if (viewModel.isCurrent(current)) viewModel.toggleVpn(desiredState = true) },
@@ -322,7 +316,7 @@ fun MainView(
       }
       currentPingDevice?.let { _ ->
         ModalBottomSheet(
-            onDismissRequest = { viewModel.onPingDismissal() },
+            onDismissRequest = { viewModel.pingViewModel.handleDismissal() },
             sheetState =
                 rememberModalBottomSheetState(
                     skipPartiallyExpanded = true,
@@ -411,7 +405,6 @@ private fun ExitNodeStatus(navAction: () -> Unit, viewModel: MainViewModel) {
   val maybePrefs by viewModel.prefs.collectAsStateWithLifecycle()
   val netmap by viewModel.netmap.collectAsStateWithLifecycle()
   val managedByOrganization by viewModel.managedByOrganization.collectAsStateWithLifecycle()
-  // There's nothing to render if we haven't loaded the prefs yet
   val prefs = maybePrefs ?: return
   // The activeExitNode is the source of truth.  The selectedExitNode is only relevant if we
   // don't have an active node.
@@ -607,11 +600,12 @@ fun ConnectView(
     loginStatus: LoginStatus = LoginStatus.Idle,
     onSetup: (() -> Unit)? = null,
 ) {
-  if (!isAndroidTV() && state == Ipn.State.NeedsMachineAuth) {
+  val television = isAndroidTV()
+  if (!television && state == Ipn.State.NeedsMachineAuth) {
     ApprovalLanding(selfNode, loginAtUrlAction)
     return
   }
-  if (!isAndroidTV()) {
+  if (!television) {
     ConnectionLanding(
         isPrepared,
         needsLogin,
@@ -628,149 +622,136 @@ fun ConnectView(
     }
   }
 
-  Row(
-      horizontalArrangement = Arrangement.Center,
+  Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
       modifier = Modifier.fillMaxWidth(),
   ) {
     Column(
+        modifier = Modifier.padding(8.dp).fillMaxWidth(0.7f).fillMaxHeight(),
+        verticalArrangement =
+            Arrangement.spacedBy(
+                8.dp,
+                alignment = Alignment.CenterVertically,
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.fillMaxWidth(),
     ) {
-      Column(
-          modifier = Modifier.padding(8.dp).fillMaxWidth(0.7f).fillMaxHeight(),
-          verticalArrangement =
-              Arrangement.spacedBy(
-                  8.dp,
-                  alignment = Alignment.CenterVertically,
-              ),
-          horizontalAlignment = Alignment.CenterHorizontally,
-      ) {
-        if (!isPrepared) {
-          WaymeshLogo(Modifier.size(50.dp))
-          Spacer(modifier = Modifier.size(1.dp))
+      if (!isPrepared) {
+        TvWelcome(R.string.give_permissions)
+        PrimaryActionButton(onClick = connectAction) {
           Text(
-              text = stringResource(id = R.string.welcome_to_tailscale),
-              style = MaterialTheme.typography.titleMedium,
-              textAlign = TextAlign.Center,
-          )
-          Text(
-              stringResource(R.string.give_permissions),
-              style = MaterialTheme.typography.titleSmall,
-              textAlign = TextAlign.Center,
-          )
-          Spacer(modifier = Modifier.size(1.dp))
-          PrimaryActionButton(onClick = connectAction) {
-            Text(
-                text = stringResource(id = R.string.connect),
-                fontSize = MaterialTheme.typography.titleMedium.fontSize,
-            )
-          }
-        } else if (state == Ipn.State.NeedsMachineAuth) {
-          Icon(
-              modifier = Modifier.size(40.dp),
-              imageVector = Icons.Outlined.Lock,
-              contentDescription = null,
-          )
-          Text(
-              text = stringResource(id = R.string.machine_auth_required),
-              style = MaterialTheme.typography.titleMedium,
-              textAlign = TextAlign.Center,
-          )
-          Text(
-              text = stringResource(id = R.string.machine_auth_explainer),
-              style = MaterialTheme.typography.bodyMedium,
-              textAlign = TextAlign.Center,
-          )
-          Spacer(modifier = Modifier.size(1.dp))
-
-          val prefs by Notifier.prefs.collectAsStateWithLifecycle()
-          if (canOpenAdminConsole(prefs) && selfNode != null) {
-            PrimaryActionButton(onClick = { loginAtUrlAction(selfNode.nodeAdminUrl) }) {
-              Text(
-                  text = stringResource(id = R.string.open_admin_console),
-                  fontSize = MaterialTheme.typography.titleMedium.fontSize,
-              )
-            }
-          }
-        } else if (!needsLogin) {
-          Icon(
-              painter = painterResource(id = R.drawable.power),
-              contentDescription = null,
-              modifier = Modifier.size(40.dp),
-              tint = MaterialTheme.colorScheme.disabled,
-          )
-          Text(
-              text = stringResource(id = R.string.not_connected),
+              text = stringResource(id = R.string.connect),
               fontSize = MaterialTheme.typography.titleMedium.fontSize,
-              fontWeight = FontWeight.SemiBold,
-              textAlign = TextAlign.Center,
-              fontFamily = MaterialTheme.typography.titleMedium.fontFamily,
           )
-          val name = user?.NetworkProfile?.tailnetNameForDisplay()
-          if (!name.isNullOrBlank()) {
+        }
+      } else if (state == Ipn.State.NeedsMachineAuth) {
+        Icon(
+            modifier = Modifier.size(40.dp),
+            imageVector = Icons.Outlined.Lock,
+            contentDescription = null,
+        )
+        Text(
+            text = stringResource(id = R.string.machine_auth_required),
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = stringResource(id = R.string.machine_auth_explainer),
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.size(1.dp))
+
+        val prefs by Notifier.prefs.collectAsStateWithLifecycle()
+        if (canOpenAdminConsole(prefs) && selfNode != null) {
+          PrimaryActionButton(onClick = { loginAtUrlAction(selfNode.nodeAdminUrl) }) {
             Text(
-                buildAnnotatedString {
-                  append(stringResource(id = R.string.connect_to_tailnet_prefix))
-                  pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-                  append(name)
-                  pop()
-                  append(stringResource(id = R.string.connect_to_tailnet_suffix))
-                },
-                fontSize = MaterialTheme.typography.titleMedium.fontSize,
-                fontWeight = FontWeight.Normal,
-                textAlign = TextAlign.Center,
-            )
-          }
-          Spacer(modifier = Modifier.size(1.dp))
-          PrimaryActionButton(onClick = connectAction) {
-            Text(
-                text = stringResource(id = R.string.connect),
-                fontSize = MaterialTheme.typography.titleMedium.fontSize,
-            )
-          }
-        } else {
-          WaymeshLogo(Modifier.size(50.dp))
-          Spacer(modifier = Modifier.size(1.dp))
-          Text(
-              text = stringResource(id = R.string.welcome_to_tailscale),
-              style = MaterialTheme.typography.titleMedium,
-              textAlign = TextAlign.Center,
-          )
-          Text(
-              stringResource(R.string.login_to_join_your_tailnet),
-              style = MaterialTheme.typography.titleSmall,
-              textAlign = TextAlign.Center,
-          )
-          Spacer(modifier = Modifier.size(1.dp))
-          val message = loginMessage(loginStatus)
-          if (message != null) {
-            Text(
-                text = message,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                color =
-                    if (loginStatus == LoginStatus.Delayed)
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.error,
-                textAlign = TextAlign.Center,
-            )
-          }
-          val waiting = loginStatus == LoginStatus.Waiting
-          PrimaryActionButton(onClick = loginAction, enabled = !waiting) {
-            val label =
-                when {
-                  waiting -> R.string.login_waiting
-                  message != null -> R.string.try_again
-                  else -> R.string.log_in
-                }
-            Text(
-                text = stringResource(label),
+                text = stringResource(id = R.string.open_admin_console),
                 fontSize = MaterialTheme.typography.titleMedium.fontSize,
             )
           }
         }
+      } else if (!needsLogin) {
+        Icon(
+            painter = painterResource(id = R.drawable.power),
+            contentDescription = null,
+            modifier = Modifier.size(40.dp),
+            tint = MaterialTheme.colorScheme.disabled,
+        )
+        Text(
+            text = stringResource(id = R.string.not_connected),
+            fontSize = MaterialTheme.typography.titleMedium.fontSize,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            fontFamily = MaterialTheme.typography.titleMedium.fontFamily,
+        )
+        val name = user?.NetworkProfile?.tailnetNameForDisplay()
+        if (!name.isNullOrBlank()) {
+          Text(
+              buildAnnotatedString {
+                append(stringResource(id = R.string.connect_to_tailnet_prefix))
+                pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
+                append(name)
+                pop()
+                append(stringResource(id = R.string.connect_to_tailnet_suffix))
+              },
+              fontSize = MaterialTheme.typography.titleMedium.fontSize,
+              fontWeight = FontWeight.Normal,
+              textAlign = TextAlign.Center,
+          )
+        }
+        Spacer(modifier = Modifier.size(1.dp))
+        PrimaryActionButton(onClick = connectAction) {
+          Text(
+              text = stringResource(id = R.string.connect),
+              fontSize = MaterialTheme.typography.titleMedium.fontSize,
+          )
+        }
+      } else {
+        TvWelcome(R.string.login_to_join_your_tailnet)
+        val message = loginMessage(loginStatus)
+        if (message != null) {
+          Text(
+              text = message,
+              modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+              color =
+                  if (loginStatus == LoginStatus.Delayed) MaterialTheme.colorScheme.onSurfaceVariant
+                  else MaterialTheme.colorScheme.error,
+              textAlign = TextAlign.Center,
+          )
+        }
+        val waiting = loginStatus == LoginStatus.Waiting
+        PrimaryActionButton(onClick = loginAction, enabled = !waiting) {
+          val label =
+              when {
+                waiting -> R.string.login_waiting
+                message != null -> R.string.try_again
+                else -> R.string.log_in
+              }
+          Text(
+              text = stringResource(label),
+              fontSize = MaterialTheme.typography.titleMedium.fontSize,
+          )
+        }
       }
     }
   }
+}
+
+@Composable
+private fun TvWelcome(@StringRes subtitle: Int) {
+  WaymeshLogo(Modifier.size(50.dp))
+  Spacer(modifier = Modifier.size(1.dp))
+  Text(
+      text = stringResource(id = R.string.welcome_to_tailscale),
+      style = MaterialTheme.typography.titleMedium,
+      textAlign = TextAlign.Center,
+  )
+  Text(
+      stringResource(subtitle),
+      style = MaterialTheme.typography.titleSmall,
+      textAlign = TextAlign.Center,
+  )
+  Spacer(modifier = Modifier.size(1.dp))
 }
 
 @Preview(showBackground = true)
@@ -852,23 +833,20 @@ fun PeerList(
   val enableSearch = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
   Column(modifier = Modifier.fillMaxSize()) {
-    if (enableSearch && FeatureFlags.isEnabled("enable_new_search")) Search(onSearchBarClick)
+    if (enableSearch) Search(onSearchBarClick)
 
-    // Peers display
     LazyColumn(
         modifier =
             Modifier.fillMaxWidth()
-                .weight(1f) // LazyColumn gets the remaining vertical space
+                .weight(1f)
                 .background(color = MaterialTheme.colorScheme.surface)
                 .windowInsetsPadding(WindowInsets.navigationBars),
     ) {
-      // Handle case when no results are found
       if (showNoResults) {
         item {
           Spacer(
               Modifier.height(16.dp)
                   .fillMaxSize()
-                  .focusable(false)
                   .background(color = MaterialTheme.colorScheme.surface),
           )
           Lists.LargeTitle(
@@ -880,7 +858,6 @@ fun PeerList(
         }
       }
 
-      // Iterate over peer sets to display them
       peerList.forEachIndexed { idx, peerSet ->
         if (idx != 0) {
           item(key = "user_divider_${peerSet.id}") { Lists.ItemDivider() }
@@ -969,7 +946,7 @@ fun DeviceDropdownMenu(
             text = { Text(text = stringResource(R.string.ping)) },
             onClick = {
               viewModel.hidePeerDropdownMenu()
-              viewModel.startPing(peer)
+              viewModel.pingViewModel.startPing(peer)
             },
         )
       }
@@ -1106,8 +1083,8 @@ fun PromptForMissingPermissions(viewModel: MainViewModel) {
 
 @Composable
 fun Search(
-    onSearchBarClick: () -> Unit, // Callback for navigating to SearchView
-    backgroundColor: Color = MaterialTheme.colorScheme.background, // Default background color
+    onSearchBarClick: () -> Unit,
+    backgroundColor: Color = MaterialTheme.colorScheme.background,
 ) {
   Box(
       modifier =
@@ -1118,31 +1095,28 @@ fun Search(
             Modifier.fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, top = 16.dp)
                 .height(56.dp)
-                .clip(MaterialTheme.shapes.extraLarge) // Rounded corners for search bar
-                .background(backgroundColor) // Search bar background
+                .clip(MaterialTheme.shapes.extraLarge)
+                .background(backgroundColor)
                 .clickable(onClick = onSearchBarClick)
-                .padding(horizontal = 16.dp), // Internal padding
+                .padding(horizontal = 16.dp),
     ) {
       Row(
-          verticalAlignment = Alignment.CenterVertically, // Ensure icon aligns with text
+          verticalAlignment = Alignment.CenterVertically,
           modifier = Modifier.fillMaxSize(),
       ) {
-        // Leading Icon
         Icon(
             imageVector = Icons.Outlined.Search,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 0.dp), // Optional start padding for alignment
         )
         Spacer(modifier = Modifier.width(4.dp))
-        // Placeholder Text
         Text(
             text = stringResource(R.string.search_ellipsis),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f), // Ensure text takes up remaining space
+            modifier = Modifier.weight(1f),
         )
       }
     }

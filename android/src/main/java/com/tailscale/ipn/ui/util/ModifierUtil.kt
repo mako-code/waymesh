@@ -5,7 +5,6 @@ package com.tailscale.ipn.ui.util
 
 import androidx.compose.ui.Modifier
 
-/// Applies different modifiers to the receiver based on a condition.
 inline fun Modifier.conditional(
     condition: Boolean,
     ifTrue: Modifier.() -> Modifier,

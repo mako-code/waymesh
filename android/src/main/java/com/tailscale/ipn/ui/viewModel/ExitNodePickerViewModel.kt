@@ -13,7 +13,6 @@ import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.util.AdvertisedRoutesHelper
 import com.tailscale.ipn.ui.view.canOpenAdminConsole
-import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,7 +20,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.suspendCancellableCoroutine
 
 data class ExitNodePickerNav(
     val onNavigateBackHome: () -> Unit,
@@ -85,9 +83,7 @@ class ExitNodePickerViewModel(private val dataSource: ExitNodePickerDataSource) 
     val prefsOut = Ipn.MaskedPrefs()
     prefsOut.ExitNodeID = node.id
 
-    return suspendCancellableCoroutine { continuation ->
-      dataSource.editPrefs(viewModelScope, prefsOut) { continuation.resume(it) }
-    }
+    return awaitSingleCallback<Ipn.Prefs> { dataSource.editPrefs(viewModelScope, prefsOut, it) }
   }
 
   suspend fun toggleAllowLANAccess(allow: Boolean): Result<Ipn.Prefs> {

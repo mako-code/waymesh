@@ -14,6 +14,7 @@ import com.tailscale.ipn.ui.util.ComposableStringFormatter
 import com.tailscale.ipn.ui.util.DisplayAddress
 import com.tailscale.ipn.ui.util.TimeUtil
 import com.tailscale.ipn.ui.util.flag
+import com.tailscale.ipn.ui.util.hasBothDefaultRoutes
 import com.tailscale.ipn.ui.viewModel.PeerSettingInfo
 import java.util.Date
 import kotlinx.serialization.Serializable
@@ -91,7 +92,6 @@ class Tailcfg {
           Capabilities?.contains("https://tailscale.com/cap/is-admin") == true ||
               CapMap?.contains("https://tailscale.com/cap/is-admin") == true
 
-    // Derives the url to directly administer a node
     val nodeAdminUrl: String
       get() = primaryIPv4Address?.let { "${Links.ADMIN_URL}/machines/${it}" } ?: Links.ADMIN_URL
 
@@ -105,8 +105,7 @@ class Tailcfg {
       get() = displayAddresses.firstOrNull { it.type == DisplayAddress.addrType.MagicDNS }?.address
 
     // isExitNode reproduces the Go logic in local.go peerStatusFromNode
-    val isExitNode: Boolean =
-        (AllowedIPs?.contains("0.0.0.0/0") ?: false) && (AllowedIPs?.contains("::/0") ?: false)
+    val isExitNode: Boolean = AllowedIPs.hasBothDefaultRoutes()
 
     // mullvad nodes are exit nodes with a mullvad.ts.net domain *or* Location Info.
     // These checks are intentionally redundant to avoid false negatives.
@@ -121,19 +120,18 @@ class Tailcfg {
 
     val exitNodeName: String
       get() {
-        if (
-            isMullvadNode &&
-                Hostinfo.Location?.Country != null &&
-                Hostinfo.Location?.City != null &&
-                Hostinfo.Location?.CountryCode != null
-        ) {
-          return "${Hostinfo.Location!!.CountryCode!!.flag()} ${Hostinfo.Location!!.Country!!}: ${Hostinfo.Location!!.City!!}"
-        }
-        return displayName
+        val location = Hostinfo.Location ?: return displayName
+        val country = location.Country ?: return displayName
+        val city = location.City ?: return displayName
+        val code = location.CountryCode ?: return displayName
+        return "${code.flag()} $country: $city"
       }
 
+    private val keyExpiryTimestamp: String?
+      get() = KeyExpiry?.takeUnless { it.isEmpty() || it == GoZeroTimeString }
+
     val keyDoesNotExpire: Boolean
-      get() = KeyExpiry == "0001-01-01T00:00:00Z" || KeyExpiry == null || KeyExpiry == ""
+      get() = keyExpiryTimestamp == null
 
     fun isSelfNode(netmap: Netmap.NetworkMap): Boolean = StableID == netmap.SelfNode.StableID
 
@@ -161,8 +159,8 @@ class Tailcfg {
           )
         }
         val settingValue =
-            if (keyDoesNotExpire) ComposableStringFormatter(R.string.deviceKeyNeverExpires)
-            else TimeUtil.keyExpiryFromGoTime(KeyExpiry)
+            keyExpiryTimestamp?.let(TimeUtil::keyExpiryFromGoTime)
+                ?: ComposableStringFormatter(R.string.deviceKeyNeverExpires)
 
         result.add(PeerSettingInfo(R.string.key_expiry, settingValue))
 
@@ -171,16 +169,11 @@ class Tailcfg {
 
     @Composable
     fun expiryLabel(): String {
-      KeyExpiry?.let {
-        if (it == GoZeroTimeString || it == "") {
-          return stringResource(R.string.deviceKeyNeverExpires)
-        }
-
-        val expDate = TimeUtil.dateFromGoString(it)
-        val template =
-            if (expDate > Date()) R.string.deviceKeyExpires else R.string.deviceKeyExpired
-        return stringResource(template, TimeUtil.keyExpiryFromGoTime(it).getString())
-      } ?: return stringResource(R.string.deviceKeyNeverExpires)
+      val expiry = keyExpiryTimestamp ?: return stringResource(R.string.deviceKeyNeverExpires)
+      val template =
+          if (TimeUtil.dateFromGoString(expiry) > Date()) R.string.deviceKeyExpires
+          else R.string.deviceKeyExpired
+      return stringResource(template, TimeUtil.keyExpiryFromGoTime(expiry).getString())
     }
   }
 

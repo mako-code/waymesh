@@ -317,7 +317,7 @@ private fun PeerDetailsScreen(
                   modifier = Modifier.weight(1f).heightIn(min = 50.dp),
               ) {
                 Icon(painterResource(R.drawable.wm_pulse), null, Modifier.size(20.dp))
-                Text(stringResource(R.string.wm_ping), Modifier.padding(start = 8.dp))
+                Text(stringResource(R.string.ping), Modifier.padding(start = 8.dp))
               }
               if (state.sameOwner)
                   SendFilesButton(

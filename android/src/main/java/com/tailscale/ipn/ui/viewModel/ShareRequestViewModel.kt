@@ -20,7 +20,6 @@ class ShareRequestViewModel : ViewModel() {
   val files: StateFlow<List<Ipn.OutgoingFile>> = _files
   private val _preferredPeer = MutableStateFlow<String?>(null)
   val preferredPeer: StateFlow<String?> = _preferredPeer
-  // Whether the share turned out to hold nothing that can be sent.
   private val _nothingToSend = MutableStateFlow(false)
   val nothingToSend: StateFlow<Boolean> = _nothingToSend
 

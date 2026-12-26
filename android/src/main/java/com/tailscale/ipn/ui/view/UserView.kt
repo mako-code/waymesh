@@ -27,7 +27,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.components.CheckedIndicator
@@ -37,11 +36,6 @@ import com.tailscale.ipn.ui.theme.minTextSize
 import com.tailscale.ipn.ui.theme.short
 import com.tailscale.ipn.ui.util.AutoResizingText
 
-// Used to decorate UserViews.
-// NONE indicates no decoration
-// CURRENT indicates the user is the current user and will be "checked"
-// SWITCHING indicates the user is being switched to and will be "loading"
-// NAV will show a chevron
 enum class UserActionState {
   CURRENT,
   SWITCHING,
@@ -90,7 +84,6 @@ fun UserView(
                 text = profile.UserProfile.LoginName,
                 style = MaterialTheme.typography.titleMedium.short,
                 minFontSize = MaterialTheme.typography.minTextSize,
-                overflow = TextOverflow.Ellipsis,
             )
           },
           supportingContent = {
@@ -104,7 +97,6 @@ fun UserView(
                       text = tailnet,
                       style = MaterialTheme.typography.bodyMedium.short,
                       minFontSize = MaterialTheme.typography.minTextSize,
-                      overflow = TextOverflow.Ellipsis,
                   )
 
               profile.customControlServerHostname()?.let {
@@ -112,7 +104,6 @@ fun UserView(
                     text = it,
                     style = MaterialTheme.typography.bodyMedium.short,
                     minFontSize = MaterialTheme.typography.minTextSize,
-                    overflow = TextOverflow.Ellipsis,
                 )
               }
             }

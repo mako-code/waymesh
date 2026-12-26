@@ -55,8 +55,7 @@ class PinnedSectionTest {
 
   @Test
   fun pinnedSectionUsesPinOrderNotAlphabetical() {
-    // Backend list order is the user's display order. Alphabetically this would be
-    // ["d1", "z1"]; the pin list says otherwise.
+    // Backend list order is the user's display order.
     val result = sets.withPinnedSection(listOf("z1", "d1"))
 
     assertEquals(listOf("z1", "d1"), stableIds(result.first()))
@@ -73,7 +72,6 @@ class PinnedSectionTest {
 
   @Test
   fun ownerSectionDisappearsWhenAllOfItsNodesArePinned() {
-    // zeke owns only z1, so pinning it empties their section entirely.
     val result = sets.withPinnedSection(listOf("z1"))
 
     assertEquals(listOf(PeerSet.FAVORITES_ID, ALICE_ID, BOB_ID), result.map { it.id })

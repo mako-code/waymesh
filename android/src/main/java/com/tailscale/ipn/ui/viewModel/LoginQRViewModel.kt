@@ -60,10 +60,10 @@ internal fun loginQRState(
   return LoginQRState.Ready(image, numCode)
 }
 
-fun String.generateQRCode(size: Int, padding: Int = 0): ImageBitmap? {
+fun String.generateQRCode(size: Int): ImageBitmap? {
   val qrCodeWriter = QRCodeWriter()
 
-  val encodeHints = mapOf<EncodeHintType, Any?>(EncodeHintType.MARGIN to padding)
+  val encodeHints = mapOf(EncodeHintType.MARGIN to 0)
 
   val bitmapMatrix =
       try {
@@ -76,9 +76,7 @@ fun String.generateQRCode(size: Int, padding: Int = 0): ImageBitmap? {
 
   for (x in 0 until size) {
     for (y in 0 until size) {
-      val shouldColorPixel = bitmapMatrix?.get(x, y) ?: false
-      val pixelColor = if (shouldColorPixel) Color.BLACK else Color.WHITE
-      qrCode[x, y] = pixelColor
+      qrCode[x, y] = if (bitmapMatrix[x, y]) Color.BLACK else Color.WHITE
     }
   }
 

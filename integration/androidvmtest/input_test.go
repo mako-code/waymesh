@@ -64,8 +64,11 @@ func TestTextEntryWaitsForStableField(t *testing.T) {
 	field := uiNode{Class: editTextClass, Package: androidPackage, Enabled: true, Bounds: "[84,946][996,1093]"}
 	step := completeTextEntry(field, want, func(string) { t.Error("typed while the field was changing") })
 	n := field
-	n.Focused = true
 	n.Text = "http:"
+	if step(uiScreen{nodes: []uiNode{n}}) {
+		t.Fatal("accepted a partial value before the field gained focus")
+	}
+	n.Focused = true
 	for _, bounds := range []string{field.Bounds, "[84,838][996,985]", "", "[84,838][996,985]"} {
 		n.Bounds = bounds
 		if step(uiScreen{nodes: []uiNode{n}}) {

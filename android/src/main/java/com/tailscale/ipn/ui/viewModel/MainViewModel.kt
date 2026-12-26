@@ -17,6 +17,7 @@ import com.tailscale.ipn.R
 import com.tailscale.ipn.hasVpnConsent
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.dataSource.LoginActionsDataSourceImpl
+import com.tailscale.ipn.ui.model.CONTROL_HOST
 import com.tailscale.ipn.ui.model.Favorites
 import com.tailscale.ipn.ui.model.Ipn.State
 import com.tailscale.ipn.ui.model.Netmap
@@ -157,22 +158,16 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
     }
   }
 
-  // The user readable state of the system
-  val stateRes: StateFlow<Int> = MutableStateFlow(userStringRes(State.NoState, State.NoState, true))
+  val stateRes: StateFlow<Int> = MutableStateFlow(R.string.placeholder)
 
-  // The expected state of the VPN toggle
   private val _vpnToggleState = MutableStateFlow(false)
   val vpnToggleState: StateFlow<Boolean> = _vpnToggleState
 
-  // Keeps track of whether a toggle operation is in progress. This ensures that toggleVpn cannot be
-  // invoked until the current operation is complete.
   private val _isToggleInProgress = MutableStateFlow(false)
   val isToggleInProgress: StateFlow<Boolean> = _isToggleInProgress
 
-  // Permission to prepare VPN
   private var vpnPermissionLauncher: ActivityResultLauncher<Intent>? = null
 
-  // The current state of the IPN for determining view visibility
   val ipnState = Notifier.state
 
   // Kept here because Home leaves the composition while another page is open.
@@ -183,9 +178,9 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
   val favorites: StateFlow<Favorites?> = favoritesManager.favorites
   val isWritingFavorites: StateFlow<Boolean> = favoritesManager.writing
 
-  // The active search term for filtering peers
   private val _searchTerm = MutableStateFlow("")
   val searchTerm: StateFlow<String> = _searchTerm
+  private val debouncedSearchTerm = _searchTerm.debounce { if (it.isBlank()) 0L else 120L }
   var autoFocusSearch by mutableStateOf(true)
     private set
 
@@ -214,7 +209,6 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
               false,
           )
 
-  // The peer for which the dropdown menu is currently expanded. Null if no menu is expanded
   var expandedMenuPeer: StateFlow<Tailcfg.Node?> = MutableStateFlow(null)
 
   val pingViewModel: PingViewModel = PingViewModel()
@@ -226,7 +220,6 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
 
   val isVpnActive: StateFlow<Boolean> = appViewModel.vpnActive
 
-  // Icon displayed in the button to present the health view
   val healthIcon: StateFlow<Int?> = MutableStateFlow(null)
 
   fun updateSearchTerm(term: String) {
@@ -239,14 +232,6 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
 
   fun togglePin(peer: Tailcfg.Node) {
     favoritesManager.toggleDevice(peer.StableID)
-  }
-
-  fun startPing(peer: Tailcfg.Node) {
-    this.pingViewModel.startPing(peer)
-  }
-
-  fun onPingDismissal() {
-    this.pingViewModel.handleDismissal()
   }
 
   // Returns true if we should skip all of the user-interactive permissions prompts
@@ -281,10 +266,7 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
           .stateIn(viewModelScope, RetainedDevices, HomeDevices(null, emptyList()))
 
   internal val smartMatches =
-      combine(index, _searchTerm.debounce { if (it.isBlank()) 0L else 120L }, isVpnActive) {
-              current,
-              term,
-              connected ->
+      combine(index, debouncedSearchTerm, isVpnActive) { current, term, connected ->
             if (current == null || !connected) null
             else
                 SmartMatches(
@@ -300,7 +282,7 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
           .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), null)
 
   internal val searchViewPeers: StateFlow<SearchPeers?> =
-      combine(index, _searchTerm.debounce { if (it.isBlank()) 0L else 120L }) { current, term ->
+      combine(index, debouncedSearchTerm) { current, term ->
             current?.let {
               SearchPeers(it.selfId, it.categorizer.groupedAndFilteredPeers(term.trim()))
             }
@@ -318,9 +300,7 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
       var previousState: State? = null
       combine(Notifier.state, isVpnActive) { state, active -> state to active }
           .collect { (currentState, active) ->
-            // Determine the correct state resource string
-            stateRes.set(userStringRes(currentState, previousState, active))
-            // Determine if the VPN toggle should be on
+            stateRes.set(userStringRes(currentState, active))
             val isOn =
                 when {
                   active && (currentState == State.Running || currentState == State.Starting) ->
@@ -328,9 +308,7 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
                   previousState == State.NoState && currentState == State.Starting -> true
                   else -> false
                 }
-            // Update the VPN toggle state
             _vpnToggleState.value = isOn
-            // Update the previous state
             previousState = currentState
           }
     }
@@ -401,7 +379,6 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
   }
 
   fun setVpnPermissionLauncher(launcher: ActivityResultLauncher<Intent>) {
-    // No intent means we're already authorized
     vpnPermissionLauncher = launcher
   }
 }
@@ -478,17 +455,12 @@ internal fun expiryWarningDelay(expiry: String?, notice: String?, now: Instant):
       .getOrNull()
 }
 
-private fun userStringRes(currentState: State?, previousState: State?, vpnActive: Boolean): Int {
-  return when {
-    previousState == State.NoState && currentState == State.Starting -> R.string.starting
-    currentState == State.NoState -> R.string.placeholder
-    currentState == State.InUseOtherUser -> R.string.placeholder
-    currentState == State.NeedsLogin ->
-        if (vpnActive) R.string.please_login else R.string.connect_to_vpn
-    currentState == State.NeedsMachineAuth -> R.string.needs_machine_auth
-    currentState == State.Stopped -> R.string.stopped
-    currentState == State.Starting -> R.string.starting
-    currentState == State.Running -> if (vpnActive) R.string.connected else R.string.placeholder
-    else -> R.string.placeholder
-  }
-}
+private fun userStringRes(currentState: State?, vpnActive: Boolean): Int =
+    when (currentState) {
+      State.NeedsLogin -> if (vpnActive) R.string.please_login else R.string.connect_to_vpn
+      State.NeedsMachineAuth -> R.string.needs_machine_auth
+      State.Stopped -> R.string.not_connected
+      State.Starting -> R.string.starting
+      State.Running -> if (vpnActive) R.string.connected else R.string.placeholder
+      else -> R.string.placeholder
+    }

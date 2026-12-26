@@ -29,6 +29,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
@@ -41,6 +42,7 @@ class AccountActionTest {
   private val first = LoginProfile("one", "one", "", Tailcfg.UserProfile(), LocalUserID = "")
   private val second = first.copy(ID = "two", Name = "two")
   private val blank = first.copy(ID = "")
+  private val originalLogger = TSLog.libtailscaleWrapper
 
   private class Source : UserSwitcherDataSource by mock<UserSwitcherDataSource>() {
     override val state = MutableStateFlow(Ipn.State.Running)
@@ -87,11 +89,20 @@ class AccountActionTest {
     profileReads.last()(Result.success(current))
   }
 
-  @After fun reset() = Dispatchers.resetMain()
+  @Before
+  fun setUp() {
+    Dispatchers.setMain(StandardTestDispatcher())
+    TSLog.libtailscaleWrapper = mock()
+  }
+
+  @After
+  fun tearDown() {
+    TSLog.libtailscaleWrapper = originalLogger
+    Dispatchers.resetMain()
+  }
 
   @Test
   fun failedSwitchReleasesTheGateAndDuplicateTapsAreIgnored() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
     val source = Source()
     val vm = UserSwitcherViewModel(source, mock()) { backgroundScope }
     val completions = mutableListOf<Result<String>>()
@@ -135,7 +146,6 @@ class AccountActionTest {
 
   @Test
   fun backReleasesTheOverlayButOnlyBackendCompletionAllowsAnotherSwitch() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
     val old = Source()
     val original = UserSwitcherViewModel(old, mock()) { backgroundScope }
     runCurrent()
@@ -183,15 +193,15 @@ class AccountActionTest {
 
   @Test
   fun aRetainedScreenCannotLogOutTheNewAccountBeforeItsRefreshRuns() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
     val source = Source()
     val retained = UserSwitcherViewModel(source, mock()) { backgroundScope }
     try {
       runCurrent()
       source.resolve(first)
-      // The switch finishes before the collector sees the new idle state.
-      AccountMutations.start(backgroundScope) { Result.success(Unit) }
-      retained.logout {}
+      // Queue logout ahead of the refresh, then finish the switch before either runs.
+      retained.logout { fail("stale logout completed") }
+      assertNotNull(AccountMutations.start(backgroundScope) { Result.success(Unit) })
+      assertFalse(AccountMutations.state.value.busy)
       runCurrent()
       assertEquals(0, source.logouts)
       assertEquals(AccountProfiles.Loading, retained.profiles.value)
@@ -207,7 +217,6 @@ class AccountActionTest {
 
   @Test
   fun earlierAccountReadCannotReplaceCurrentProfile() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
     val source = Source()
     val vm = UserSwitcherViewModel(source, mock())
     try {
@@ -228,9 +237,6 @@ class AccountActionTest {
 
   @Test
   fun currentProfileIsUnknownUntilItsReadSucceeds() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-    val logs = TSLog.libtailscaleWrapper
-    TSLog.libtailscaleWrapper = mock()
     val source = Source()
     val vm = UserSwitcherViewModel(source, mock())
     try {
@@ -265,15 +271,11 @@ class AccountActionTest {
       assertTrue(loaded.firstLogin)
     } finally {
       vm.viewModelScope.cancel()
-      TSLog.libtailscaleWrapper = logs
     }
   }
 
   @Test
   fun failedListClearsOldRowsAndRequiresRetryBeforeChoosingAddOrLogin() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-    val logs = TSLog.libtailscaleWrapper
-    TSLog.libtailscaleWrapper = mock()
     val source = Source()
     val vm = UserSwitcherViewModel(source, mock())
     try {
@@ -283,6 +285,8 @@ class AccountActionTest {
       source.listReads.last()(Result.failure(IllegalStateException()))
       assertEquals(AccountProfiles.Failed, vm.profiles.value)
       source.profileReads.last()(Result.success(blank))
+      assertEquals(AccountProfiles.Failed, vm.profiles.value)
+      source.listReads.last()(Result.success(emptyList()))
       assertEquals(AccountProfiles.Failed, vm.profiles.value)
 
       vm.loadProfiles()
@@ -295,7 +299,6 @@ class AccountActionTest {
       assertFalse(loaded.firstLogin)
     } finally {
       vm.viewModelScope.cancel()
-      TSLog.libtailscaleWrapper = logs
     }
   }
 
@@ -345,7 +348,6 @@ class AccountActionTest {
 
   @Test
   fun backDuringFormProfileReadBlocksSwitchingThroughInteractiveLogin() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
     val client = mock<Client>()
     var connects = 0
     var foregroundStarts = 0
@@ -359,8 +361,6 @@ class AccountActionTest {
     val source = Source()
     val accounts = UserSwitcherViewModel(source, actions, { fail() }) { backgroundScope }
     val server = "https://hs.example.com"
-    val logs = TSLog.libtailscaleWrapper
-    TSLog.libtailscaleWrapper = mock()
     try {
       runCurrent()
       source.resolve(first)
@@ -417,20 +417,16 @@ class AccountActionTest {
       form.cancel()
       screen.cancel()
       accounts.viewModelScope.cancel()
-      TSLog.libtailscaleWrapper = logs
     }
   }
 
   @Test
   fun accountLoginClearsAnOldHoldButAnInteractiveTimeoutPreservesANewerDisconnect() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
     val source = Source()
     val client = mock<Client>()
     var held = true
     val actions = LoginActionsDataSourceImpl({ client }, { assertFalse(held) })
     val vm = UserSwitcherViewModel(source, actions, { held = false }) { backgroundScope }
-    val logs = TSLog.libtailscaleWrapper
-    TSLog.libtailscaleWrapper = mock()
     try {
       runCurrent()
       source.resolve(blank)
@@ -454,13 +450,11 @@ class AccountActionTest {
       assertEquals(ErrorDialogType.LOGIN_FAILED, vm.errorDialog.value)
     } finally {
       vm.viewModelScope.cancel()
-      TSLog.libtailscaleWrapper = logs
     }
   }
 
   @Test
   fun leavingWhileAddingAnAccountStillStartsItsSignIn() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
     val source = Source()
     val logins = mutableListOf<CoroutineScope>()
     lateinit var finishLogin: (Result<Unit>) -> Unit

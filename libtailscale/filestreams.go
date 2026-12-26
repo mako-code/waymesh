@@ -33,7 +33,7 @@ type ShareFileHelper interface {
 
 	// ListFilesJSON returns a JSON-encoded list of filenames in the Taildrop directory
 	// that end with the specified suffix. If the suffix is empty, it returns all files.
-	// Returns an error if no matching files are found or the directory cannot be accessed.
+	// No matches produce an empty list. A failed provider query returns an error.
 	ListFilesJSON(suffix string) (json string, err error)
 
 	// OpenFileReader opens the file with the given name (typically a .partial file)

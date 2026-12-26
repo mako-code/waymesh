@@ -9,13 +9,11 @@ import (
 	"net/http"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 
 	"tailscale.com/ipn/ipnlocal"
 	"tailscale.com/logtail"
 	"tailscale.com/logtail/filch"
 	"tailscale.com/types/logger"
-	"tailscale.com/types/logid"
 )
 
 type App struct {
@@ -24,9 +22,8 @@ type App struct {
 	// appCtx is a global reference to the com.tailscale.ipn.App instance.
 	appCtx AppContext
 
-	store             *stateStore
-	policyStore       *syspolicyStore
-	logIDPublicAtomic atomic.Pointer[logid.PublicID]
+	store       *stateStore
+	policyStore *syspolicyStore
 
 	// Closing ready publishes either the initialized backend and LocalAPI
 	// handler or a terminal error to every current and future caller.

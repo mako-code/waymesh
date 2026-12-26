@@ -6,7 +6,6 @@ on:
       - "main"
       - "release/*"
   pull_request:
-    # all PRs on all branches
   merge_group:
     branches:
       - "main"

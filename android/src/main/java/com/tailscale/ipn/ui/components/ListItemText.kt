@@ -19,15 +19,10 @@ fun ListItemText(
     title: String? = null,
     subtitle: String? = null,
     destructive: Boolean = false,
-    enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
 ) {
-  var modifier: Modifier = Modifier
-  if (enabled) {
-    onClick?.let { modifier = modifier.clickable(onClick = it) }
-  }
   ListItem(
-      modifier = modifier,
+      modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
       colors = MaterialTheme.colorScheme.listItem,
       headlineContent = {
         Text(
@@ -36,15 +31,18 @@ fun ListItemText(
             color = if (destructive) MaterialTheme.colorScheme.error else Color.Unspecified,
         )
       },
-      supportingContent =
-          subtitle?.let {
-            {
-              Text(
-                  it,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          },
+      supportingContent = listItemSupportingContent(subtitle),
   )
 }
+
+@Composable
+internal fun listItemSupportingContent(subtitle: String?): (@Composable () -> Unit)? =
+    subtitle?.let {
+      {
+        Text(
+            it,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }

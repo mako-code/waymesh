@@ -77,11 +77,10 @@ class PendingTaildropViewModel : ViewModel() {
   }
 
   private val files = PendingFileQueue()
-  val pendingFiles = files.pending
 
   val pendingItems: StateFlow<List<PendingTaildropItem>> =
       Notifier.inlineShareInbox
-          .combine(pendingFiles) { shares, files ->
+          .combine(files.pending) { shares, files ->
             files.map { PendingTaildropItem.File(it) } +
                 shares.map { PendingTaildropItem.InlineShareItem(it) }
           }

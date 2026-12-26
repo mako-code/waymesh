@@ -6,17 +6,9 @@ package androidvmtest
 import "testing"
 
 func appLaunches(t *testing.T, e *androidEnv) {
-	launchApp(t, e)
-	completeFirstRun(t, e)
-}
-
-func launchApp(t *testing.T, e *androidEnv) {
 	t.Helper()
 	e.adb.startActivity(t, mainActivity)
-}
 
-func completeFirstRun(t *testing.T, e *androidEnv) {
-	t.Helper()
 	getStarted := appString(t, strGetStarted)
 	consent := appString(t, strSetupConsent)
 	options := appString(t, strSetupOther)

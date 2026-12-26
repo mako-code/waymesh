@@ -33,6 +33,7 @@ import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.Links
 import com.tailscale.ipn.ui.components.*
 import com.tailscale.ipn.ui.model.Ipn
+import com.tailscale.ipn.ui.model.isTailscaleControl
 import com.tailscale.ipn.ui.theme.motionAllowed
 import com.tailscale.ipn.ui.viewModel.LoginStatus
 import com.tailscale.ipn.ui.viewModel.MainViewModel

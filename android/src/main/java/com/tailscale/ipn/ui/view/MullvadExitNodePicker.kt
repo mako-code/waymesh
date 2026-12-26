@@ -31,7 +31,6 @@ import com.tailscale.ipn.ui.viewModel.ExitNodePickerNav
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModel
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModelFactory
 import java.util.Locale
-import kotlin.String
 import kotlinx.coroutines.launch
 
 @Composable
@@ -150,31 +149,7 @@ private fun MullvadExitNodePickerScreen(
 @Preview(showSystemUi = true)
 @Composable
 private fun MullvadExitNodePickerPreview() {
-  val node1 =
-      ExitNode(
-          id = "1",
-          label = "Exit1",
-          online = true,
-          selected = true,
-          mullvad = true,
-          priority = 0,
-          countryCode = "CA",
-          country = "Canada",
-          city = "Vancouver",
-      )
-
-  val node2 =
-      ExitNode(
-          id = "2",
-          label = "Exit2",
-          online = true,
-          selected = false,
-          mullvad = false,
-          priority = 0,
-          countryCode = "CA",
-          country = "Canada",
-          city = "Calgary",
-      )
+  val (node1, node2) = previewExitNodes()
 
   AppTheme {
     MullvadExitNodePickerScreen(
@@ -189,16 +164,7 @@ private fun MullvadExitNodePickerPreview() {
                 isRunningExitNode = true,
             ),
         setExitNode = {},
-        nav =
-            ExitNodePickerNav(
-                onNavigateBackHome = {},
-                onNavigateBackToExitNodes = {},
-                onNavigateToMullvad = {},
-                onNavigateToMullvadInfo = {},
-                onNavigateBackToMullvad = {},
-                onNavigateToMullvadCountry = {},
-                onNavigateToRunAsExitNode = {},
-            ),
+        nav = previewExitNodePickerNav(),
         isTv = false,
     )
   }

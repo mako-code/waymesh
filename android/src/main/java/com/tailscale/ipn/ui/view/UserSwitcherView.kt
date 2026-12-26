@@ -3,7 +3,6 @@
 
 package com.tailscale.ipn.ui.view
 
-import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,7 +28,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -37,7 +35,6 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.R
@@ -52,6 +49,7 @@ import com.tailscale.ipn.ui.dataSource.SwitchedProfileVpnFailure
 import com.tailscale.ipn.ui.dataSource.UserSwitcherDataSource
 import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.model.Tailcfg
+import com.tailscale.ipn.ui.model.isTailscaleControl
 import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.Lists
@@ -59,7 +57,6 @@ import com.tailscale.ipn.ui.viewModel.AccountProfiles
 import com.tailscale.ipn.ui.viewModel.UserSwitcherNav
 import com.tailscale.ipn.ui.viewModel.UserSwitcherViewModel
 import com.tailscale.ipn.ui.viewModel.UserSwitcherViewModelFactory
-import kotlin.Boolean
 
 @Composable
 fun UserSwitcherView(
@@ -67,8 +64,6 @@ fun UserSwitcherView(
     dataSource: UserSwitcherDataSource,
     loginActions: LoginActionsDataSource,
 ) {
-  val context = LocalContext.current
-
   val factory =
       remember(dataSource, loginActions) { UserSwitcherViewModelFactory(dataSource, loginActions) }
   val userSwitcherViewModel: UserSwitcherViewModel = viewModel(factory = factory)
@@ -87,12 +82,7 @@ fun UserSwitcherView(
   val isOwner = netmapState?.hasCap(capabilityIsOwner) == true
 
   var menuExpanded by remember { mutableStateOf(false) }
-  val launchFailure = rememberLaunchFailure()
-  val openLink = { url: String ->
-    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
-        .onFailure { launchFailure() }
-    Unit
-  }
+  val openLink = rememberUrlOpener()
 
   val nextUserId by userSwitcherViewModel.switchingTo.collectAsStateWithLifecycle()
 
@@ -100,7 +90,6 @@ fun UserSwitcherView(
       state =
           UserSwitcherUIState(
               showHeaderMenu = menuExpanded,
-              showErrorDialog = showErrorDialog,
               profiles = profiles,
               nextUserId = nextUserId,
               canRemove = !managed,
@@ -141,7 +130,6 @@ fun UserSwitcherView(
       isTv = AndroidTVUtil.isAndroidTV(),
   )
 
-  // Show the error overlay if need be
   showErrorDialog?.let {
     ErrorDialog(type = it, action = { userSwitcherViewModel.clearErrorDialog() })
   }
@@ -247,7 +235,7 @@ private fun OwnerDeleteDialogText(openLink: (String) -> Unit) {
     withStyle(style = SpanStyle(color = MaterialTheme.colorScheme.primary)) { append(linkText) }
     pop()
 
-    append(" $part2a\n\n") // newline after "Delete tailnet."
+    append(" $part2a\n\n")
     append(part2b)
   }
 
@@ -259,7 +247,6 @@ private fun OwnerDeleteDialogText(openLink: (String) -> Unit) {
 
 private data class UserSwitcherUIState(
     val showHeaderMenu: Boolean,
-    val showErrorDialog: ErrorDialogType?,
     val profiles: AccountProfiles,
     val nextUserId: String?,
     val canRemove: Boolean,
@@ -433,7 +420,6 @@ private fun UserSwitcherViewPreview() {
         state =
             UserSwitcherUIState(
                 showHeaderMenu = false,
-                showErrorDialog = null,
                 profiles = AccountProfiles.Ready(listOf(user1, user2), user1),
                 nextUserId = "1",
                 canRemove = true,

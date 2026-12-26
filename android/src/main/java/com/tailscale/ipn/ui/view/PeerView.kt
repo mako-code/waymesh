@@ -18,7 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.theme.off
 import com.tailscale.ipn.ui.theme.on
@@ -26,28 +25,18 @@ import com.tailscale.ipn.ui.theme.on
 @Composable
 fun PeerView(
     peer: Tailcfg.Node,
-    selfPeer: String? = null,
-    stateVal: Ipn.State? = null,
-    subtitle: () -> String = { peer.primaryIPv4Address ?: peer.primaryIPv6Address ?: "" },
-    onClick: (Tailcfg.Node) -> Unit = {},
-    trailingContent: @Composable () -> Unit = {},
+    subtitle: () -> String,
+    onClick: (Tailcfg.Node) -> Unit,
+    trailingContent: @Composable () -> Unit,
 ) {
-  val disabled = !(peer.Online ?: false)
-  val textColor = if (disabled) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified
+  val online = peer.Online == true
+  val textColor = if (online) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant
 
   ListItem(
       modifier = Modifier.clickable { onClick(peer) },
       headlineContent = {
         Row(verticalAlignment = Alignment.CenterVertically) {
-          // By definition, SelfPeer is online since we will not show the peer list
-          // unless you're connected.
-          val isSelfAndRunning = (peer.StableID == selfPeer && stateVal == Ipn.State.Running)
-          val color: Color =
-              if ((peer.Online == true) || isSelfAndRunning) {
-                MaterialTheme.colorScheme.on
-              } else {
-                MaterialTheme.colorScheme.off
-              }
+          val color = if (online) MaterialTheme.colorScheme.on else MaterialTheme.colorScheme.off
           Box(
               modifier =
                   Modifier.size(8.dp)

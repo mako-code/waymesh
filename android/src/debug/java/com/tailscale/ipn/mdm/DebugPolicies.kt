@@ -129,8 +129,7 @@ object DebugPolicies {
     when (setting) {
       is BooleanMDMSetting -> {
         val value =
-            element.asPrimitive()?.let { it.booleanOrNull ?: it.content.toBooleanStrictOrNull() }
-                ?: return invalidPolicy(key, "true or false")
+            element.asPrimitive()?.booleanOrNull ?: return invalidPolicy(key, "true or false")
         bundle.putBoolean(key, value)
       }
 

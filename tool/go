@@ -15,8 +15,6 @@ if [[ -z "${TOOLCHAINDIR}" ]]; then
     toolchain="$HOME/.cache/tailscale-go"
 
     if [[ -d "$toolchain" ]]; then
-        # A toolchain exists, but is it recent enough to compile gocross? If not,
-        # wipe it out so that the next if block fetches a usable one.
         want_go_minor=$(grep -E '^go ' "$tsandroid/go.mod" | cut -f2 -d'.')
         have_go_minor=""
         if [[ -f "$toolchain/VERSION" ]]; then
@@ -46,7 +44,7 @@ if [[ -z "${TOOLCHAINDIR}" ]]; then
         *)
             # This works for linux and darwin, which is sufficient
             # (we do not build tailscale-go for other targets).
-            HOST_OS=$(uname -s | tr A-Z a-z)
+            HOST_OS=$(uname -s | LC_ALL=C tr '[:upper:]' '[:lower:]')
             HOST_ARCH="$(uname -m)"
             if [[ "$HOST_ARCH" == "aarch64" ]]; then
                 # Go uses the name "arm64".

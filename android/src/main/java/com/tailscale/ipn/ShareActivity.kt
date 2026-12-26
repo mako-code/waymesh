@@ -161,7 +161,7 @@ class ShareActivity : ComponentActivity() {
         uris
             ?.filterNotNull()
             ?.mapNotNull { uri ->
-              contentResolver?.query(uri, null, null, null, null)?.use { cursor ->
+              contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                 val nameCol = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 val sizeCol = cursor.getColumnIndex(OpenableColumns.SIZE)
 
@@ -232,7 +232,7 @@ class ShareActivity : ComponentActivity() {
 
   private fun generateFallbackName(uri: Uri): String {
     val randomId = Random.nextLong()
-    val mimeType = contentResolver?.getType(uri)
+    val mimeType = contentResolver.getType(uri)
     val extension = mimeType?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
     return if (extension != null) "$randomId.$extension" else randomId.toString()
   }

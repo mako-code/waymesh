@@ -50,20 +50,6 @@ private object Endpoint {
   const val FAVORITES = "pins"
 }
 
-typealias StatusResponseHandler = (Result<IpnState.Status>) -> Unit
-
-typealias TailnetLockStatusResponseHandler = (Result<IpnState.NetworkLockStatus>) -> Unit
-
-typealias BugReportIdHandler = (Result<BugReportID>) -> Unit
-
-typealias PrefsHandler = (Result<Ipn.Prefs>) -> Unit
-
-typealias PingResultHandler = (Result<IpnState.PingResult>) -> Unit
-
-/**
- * Client provides a mechanism for calling Go's LocalAPIClient. Every LocalAPI endpoint has a
- * corresponding method on this Client.
- */
 class Client(
     private val scope: CoroutineScope,
     private val appProvider: () -> libtailscale.Application = { App.get().getLibtailscaleApp() },
@@ -96,15 +82,11 @@ class Client(
     }
   }
 
-  fun status(responseHandler: StatusResponseHandler) {
-    get(Endpoint.STATUS, responseHandler = responseHandler)
-  }
-
-  internal fun loginStatus(responseHandler: StatusResponseHandler) {
+  internal fun loginStatus(responseHandler: (Result<IpnState.Status>) -> Unit) {
     get(Endpoint.STATUS + "?peers=false", responseHandler = responseHandler)
   }
 
-  fun ping(peer: Tailcfg.Node, responseHandler: PingResultHandler) {
+  fun ping(peer: Tailcfg.Node, responseHandler: (Result<IpnState.PingResult>) -> Unit) {
     val ip = (peer.primaryIPv4Address ?: peer.primaryIPv6Address).orEmpty()
     if (ip.isEmpty()) {
       responseHandler(Result.failure(Exception("No IP address for peer")))
@@ -115,11 +97,11 @@ class Client(
     post(path, timeoutMillis = 2000L, responseHandler = responseHandler)
   }
 
-  fun bugReportId(responseHandler: BugReportIdHandler) {
+  fun bugReportId(responseHandler: (Result<BugReportID>) -> Unit) {
     post(Endpoint.BUG_REPORT, responseHandler = responseHandler)
   }
 
-  fun prefs(responseHandler: PrefsHandler) {
+  fun prefs(responseHandler: (Result<Ipn.Prefs>) -> Unit) {
     get(Endpoint.PREFS, responseHandler = responseHandler)
   }
 
@@ -171,7 +153,7 @@ class Client(
     return post(Endpoint.LOGOUT, responseHandler = responseHandler)
   }
 
-  fun tailnetLockStatus(responseHandler: TailnetLockStatusResponseHandler) {
+  fun tailnetLockStatus(responseHandler: (Result<IpnState.NetworkLockStatus>) -> Unit) {
     get(Endpoint.TKA_STATUS, responseHandler = responseHandler)
   }
 
@@ -186,7 +168,8 @@ class Client(
       isCurrentSender: () -> Boolean,
       responseHandler: (Result<String>) -> Unit,
   ) {
-    val manifest = Json.encodeToString(files.map { it.withEscapedName() })
+    val uploads = files.map { file -> file to file.withEscapedName() }
+    val manifest = Json.encodeToString(uploads.map { it.second })
     val parts = FileParts(isCurrentSender)
     parts.add(
         "manifest.json",
@@ -195,14 +178,14 @@ class Client(
     )
 
     try {
-      files.forEach { file ->
+      for ((file, escaped) in uploads) {
         val stream =
             file.inlineShare?.encoded()?.inputStream()
                 ?: context.contentResolver.openInputStream(file.uri)
                 ?: throw Exception("Error opening file stream")
 
         parts.add(
-            file.withEscapedName().Name,
+            escaped.Name,
             InputStreamAdapter(stream, ::reportCloseFailure),
             file.DeclaredSize,
         )
@@ -221,8 +204,6 @@ class Client(
         responseHandler,
     )
   }
-
-  // Favorites
 
   fun getFavorites(responseHandler: (Result<Favorites>) -> Unit) {
     get(Endpoint.FAVORITES, responseHandler = responseHandler)

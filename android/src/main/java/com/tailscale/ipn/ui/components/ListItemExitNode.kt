@@ -3,8 +3,6 @@
 
 package com.tailscale.ipn.ui.components
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
@@ -32,35 +30,31 @@ fun ListItemExitNode(
   val online = node.online
   val enabled = online && !isRunningExitNode && forcedExitNodeId == null
 
-  Box {
-    ListItem(
-        modifier =
-            Modifier.selectable(
-                selected = node.selected,
-                enabled = enabled,
-                role = Role.RadioButton,
-                onClick = { setExitNode(node) },
-            ),
-        colors =
-            if (online && !isRunningExitNode) MaterialTheme.colorScheme.listItem
-            else MaterialTheme.colorScheme.disabledListItem,
-        headlineContent = {
-          Text(node.city.ifEmpty { node.label }, style = MaterialTheme.typography.bodyMedium)
-        },
-        supportingContent = {
-          if (!online)
-              Text(
-                  stringResource(R.string.offline),
-                  style = MaterialTheme.typography.bodyMedium,
-              )
-        },
-        trailingContent = {
-          Row {
-            if (node.selected) {
-              Icon(Icons.Outlined.Check, null)
-            }
-          }
-        },
-    )
-  }
+  ListItem(
+      modifier =
+          Modifier.selectable(
+              selected = node.selected,
+              enabled = enabled,
+              role = Role.RadioButton,
+              onClick = { setExitNode(node) },
+          ),
+      colors =
+          if (online && !isRunningExitNode) MaterialTheme.colorScheme.listItem
+          else MaterialTheme.colorScheme.disabledListItem,
+      headlineContent = {
+        Text(node.city.ifEmpty { node.label }, style = MaterialTheme.typography.bodyMedium)
+      },
+      supportingContent = {
+        if (!online)
+            Text(
+                stringResource(R.string.offline),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+      },
+      trailingContent = {
+        if (node.selected) {
+          Icon(Icons.Outlined.Check, null)
+        }
+      },
+  )
 }

@@ -51,7 +51,6 @@ func (w *androidLogWriter) Write(data []byte) (int, error) {
 	n := 0
 	for len(data) > 0 {
 		msg := data
-		// Truncate the buffer
 		if len(msg) > logLineLimit {
 			msg = msg[:logLineLimit]
 		}

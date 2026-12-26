@@ -122,7 +122,6 @@ class UserSwitcherViewModel(
   private val _profiles = MutableStateFlow<AccountProfiles>(AccountProfiles.Loading)
   internal val profiles = _profiles.asStateFlow()
 
-  // Set to a non-null value to show the appropriate error dialog
   private val _errorDialog = MutableStateFlow<ErrorDialogType?>(null)
   val errorDialog: StateFlow<ErrorDialogType?> = _errorDialog.asStateFlow()
 

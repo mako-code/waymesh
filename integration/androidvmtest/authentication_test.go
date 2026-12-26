@@ -27,7 +27,7 @@ func logInToCustomControlServer(t *testing.T, e *androidEnv) {
 	// Boot completion does not mean Android has a route to the host yet.
 	e.waitForProbeBody(t, e.controlURL+"/waymesh-ready", "ready")
 	addAccountWithCustomServer(t, e)
-	addAccountWithAuthKey(t, e)
+	addAccount(t, e, strAuthKeyMenu, strAuthKeyExplanation, authKey, true)
 	waitForNodeCount(t, e.control, 2)
 	allowNotifications(t, e)
 	waitForConnected(t, e)
@@ -84,11 +84,6 @@ func addAccountWithCustomServer(t *testing.T, e *androidEnv) {
 	if n.Text == failed {
 		t.Fatalf("adding %s showed %q", e.controlURL, failed)
 	}
-}
-
-func addAccountWithAuthKey(t *testing.T, e *androidEnv) {
-	t.Helper()
-	addAccount(t, e, strAuthKeyMenu, strAuthKeyExplanation, authKey, true)
 }
 
 func allowNotifications(t *testing.T, e *androidEnv) {

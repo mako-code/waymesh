@@ -18,14 +18,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.tailscale.ipn.R
 
-/**
- * SubnetRouteRowView is a row in RunSubnetRouterView, representing a subnet route. It provides
- * options to edit or delete the route.
- *
- * @param route The subnet route itself (e.g., "192.168.1.0/24").
- * @param onEdit A callback invoked when the edit icon is clicked.
- * @param onDelete A callback invoked when the delete icon is clicked.
- */
+/** [route] is a CIDR prefix such as `192.168.1.0/24`. */
 @Composable
 fun SubnetRouteRowView(
     route: String,

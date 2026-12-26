@@ -153,7 +153,7 @@ fun TransferView(vm: MainViewModel, openDirectory: () -> Unit, back: () -> Unit)
         )
         WaymeshLink(
             R.drawable.baseline_notifications_none_24,
-            R.string.wm_notifications,
+            R.string.permission_post_notifications,
             {
               try {
                 context.startActivity(

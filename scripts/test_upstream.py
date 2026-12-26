@@ -72,6 +72,7 @@ class EngineTest(unittest.TestCase):
             with self.assertRaises(HTTPError):
                 upstream.update_engine("v1.106.9")
             download.assert_called_once()
+            self.assertEqual(download.call_args.args[0], f"{upstream.RELEASES}/tags/v1.106.9")
 
 
 class AppTest(unittest.TestCase):

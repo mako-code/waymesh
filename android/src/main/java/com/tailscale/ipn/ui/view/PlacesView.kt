@@ -8,7 +8,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.os.Build
 import android.provider.Settings
@@ -76,11 +75,7 @@ private data class PlacesSnapshot(
 
 private fun Context.placeAccess(store: Places): PlaceAccess {
   val precise = hasPreciseLocation()
-  val ready =
-      precise &&
-          (Build.VERSION.SDK_INT < 29 ||
-              checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
-                  PackageManager.PERMISSION_GRANTED)
+  val ready = precise && hasBackgroundLocation()
   val locationOn =
       getSystemService(LocationManager::class.java)?.let {
         LocationManagerCompat.isLocationEnabled(it)

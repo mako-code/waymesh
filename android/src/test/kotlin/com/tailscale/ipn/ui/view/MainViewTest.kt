@@ -4,6 +4,7 @@
 package com.tailscale.ipn.ui.view
 
 import com.tailscale.ipn.ui.model.Ipn
+import com.tailscale.ipn.ui.model.isTailscaleControl
 import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

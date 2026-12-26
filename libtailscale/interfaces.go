@@ -199,9 +199,7 @@ func ServiceDisconnect(service IPNService) {
 func SendLog(logstr []byte) {
 	select {
 	case onLog <- string(logstr):
-		// Successfully sent log
 	default:
-		// Channel is full, log not sent
 		log.Printf("Log %s not sent", logstr)
 	}
 }

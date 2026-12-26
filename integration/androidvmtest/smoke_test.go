@@ -31,18 +31,19 @@ func TestAndroidSmoke(t *testing.T) {
 		logInToCustomControlServer(t, e)
 		loggedIn = true
 	})
-	t.Run("App displays in Light Mode", func(t *testing.T) {
+	requireLoginAndRecord := func(t *testing.T) {
+		t.Helper()
 		if !loggedIn {
 			t.Skip("needs Log in to a custom control server to pass")
 		}
 		recordScreen(t, e.adb)
+	}
+	t.Run("App displays in Light Mode", func(t *testing.T) {
+		requireLoginAndRecord(t)
 		appDisplaysIn(t, e, lightTheme, darkTheme)
 	})
 	t.Run("App displays in Dark Mode", func(t *testing.T) {
-		if !loggedIn {
-			t.Skip("needs Log in to a custom control server to pass")
-		}
-		recordScreen(t, e.adb)
+		requireLoginAndRecord(t)
 		appDisplaysIn(t, e, darkTheme, lightTheme)
 	})
 	if *quickSmoke {
@@ -50,32 +51,20 @@ func TestAndroidSmoke(t *testing.T) {
 	}
 	browser := e.startBrowserTailnet(t)
 	t.Run("Taildrop Send", func(t *testing.T) {
-		if !loggedIn {
-			t.Skip("needs Log in to a custom control server to pass")
-		}
-		recordScreen(t, e.adb)
+		requireLoginAndRecord(t)
 		taildropSend(t, e)
 	})
 	t.Run("Taildrop Send Several Files And Leave", func(t *testing.T) {
-		if !loggedIn {
-			t.Skip("needs Log in to a custom control server to pass")
-		}
-		recordScreen(t, e.adb)
+		requireLoginAndRecord(t)
 		taildropSendAndLeave(t, e)
 	})
 	t.Run("Taildrop receive", func(t *testing.T) {
-		if !loggedIn {
-			t.Skip("needs Log in to a custom control server to pass")
-		}
-		recordScreen(t, e.adb)
+		requireLoginAndRecord(t)
 		taildropReceive(t, e)
 	})
 	dnsIP, dnsQueries := e.startDNSPeer(t)
 	t.Run("MagicDNS can add multiple devices", func(t *testing.T) {
-		if !loggedIn {
-			t.Skip("needs Log in to a custom control server to pass")
-		}
-		recordScreen(t, e.adb)
+		requireLoginAndRecord(t)
 		magicDNSCanAddMultipleDevices(t, e)
 		magicDNS = true
 	})
@@ -84,43 +73,28 @@ func TestAndroidSmoke(t *testing.T) {
 			t.Skip("needs MagicDNS can add multiple devices to pass")
 		}
 		recordScreen(t, e.adb)
-		magicDNSDeviceReachableViaHostname(t, e)
+		e.waitForProbeBody(t, "http://"+dnsPeerHostname+"/", dnsPeerBody)
 	})
 	t.Run("SplitDNS can be configured", func(t *testing.T) {
-		if !loggedIn {
-			t.Skip("needs Log in to a custom control server to pass")
-		}
-		recordScreen(t, e.adb)
+		requireLoginAndRecord(t)
 		splitDNSCanBeConfigured(t, e, dnsIP, dnsQueries)
 	})
 	t.Run("Override Global DNS", func(t *testing.T) {
-		if !loggedIn {
-			t.Skip("needs Log in to a custom control server to pass")
-		}
-		recordScreen(t, e.adb)
+		requireLoginAndRecord(t)
 		overrideGlobalDNS(t, e, dnsIP)
 	})
 	e.control.SetDNSConfig(nil)
 	sp := e.startSubnetPeer(t)
 	t.Run("4 Via 6", func(t *testing.T) {
-		if !loggedIn {
-			t.Skip("needs Log in to a custom control server to pass")
-		}
-		recordScreen(t, e.adb)
+		requireLoginAndRecord(t)
 		fourViaSix(t, e, sp)
 	})
 	t.Run("Running as a subnet router", func(t *testing.T) {
-		if !loggedIn {
-			t.Skip("needs Log in to a custom control server to pass")
-		}
-		recordScreen(t, e.adb)
+		requireLoginAndRecord(t)
 		runningAsSubnetRouter(t, e, sp)
 	})
 	t.Run("Exit node can be enabled", func(t *testing.T) {
-		if !loggedIn {
-			t.Skip("needs Log in to a custom control server to pass")
-		}
-		recordScreen(t, e.adb)
+		requireLoginAndRecord(t)
 		exitNodeCanBeEnabled(t, e)
 		usingExitNode = true
 	})
@@ -132,10 +106,7 @@ func TestAndroidSmoke(t *testing.T) {
 		exitNodeLANAccess(t, e)
 	})
 	t.Run("Log Out", func(t *testing.T) {
-		if !loggedIn {
-			t.Skip("needs Log in to a custom control server to pass")
-		}
-		recordScreen(t, e.adb)
+		requireLoginAndRecord(t)
 		logOut(t, e)
 		loggedOut = true
 	})

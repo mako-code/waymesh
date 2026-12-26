@@ -49,9 +49,7 @@ object Permissions {
             remember(context, activity, permission.name) { mutableStateOf(shouldPrompt()) }
 
         val launcher =
-            rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-              showPrompt.value = shouldPrompt()
-            }
+            rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
         LifecycleResumeEffect(context, activity, permission.name) {
           showPrompt.value = shouldPrompt()
@@ -115,14 +113,6 @@ object Permissions {
       return statuses.value
     }
 
-  /**
-   * All permissions that Tailscale requires. MainView takes care of prompting for permissions, and
-   * PermissionsView provides a list of permissions with corresponding statuses and a link to the
-   * application settings.
-   *
-   * When new permissions are needed, just add them to this list and the necessary strings to
-   * strings.xml and the rest should take care of itself.
-   */
   private val all: List<Permission> by lazy {
     val result = mutableListOf<Permission>()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

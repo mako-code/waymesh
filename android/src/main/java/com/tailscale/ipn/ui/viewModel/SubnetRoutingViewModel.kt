@@ -28,41 +28,23 @@ class SubnetRoutingViewModelFactory(
   }
 }
 
-/**
- * SubnetRoutingViewModel is responsible for managing the content of the subnet router management
- * view. This class watches the backend preferences and updates the UI accordingly whenever the
- * advertised routes change. It also handles the state of the editing dialog, and updates the
- * preferences stored in the backend when the routes are edited in the UI.
- */
 class SubnetRoutingViewModel(
     private val dataSource: SubnetRoutingDataSource,
 ) : ViewModel() {
   private val TAG = "SubnetRoutingViewModel"
 
-  /** Matches the value of the "RouteAll" backend preference. */
   private val _routeAll = MutableStateFlow(dataSource.prefs.value?.RouteAll == true)
   val routeAll: StateFlow<Boolean> = _routeAll.asStateFlow()
 
-  /**
-   * The advertised routes displayed at any point in time in the UI. The class observes this value
-   * for changes, and updates the backend preferences accordingly.
-   */
   private val _advertisedRoutes = MutableStateFlow<List<String>>(emptyList())
   val advertisedRoutes: StateFlow<List<String>> = _advertisedRoutes.asStateFlow()
 
-  /** Whether we are presenting the add/edit dialog to set/change the value of a route. */
   private val _isPresentingDialog = MutableStateFlow(false)
   val isPresentingDialog: StateFlow<Boolean> = _isPresentingDialog.asStateFlow()
 
-  /**
-   * When editing a route, this stores the initial value. It is used to determine which of the
-   * previously existing routes needs to be updated. This starts as empty, and dismissing the edit
-   * dialog should reset it to empty as well. If the user is adding a new route, this will be empty
-   * despite isPresentingDialog being true.
-   */
-  private val _editingRoute = MutableStateFlow("")
+  // The original route, or empty when adding a new one.
+  private var editingRoute = ""
 
-  /** The value currently entered in the add/edit dialog text field. */
   private val _dialogTextFieldValue = MutableStateFlow("")
   val dialogTextFieldValue: StateFlow<String> = _dialogTextFieldValue.asStateFlow()
 
@@ -87,16 +69,8 @@ class SubnetRoutingViewModel(
 
   init {
     viewModelScope.launch {
-      // Any time the value entered by the user in the add/edit dialog changes, we determine
-      // whether it is valid or invalid, and set isTextFieldValueValid accordingly.
       dialogTextFieldValue.collect { newValue ->
-        if (newValue.isEmpty()) {
-          _isTextFieldValueValid.value = true
-          return@collect
-        }
-        val isValid = isValidCIDR(newValue)
-        _isTextFieldValueValid.value = isValid
-        return@collect
+        _isTextFieldValueValid.value = newValue.isEmpty() || isValidCIDR(newValue)
       }
     }
 
@@ -133,21 +107,16 @@ class SubnetRoutingViewModel(
    */
   fun deleteRoute(route: String) {
     val currentRoutes = dataSource.prefs.value?.AdvertiseRoutes.orEmpty().toMutableList()
-    if (!currentRoutes.contains(route)) {
+    if (!currentRoutes.remove(route)) {
       Log.e(TAG, "Attempted to delete route, but it does not exist: $route")
       return
     }
-    currentRoutes.remove(route)
     save(Ipn.MaskedPrefs().apply { AdvertiseRoutes = currentRoutes })
   }
 
-  /**
-   * Starts editing the given subnet route. Called when the user taps the 'pencil' button on a route
-   * in the list.
-   */
   fun startEditingRoute(route: String) {
     Log.d(TAG, "startEditingRoute: $route")
-    _editingRoute.value = route
+    editingRoute = route
     _dialogTextFieldValue.value = route
     _isPresentingDialog.value = true
   }
@@ -155,16 +124,15 @@ class SubnetRoutingViewModel(
   /** Commits the changes made so far in the editing dialog, or keeps it open with an error. */
   fun doneEditingRoute(newValue: String) {
     Log.d(TAG, "doneEditingRoute: $newValue")
-    val error = editRoute(_editingRoute.value, newValue)
+    val error = editRoute(editingRoute, newValue)
     if (error == null) stopEditingRoute() else _dialogError.value = error
   }
 
-  /** Cancels any current editing session and closes the dialog. */
   fun stopEditingRoute() {
     Log.d(TAG, "stopEditingRoute")
     _isPresentingDialog.value = false
     _dialogTextFieldValue.value = ""
-    _editingRoute.value = ""
+    editingRoute = ""
     _dialogError.value = null
   }
 

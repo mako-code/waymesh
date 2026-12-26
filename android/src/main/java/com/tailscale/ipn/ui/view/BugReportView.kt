@@ -33,10 +33,9 @@ import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.theme.defaultTextColor
 import com.tailscale.ipn.ui.theme.link
 import com.tailscale.ipn.ui.util.AndroidTVUtil
-import com.tailscale.ipn.ui.util.AppVersion
 import com.tailscale.ipn.ui.util.ClipboardValueView
 import com.tailscale.ipn.ui.util.Lists
-import com.tailscale.ipn.ui.util.set
+import com.tailscale.ipn.ui.util.shortAppVersion
 import com.tailscale.ipn.ui.viewModel.BugReportViewModel
 
 @Composable
@@ -68,7 +67,7 @@ fun BugReportView(backToSettings: () -> Unit, model: BugReportViewModel = viewMo
       if (!isTv) com.tailscale.ipn.ui.components.NetworkHero(R.drawable.wm_pulse)
       Panel(Modifier.padding(16.dp)) {
         Text(
-            "Waymesh " + AppVersion.Short() + "  ·  Android " + android.os.Build.VERSION.RELEASE,
+            "Waymesh " + shortAppVersion + "  ·  Android " + android.os.Build.VERSION.RELEASE,
             Modifier.padding(16.dp),
             style = MaterialTheme.typography.titleMedium,
         )

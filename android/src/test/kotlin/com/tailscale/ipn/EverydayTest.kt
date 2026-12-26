@@ -11,6 +11,7 @@ import com.tailscale.ipn.ui.view.recoveryStep
 import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import com.tailscale.ipn.ui.viewModel.LoginStatus
 import com.tailscale.ipn.ui.viewModel.transferRows
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -24,12 +25,15 @@ import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoMoreInteractions
 import org.mockito.kotlin.whenever
 
 class EverydayTest {
+  private val prefs = MemoryPreferences()
+  private val tools = EverydayTools { prefs }
+
   @Test
   fun unreadableToolsValuesSurviveWritesAndCanBeReadAgain() {
-    val prefs = MemoryPreferences()
     val unsupported = """[{"time":4,"event":"UNKNOWN_FUTURE_EVENT"}]"""
     prefs
         .edit()
@@ -37,7 +41,6 @@ class EverydayTest {
         .putBoolean("history", true)
         .putString("events", unsupported)
         .apply()
-    val tools = EverydayTools { prefs }
     assertNull(tools.config("a"))
     assertNull(tools.history())
     tools.edit("a") { error("Cannot edit an unreadable config") }
@@ -57,9 +60,7 @@ class EverydayTest {
 
   @Test
   fun automaticDispatchPreservesTheTimedResumeForARetry() {
-    val prefs = MemoryPreferences()
     prefs.edit().putLong("resume", 55).putString("owner", "account").apply()
-    val tools = EverydayTools { prefs }
     tools.onTunnelRequested(automatic = true)
     assertTrue(canResume(55, tools.deadline(), "account", tools.pauseOwner(), Ipn.State.Stopped))
     assertFalse(canResume(55, tools.deadline(), "other", tools.pauseOwner(), Ipn.State.Stopped))
@@ -67,6 +68,7 @@ class EverydayTest {
     assertEquals(55L, tools.deadline())
   }
 
+  @OptIn(ExperimentalCoroutinesApi::class)
   @Test
   fun timedResumeNeedsAnEstablishedTunnelEvenOnWorkerReentry() = runTest {
     val active = MutableStateFlow(false)
@@ -77,7 +79,9 @@ class EverydayTest {
           true
         },
     )
+    assertEquals(12_000L, testScheduler.currentTime)
     assertFalse(awaitTimedResume(Ipn.State.Starting, active) { error("Already starting") })
+    assertEquals(24_000L, testScheduler.currentTime)
     val resumed = async { awaitTimedResume(Ipn.State.Running, active) { error("Already running") } }
     yield()
     assertFalse(resumed.isCompleted)
@@ -89,20 +93,16 @@ class EverydayTest {
 
   @Test
   fun onlyAnExplicitRequestClearsAnEarlierManualStop() {
-    val prefs = MemoryPreferences()
-    val tools = EverydayTools { prefs }
     tools.holdAutomation(true)
     tools.onTunnelRequested(automatic = true)
     assertTrue(tools.held())
-    tools.onManualConnect()
+    tools.onTunnelRequested(automatic = false)
     assertFalse(tools.held())
   }
 
   @Test
   fun stayDisconnectedCancelsOnlyTheMatchingInFlightResumeAndCanRetry() {
-    val prefs = MemoryPreferences()
     prefs.edit().putLong("resume", 55).apply()
-    val tools = EverydayTools { prefs }
     val app = mock<App>()
     whenever(app.tunnelRequested).thenReturn(MutableStateFlow(true))
     whenever(app.stopVPN()).thenReturn(false, true)
@@ -133,7 +133,9 @@ class EverydayTest {
       vpn.establish()
       verify(builder, times(expected)).addDnsServer("100.100.100.100")
       verify(builder, times(expected)).addSearchDomain("test.ts.net")
+      if (defaultRoute) verify(builder).addRoute("0.0.0.0", 0)
       verify(builder).establish()
+      verifyNoMoreInteractions(builder)
     }
     checkDns(named = true, managed = false, exit = false, defaultRoute = false, expected = 0)
     checkDns(named = false, managed = false, exit = false, defaultRoute = false, expected = 1)
@@ -234,7 +236,6 @@ class EverydayTest {
 
   @Test
   fun networksPresentAtLaunchAreNotASwitch() {
-    val tools = EverydayTools { MemoryPreferences() }
     val cellular = mock<Network>()
     val wifi = mock<Network>()
     tools.networkChanged(cellular)

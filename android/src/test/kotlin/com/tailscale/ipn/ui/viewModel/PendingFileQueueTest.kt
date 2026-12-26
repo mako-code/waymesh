@@ -151,20 +151,21 @@ class PendingFileQueueTest {
 
   @Test
   fun progressInlineAndPartialFilesStayOutOfTheFileQueue() {
-    val text = file.copy(Name = "0".repeat(32) + ".txt", FinalPath = "content://files/text")
+    val progress = file.copy(Done = false)
+    val text =
+        file.copy(
+            Name = "0".repeat(32) + ".txt",
+            PartialPath = "content://files/text.partial",
+            FinalPath = "content://files/text",
+        )
+    val partial = file.copy(Name = "test.partial", PartialPath = "content://files/test.partial")
     val receipts = InlineReceipts()
     receipts.register(
         PendingInlineShare(kind = InlineShare.Kind.TEXT, content = "text", uri = text.FinalPath),
     )
-    queue.observe(
-        receipts.filesOnly(
-            listOf(
-                file.copy(Done = false),
-                text,
-                file.copy(Name = "test.partial"),
-            ),
-        ),
-    )
+    val files = receipts.filesOnly(listOf(progress, text, partial))
+    assertEquals(listOf(progress, partial), files)
+    queue.observe(files)
     assertTrue(queue.pending.value.isEmpty())
   }
 }

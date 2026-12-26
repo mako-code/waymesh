@@ -187,12 +187,12 @@ func screenshot(adb adbRunner) (image.Image, error) {
 	return png.Decode(strings.NewReader(out))
 }
 
-func pollUI(t *testing.T, adb adbRunner, what string, step func(uiScreen) bool) uiScreen {
+func pollUI(t *testing.T, adb adbRunner, what string, step func(uiScreen) bool) {
 	t.Helper()
-	return pollUIFor(t, adb, what, *waitTimeout, step)
+	pollUIFor(t, adb, what, *waitTimeout, step)
 }
 
-func pollUIFor(t *testing.T, adb adbRunner, what string, timeout time.Duration, step func(uiScreen) bool) uiScreen {
+func pollUIFor(t *testing.T, adb adbRunner, what string, timeout time.Duration, step func(uiScreen) bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	var last uiScreen
@@ -224,14 +224,13 @@ func pollUIFor(t *testing.T, adb adbRunner, what string, timeout time.Duration, 
 				t.Logf("tapping %q on %q", action.Text, title)
 				tap(t, adb, action)
 			} else if step(s) {
-				return s
+				return
 			}
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
 	logUIDiagnostics(t, adb, last, lastErr)
 	t.Fatalf("timed out after %v waiting for %s", timeout, what)
-	return uiScreen{}
 }
 
 func notResponding(s uiScreen) (title string, wait uiNode, ok bool) {

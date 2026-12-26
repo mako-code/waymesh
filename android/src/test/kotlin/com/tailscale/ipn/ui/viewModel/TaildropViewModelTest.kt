@@ -5,12 +5,12 @@ package com.tailscale.ipn.ui.viewModel
 
 import android.content.ContentResolver
 import android.content.Context
-import android.content.SharedPreferences
 import android.database.Cursor
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.tailscale.ipn.MemoryPreferences
 import com.tailscale.ipn.ui.dataSource.FailedSend
 import com.tailscale.ipn.ui.dataSource.FailedSends
 import com.tailscale.ipn.ui.dataSource.TaildropAccount
@@ -30,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -48,10 +49,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
-import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 
@@ -100,6 +100,27 @@ class TaildropViewModelTest {
   private fun file(name: String, size: Long = 1) =
       Ipn.OutgoingFile(Name = name, DeclaredSize = size).apply { uri = org.mockito.kotlin.mock() }
 
+  private val node = Tailcfg.Node(StableID = "peer", Online = true)
+
+  private fun singleFileSource() =
+      FakeSource(listOf(file("a.txt"))).apply { peers = peers.copy(other = listOf(node)) }
+
+  private fun TestScope.failShare(vm: TaildropViewModel, source: FakeSource): String {
+    vm.share(node, source.peers.sender)
+    val id = source.sent.single().ID
+    source.done(id, Result.failure(Exception()))
+    runCurrent()
+    assertEquals(ErrorDialogType.SHARE_FAILED, vm.showDialog.value)
+    vm.dismissDialog()
+    return id
+  }
+
+  private fun cursor(name: String, size: Long): Cursor = mock {
+    on { moveToFirst() } doReturn true
+    on { getString(0) } doReturn name
+    on { getLong(1) } doReturn size
+  }
+
   private fun senderFor(id: String, user: Long) =
       TaildropSender(
           TaildropAccount(id, user, "nodekey:" + "a".repeat(64)),
@@ -140,9 +161,7 @@ class TaildropViewModelTest {
 
   @Test
   fun shareAndRetryCheckTheTunnelAndBackendBeforeReadyUpdates() {
-    val source = FakeSource(listOf(file("a.txt")))
-    val node = Tailcfg.Node(StableID = "peer", Online = true)
-    source.peers = source.peers.copy(other = listOf(node))
+    val source = singleFileSource()
     test({ TaildropViewModel(source) }) { vm ->
       backgroundScope.launch { vm.discover() }
       runCurrent()
@@ -176,11 +195,9 @@ class TaildropViewModelTest {
 
   @Test
   fun restoredDocumentRequiresTheOriginalPeerAndAttempt() {
-    val source = FakeSource(listOf(file("a.txt")))
-    val node = Tailcfg.Node(StableID = "peer", Online = true)
+    val source = singleFileSource()
     val resolver = mock<ContentResolver>()
     val uri = mock<Uri>()
-    source.peers = source.peers.copy(other = listOf(node))
     test({ TaildropViewModel(source) }) { vm ->
       backgroundScope.launch { vm.discover() }
       runCurrent()
@@ -203,35 +220,37 @@ class TaildropViewModelTest {
 
   @Test
   fun replacementStillRequiresMatchingMetadataAndRetriesOnlyTheFailedAttempt() {
-    val source = FakeSource(listOf(file("a.txt")))
-    val node = Tailcfg.Node(StableID = "peer", Online = true)
-    source.peers = source.peers.copy(other = listOf(node))
+    val source = singleFileSource()
     val uri = mock<Uri>()
     val resolver = mock<ContentResolver>()
     val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
-    val metadata =
-        mock<Cursor> {
-          on { moveToFirst() } doReturn true
-          on { getString(0) } doReturn "a.txt"
-        }
-    whenever(metadata.getLong(1)).thenReturn(2L, 1L)
-    whenever(resolver.query(uri, columns, null, null, null)).thenReturn(metadata)
+    val wrongName = cursor("b.txt", 1)
+    val wrongSize = cursor("a.txt", 2)
+    val match = cursor("a.txt", 1)
+    whenever(resolver.query(uri, columns, null, null, null)).thenReturn(wrongName, wrongSize, match)
 
     test({ TaildropViewModel(source) }) { vm ->
       backgroundScope.launch { vm.discover() }
       runCurrent()
-      vm.share(node, source.peers.sender)
-      val id = source.sent.single().ID
-      source.done(id, Result.failure(Exception()))
-      runCurrent()
-      vm.dismissDialog()
+      val id = failShare(vm, source)
 
-      vm.reselect(node.StableID, id, uri, resolver)
-      assertEquals(ErrorDialogType.SHARE_FAILED, vm.showDialog.first { it != null })
-      assertEquals(1, source.sent.size)
-      vm.dismissDialog()
-      vm.reselect(node.StableID, id, uri, resolver)
-      vm.transfers.first { files -> files.any { it.ID != id } }
+      suspend fun reselect() {
+        vm.reselect(node.StableID, id, uri, resolver)
+        combine(vm.showDialog, vm.transfers, ::Pair).first { (error, files) ->
+          error != null || files.any { it.ID != id }
+        }
+      }
+
+      for (mismatch in listOf(wrongName, wrongSize)) {
+        reselect()
+        assertEquals(ErrorDialogType.SHARE_FAILED, vm.showDialog.value)
+        assertEquals(1, source.sent.size)
+        verify(mismatch).close()
+        vm.dismissDialog()
+      }
+      reselect()
+      assertNull(vm.showDialog.value)
+      verify(match).close()
       assertEquals(2, source.sent.size)
       assertEquals(node.StableID, source.sent.last().PeerID)
       assertSame(uri, source.sent.last().uri)
@@ -241,7 +260,6 @@ class TaildropViewModelTest {
   @Test
   fun accountSwitchWhilePickerIsOpenInvalidatesPeersAndAttemptsEvenIfRefreshFails() {
     val source = FakeSource(listOf(file("a.txt")))
-    val node = Tailcfg.Node(StableID = "peer", Online = true)
     val original = source.peers.sender
     source.peers = source.peers.copy(recent = listOf(node))
     val resolver = mock<ContentResolver>()
@@ -249,11 +267,7 @@ class TaildropViewModelTest {
     test({ TaildropViewModel(source) }) { vm ->
       val discovery = backgroundScope.launch { vm.discover() }
       runCurrent()
-      vm.share(node, original)
-      val id = source.sent.single().ID
-      source.done(id, Result.failure(Exception()))
-      runCurrent()
-      vm.dismissDialog()
+      val id = failShare(vm, source)
       discovery.cancelAndJoin()
 
       source.netmap.value = source.netmap.value!!.copy(SelfNode = source.self.copy(User = 2))
@@ -295,9 +309,7 @@ class TaildropViewModelTest {
 
   @Test
   fun quickSwitchBackCannotReviveAnAttemptEvenBeforeCollectorsRun() {
-    val source = FakeSource(listOf(file("a.txt")))
-    val node = Tailcfg.Node(StableID = "peer", Online = true)
-    source.peers = source.peers.copy(other = listOf(node))
+    val source = singleFileSource()
     val original = source.netmap.value!!
     val other = original.copy(SelfNode = source.self.copy(Key = "nodekey:" + "b".repeat(64)))
     val sender = source.peers.sender
@@ -305,11 +317,7 @@ class TaildropViewModelTest {
     test({ TaildropViewModel(source) }) { vm ->
       backgroundScope.launch { vm.discover() }
       runCurrent()
-      vm.share(node, sender)
-      val id = source.sent.single().ID
-      source.done(id, Result.failure(Exception()))
-      runCurrent()
-      vm.dismissDialog()
+      val id = failShare(vm, source)
 
       // The main dispatcher and provider can both be blocked across two complete switches.
       val switches = CoroutineScope(coroutineContext + Dispatchers.Unconfined)
@@ -405,18 +413,11 @@ class TaildropViewModelTest {
 
   @Test
   fun replacementChecksTheSenderAgainAfterReadingMatchingMetadata() {
-    val source = FakeSource(listOf(file("a.txt")))
-    val node = Tailcfg.Node(StableID = "peer", Online = true)
-    source.peers = source.peers.copy(other = listOf(node))
+    val source = singleFileSource()
     val uri = mock<Uri>()
     val resolver = mock<ContentResolver>()
     val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
-    val metadata =
-        mock<Cursor> {
-          on { moveToFirst() } doReturn true
-          on { getString(0) } doReturn "a.txt"
-          on { getLong(1) } doReturn 1L
-        }
+    val metadata = cursor("a.txt", 1)
     whenever(resolver.query(uri, columns, null, null, null)).thenAnswer {
       source.netmap.value =
           source.netmap.value!!.copy(SelfNode = source.self.copy(StableID = "new"))
@@ -425,14 +426,11 @@ class TaildropViewModelTest {
     test({ TaildropViewModel(source) }) { vm ->
       val discovery = backgroundScope.launch { vm.discover() }
       runCurrent()
-      vm.share(node, source.peers.sender)
-      val id = source.sent.single().ID
-      source.done(id, Result.failure(Exception()))
-      runCurrent()
-      vm.dismissDialog()
+      val id = failShare(vm, source)
       discovery.cancelAndJoin()
       vm.reselect(node.StableID, id, uri, resolver)
       assertEquals(ErrorDialogType.SHARE_FAILED, vm.showDialog.first { it != null })
+      verify(metadata).close()
       assertEquals("new", source.netmap.value?.SelfNode?.StableID)
       assertEquals(1, source.sent.size)
     }
@@ -440,17 +438,11 @@ class TaildropViewModelTest {
 
   @Test
   fun retryToAnOfflineDeviceIsExplained() {
-    val source = FakeSource(listOf(file("a.txt")))
-    val node = Tailcfg.Node(StableID = "peer", Online = true)
-    source.peers = source.peers.copy(other = listOf(node))
+    val source = singleFileSource()
     test({ TaildropViewModel(source) }) { vm ->
       backgroundScope.launch { vm.discover() }
       runCurrent()
-      vm.share(node, source.peers.sender)
-      val id = source.sent.single().ID
-      source.done(id, Result.failure(Exception()))
-      runCurrent()
-      vm.dismissDialog()
+      val id = failShare(vm, source)
       vm.retryFile(node.copy(Online = false), id)
       assertEquals(ErrorDialogType.SHARE_DEVICE_NOT_CONNECTED, vm.showDialog.value)
       assertEquals(1, source.sent.size)
@@ -495,8 +487,8 @@ class TaildropViewModelTest {
   @Test
   fun failedSendsAreNotShownAsSent() {
     val sender = senderFor("me", 1)
-    fun row(id: String, started: String, done: Boolean = true) =
-        file("same").copy(ID = id, Started = started, Finished = done, Succeeded = done)
+    fun row(id: String, started: String) =
+        file("same").copy(ID = id, Started = started, Finished = true, Succeeded = true)
 
     val rejected = row("rejected", "2026-03-01T12:00:00.5+02:00")
     val sent = row("sent", "2026-03-01T12:02:00+02:00")
@@ -526,16 +518,9 @@ class TaildropViewModelTest {
     source.netmap.value = source.netmap.value!!.copy(SelfNode = next)
     val other = source.netmap.currentTaildropSender()!!
     val context = mock<Context>()
-    val prefs = mock<SharedPreferences>()
-    val editor = mock<SharedPreferences.Editor>()
-    var saved = """{"1":{"peer":123}}"""
+    val prefs = MemoryPreferences()
+    prefs.edit().putString("lastUsedByUser", """{"1":{"peer":123}}""").apply()
     whenever(context.getSharedPreferences("TaildropUsage", Context.MODE_PRIVATE)).thenReturn(prefs)
-    whenever(prefs.getString("lastUsedByUser", null)).thenAnswer { saved }
-    whenever(prefs.edit()).thenReturn(editor)
-    whenever(editor.putString(eq("lastUsedByUser"), any())).thenAnswer {
-      saved = it.getArgument(1)
-      editor
-    }
     fun recent(owner: TaildropSender) =
         TaildropUsageTracker.partitionByRecency(context, owner.account.recencyKey(), listOf(peer))
             .first
@@ -544,6 +529,7 @@ class TaildropViewModelTest {
     TaildropUsageTracker.updateLastUsed(context, sender.account.recencyKey(), peer.StableID)
     assertEquals(listOf(peer), recent(sender))
     assertTrue(recent(other).isEmpty())
+    val saved = checkNotNull(prefs.getString("lastUsedByUser", null))
     assertEquals(
         Json.parseToJsonElement("""{"peer":123}"""),
         Json.parseToJsonElement(saved).jsonObject["1"],

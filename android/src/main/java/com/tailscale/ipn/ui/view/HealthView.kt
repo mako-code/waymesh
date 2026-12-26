@@ -44,17 +44,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.components.SettingsPage
-import com.tailscale.ipn.ui.dataSource.HealthDataSource
 import com.tailscale.ipn.ui.model.Health
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.theme.success
 import com.tailscale.ipn.ui.util.AndroidTVUtil.isAndroidTV
-import com.tailscale.ipn.ui.util.AppVersion
 import com.tailscale.ipn.ui.util.copyText
+import com.tailscale.ipn.ui.util.shortAppVersion
 import com.tailscale.ipn.ui.viewModel.HealthViewModel
 import com.tailscale.ipn.ui.viewModel.HealthViewModelFactory
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun HealthView(
@@ -62,9 +62,9 @@ fun HealthView(
     home: () -> Unit,
     exits: () -> Unit,
     backToSettings: () -> Unit,
-    dataSource: HealthDataSource,
+    currentWarnings: StateFlow<Set<Health.UnhealthyState>>,
 ) {
-  val factory = remember(dataSource) { HealthViewModelFactory(dataSource) }
+  val factory = remember(currentWarnings) { HealthViewModelFactory(currentWarnings) }
   val healthViewModel: HealthViewModel = viewModel(factory = factory)
   val warnings by healthViewModel.warnings.collectAsStateWithLifecycle()
 
@@ -172,7 +172,7 @@ private fun SummaryButton(connected: Boolean, warningCount: Int) {
                 },
             )
         snapshot = buildString {
-          appendLine("Waymesh ${AppVersion.Short()} · Android API ${Build.VERSION.SDK_INT}")
+          appendLine("Waymesh $shortAppVersion · Android API ${Build.VERSION.SDK_INT}")
           fun entry(id: Int, value: String) {
             append("\n").append(resources.getString(id)).append(" · ").append(value)
           }
@@ -183,7 +183,7 @@ private fun SummaryButton(connected: Boolean, warningCount: Int) {
                 Ipn.State.Running -> R.string.connected
                 Ipn.State.Starting -> R.string.starting
                 Ipn.State.Stopping -> R.string.wm_disconnecting
-                Ipn.State.Stopped -> R.string.stopped
+                Ipn.State.Stopped -> R.string.not_connected
                 Ipn.State.InUseOtherUser -> R.string.wm_in_use
                 Ipn.State.NoState -> R.string.wm_summary_unknown
               }
@@ -276,7 +276,6 @@ private fun HealthWarningView(
         supportingContent = { Text(shown.Text, style = MaterialTheme.typography.bodyMedium) },
     )
 
-    // Copy for now; KB-page links to follow.
     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
       DropdownMenuItem(
           leadingIcon = {

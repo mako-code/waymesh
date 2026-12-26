@@ -8,6 +8,7 @@ import android.content.SharedPreferences
 import android.content.res.AssetManager
 import android.os.Bundle
 import com.tailscale.ipn.App
+import com.tailscale.ipn.MemoryPreferences
 import com.tailscale.ipn.ui.view.debugValue
 import java.io.File
 import java.io.FileNotFoundException
@@ -26,6 +27,24 @@ import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.w3c.dom.Element
+
+private fun <T> MDMSetting<T>.snapshot(): () -> Unit {
+  val state = flow.value
+  return { flow.value = state }
+}
+
+// Loading a bundle resets every policy, including those absent from the bundle.
+internal inline fun withTestPolicies(test: (Lazy<SharedPreferences>) -> Unit) {
+  val original = if (MDMSettings.isMDMConfigured) mock<Bundle>() else null
+  val restore = MDMSettings.allSettings.map { it.snapshot() }
+  val prefs = lazy { MemoryPreferences() }
+  try {
+    test(prefs)
+  } finally {
+    MDMSettings.loadFrom(prefs, original)
+    restore.forEach { it() }
+  }
+}
 
 class MDMSettingsTest {
   @Test
@@ -53,9 +72,8 @@ class MDMSettingsTest {
     val empty = mock<Bundle>()
     whenever(empty.isEmpty).thenReturn(true)
     whenever(manager.applicationRestrictions).thenReturn(managed, empty, empty)
-    val original = if (MDMSettings.isMDMConfigured) managed else empty
-    MDMSettings.loadFrom(lazyOf(prefs), empty)
-    try {
+    withTestPolicies { policyPrefs ->
+      MDMSettings.loadFrom(policyPrefs, empty)
       for (expected in listOf(true, false, false)) {
         MDMSettings.update(app, manager)
         assertEquals(expected, MDMSettings.isMDMConfiguredFlow.value)
@@ -67,8 +85,6 @@ class MDMSettingsTest {
       verify(backend, times(4)).setClientLoggingEnabled(logging.capture())
       assertEquals(listOf(true, false, false, true), logging.allValues)
       verify(app, times(2)).notifyPolicyChanged()
-    } finally {
-      MDMSettings.loadFrom(lazyOf(prefs), original)
     }
   }
 

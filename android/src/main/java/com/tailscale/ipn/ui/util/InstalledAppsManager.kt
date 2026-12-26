@@ -28,7 +28,6 @@ class InstalledAppsManager(
 
   private val appIsIncluded: (ApplicationInfo) -> Boolean = { app ->
     app.packageName != BuildConfig.APPLICATION_ID &&
-        // Only show apps that can access the Internet
         packageManager.checkPermission(Manifest.permission.INTERNET, app.packageName) ==
             PackageManager.PERMISSION_GRANTED
   }

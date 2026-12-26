@@ -3,6 +3,7 @@
 
 package com.tailscale.ipn.ui.view
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -156,30 +157,27 @@ private fun TailnetLockSetupScreen(
           }
         }
 
-        state.nodeKey?.let { key ->
-          item("node-key") {
+        fun lockKey(id: String, key: String?, @StringRes title: Int, @StringRes subtitle: Int) {
+          if (key == null) return
+          item(id) {
             Lists.SectionDivider()
-            SettingsGroup() {
+            SettingsGroup {
               ClipboardValueView(
                   value = key,
-                  title = stringResource(R.string.node_key),
-                  subtitle = stringResource(R.string.node_key_explainer),
+                  title = stringResource(title),
+                  subtitle = stringResource(subtitle),
               )
             }
           }
         }
-        state.tailnetLockTlPubKey?.let { key ->
-          item("tailnet-lock-key") {
-            Lists.SectionDivider()
-            SettingsGroup() {
-              ClipboardValueView(
-                  value = key,
-                  title = stringResource(R.string.tailnet_lock_key),
-                  subtitle = stringResource(R.string.tailnet_lock_key_explainer),
-              )
-            }
-          }
-        }
+
+        lockKey("node-key", state.nodeKey, R.string.node_key, R.string.node_key_explainer)
+        lockKey(
+            "tailnet-lock-key",
+            state.tailnetLockTlPubKey,
+            R.string.tailnet_lock_key,
+            R.string.tailnet_lock_key_explainer,
+        )
       }
     }
   }

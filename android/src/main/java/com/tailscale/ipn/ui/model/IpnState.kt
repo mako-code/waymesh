@@ -3,9 +3,18 @@
 
 package com.tailscale.ipn.ui.model
 
-import com.tailscale.ipn.ui.view.isTailscaleControl
 import java.net.URL
 import kotlinx.serialization.Serializable
+
+internal const val CONTROL_HOST = "controlplane.tailscale.com"
+internal const val LOGIN_HOST = "login.tailscale.com"
+
+internal fun isTailscaleControl(url: String?): Boolean {
+  val control = url?.trimEnd('/')
+  return control.isNullOrEmpty() ||
+      control == "https://$CONTROL_HOST" ||
+      control == "https://$LOGIN_HOST"
+}
 
 class IpnState {
   @Serializable

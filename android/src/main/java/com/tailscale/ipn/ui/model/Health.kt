@@ -40,20 +40,17 @@ class Health {
       get() = "$WarnableCode: $Title" + if (Text.isNotEmpty()) "\n$Text" else ""
 
     override fun compareTo(other: UnhealthyState): Int {
-      // Compare by severity first
       val severityComparison = other.Severity.compareTo(Severity)
       if (severityComparison != 0) {
         return severityComparison
       }
 
-      // If severities are equal, connectivity impacting issues first
       val connectivityComparison =
           (other.ImpactsConnectivity ?: false).compareTo(ImpactsConnectivity ?: false)
       if (connectivityComparison != 0) {
         return connectivityComparison
       }
 
-      // Otherwise, alphabetical by WarnableCode
       return WarnableCode.compareTo(other.WarnableCode)
     }
   }

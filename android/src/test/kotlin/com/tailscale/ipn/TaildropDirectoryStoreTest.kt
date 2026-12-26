@@ -8,14 +8,17 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.UriPermission
 import android.net.Uri
+import android.provider.DocumentsContract
 import com.tailscale.ipn.util.ShareFileHelper
 import com.tailscale.ipn.util.TSLog
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.mock
@@ -26,6 +29,30 @@ class TaildropDirectoryStoreTest {
   private val tree = mock<Uri>()
   private val flags =
       Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+
+  @Test
+  fun startupOnlyRestoresAContentTree() {
+    val prefs = MemoryPreferences()
+    val path = "content://files/tree/docs"
+    prefs.edit().putString(TaildropDirectoryStore.PREF_KEY_SAF_URI, path).apply()
+    mockStatic(Uri::class.java).use { uris ->
+      uris.`when`<Uri> { Uri.parse(path) }.thenReturn(tree)
+      mockStatic(DocumentsContract::class.java).use { contract ->
+        whenever(tree.scheme).thenReturn("content")
+        whenever(tree.authority).thenReturn("files")
+        contract.`when`<Boolean> { DocumentsContract.isTreeUri(tree) }.thenReturn(false)
+        assertNull(TaildropDirectoryStore.loadSavedDir(prefs))
+        contract.`when`<Boolean> { DocumentsContract.isTreeUri(tree) }.thenReturn(true)
+        assertEquals(tree, TaildropDirectoryStore.loadSavedDir(prefs))
+
+        whenever(tree.authority).thenReturn("")
+        assertNull(TaildropDirectoryStore.loadSavedDir(prefs))
+        whenever(tree.authority).thenReturn("files")
+        whenever(tree.scheme).thenReturn("file")
+        assertNull(TaildropDirectoryStore.loadSavedDir(prefs))
+      }
+    }
+  }
 
   @Test
   fun rejectedGrantDoesNotSelectTheFolder() {

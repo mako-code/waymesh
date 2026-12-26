@@ -6,12 +6,12 @@ package com.tailscale.ipn.ui.dataSource
 import com.tailscale.ipn.UninitializedApp
 import com.tailscale.ipn.awaitSingleCallback
 import com.tailscale.ipn.ui.localapi.Client
+import com.tailscale.ipn.ui.model.CONTROL_HOST
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.model.deepCopy
+import com.tailscale.ipn.ui.model.isTailscaleControl
 import com.tailscale.ipn.ui.notifier.Notifier
-import com.tailscale.ipn.ui.view.isTailscaleControl
-import com.tailscale.ipn.ui.viewModel.CONTROL_HOST
 import com.tailscale.ipn.util.TSLog
 import java.net.URI
 import kotlinx.coroutines.CoroutineScope

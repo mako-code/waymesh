@@ -3,7 +3,6 @@
 
 package com.tailscale.ipn.ui.viewModel
 
-import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.ui.dataSource.ExitNodePickerDataSource
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.Netmap
@@ -15,14 +14,11 @@ import com.tailscale.ipn.ui.view.mullvadSingleCityExit
 import com.tailscale.ipn.ui.view.recoveryStep
 import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -214,45 +210,74 @@ class ExitNodeChoicesTest {
     assertFalse(exitNodeChoices(map(), Ipn.Prefs()).showMullvadInfo)
   }
 
-  @Test
-  @OptIn(ExperimentalCoroutinesApi::class)
-  fun lanSwitchWritesAndChecksTheRequestedValueEvenIfPrefsHaveAlreadyChanged() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+  private class PickerSource(initialPrefs: Ipn.Prefs? = null) : ExitNodePickerDataSource {
+    override val netmap = MutableStateFlow<Netmap.NetworkMap?>(null)
+    override val prefs = MutableStateFlow(initialPrefs)
     val writes = mutableListOf<Ipn.MaskedPrefs>()
     var reply = Result.failure<Ipn.Prefs>(IllegalStateException("rejected"))
-    val source =
-        object : ExitNodePickerDataSource {
-          override val netmap = MutableStateFlow<Netmap.NetworkMap?>(null)
-          override val prefs = MutableStateFlow<Ipn.Prefs?>(Ipn.Prefs(AdvertiseRoutes = routes))
 
-          override fun editPrefs(
-              scope: CoroutineScope,
-              prefsOut: Ipn.MaskedPrefs,
-              callback: (Result<Ipn.Prefs>) -> Unit,
-          ) {
-            writes += prefsOut
-            callback(reply)
-          }
-        }
+    override fun editPrefs(
+        scope: CoroutineScope,
+        prefsOut: Ipn.MaskedPrefs,
+        callback: (Result<Ipn.Prefs>) -> Unit,
+    ) {
+      writes += prefsOut
+      callback(reply)
+    }
+  }
+
+  @Test
+  @OptIn(ExperimentalCoroutinesApi::class)
+  fun failureToSaveExitNodeIsReported() = runViewModelTest {
+    val source = PickerSource()
+    val vm = ExitNodePickerViewModel(source)
+    val observer =
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.choices.collect {} }
+    try {
+      assertEquals("no prefs", vm.toggleAllowLANAccess(true).exceptionOrNull()?.message)
+      assertTrue(source.writes.isEmpty())
+
+      source.prefs.value = Ipn.Prefs(ExitNodeAllowLANAccess = false)
+      source.netmap.value = map(exit.copy(StableID = "id", Name = "label"))
+      val available = vm.choices.first { it.loaded }.tailnetNodes.single()
+      val result = vm.setExitNode(available)
+      assertEquals("rejected", result.exceptionOrNull()?.message)
+      assertEquals("id", source.writes.single().ExitNodeID)
+      assertFalse(vm.choices.value.anyActive)
+
+      val lan = vm.toggleAllowLANAccess(true)
+      assertEquals("rejected", lan.exceptionOrNull()?.message)
+      assertEquals(2, source.writes.size)
+      assertEquals(true, source.writes.last().ExitNodeAllowLANAccessSet)
+      assertEquals(true, source.writes.last().ExitNodeAllowLANAccess)
+      assertEquals(false, source.prefs.value?.ExitNodeAllowLANAccess)
+    } finally {
+      vm.stopAndJoin(observer)
+    }
+  }
+
+  @Test
+  @OptIn(ExperimentalCoroutinesApi::class)
+  fun lanSwitchWritesAndChecksTheRequestedValueEvenIfPrefsHaveAlreadyChanged() = runViewModelTest {
+    val source = PickerSource(Ipn.Prefs(AdvertiseRoutes = routes))
     val vm = ExitNodePickerViewModel(source)
     try {
       assertTrue(vm.isRunningExitNode.value)
       for (allow in listOf(true, false)) {
         source.prefs.value = Ipn.Prefs(ExitNodeAllowLANAccess = allow)
         assertEquals("rejected", vm.toggleAllowLANAccess(allow).exceptionOrNull()?.message)
-        assertEquals(true, writes.last().ExitNodeAllowLANAccessSet)
-        assertEquals(allow, writes.last().ExitNodeAllowLANAccess)
+        assertEquals(true, source.writes.last().ExitNodeAllowLANAccessSet)
+        assertEquals(allow, source.writes.last().ExitNodeAllowLANAccess)
       }
-      assertEquals(2, writes.size)
+      assertEquals(2, source.writes.size)
       for (allow in listOf(true, false)) {
-        reply = Result.success(Ipn.Prefs(ExitNodeAllowLANAccess = !allow))
+        source.reply = Result.success(Ipn.Prefs(ExitNodeAllowLANAccess = !allow))
         assertTrue(vm.toggleAllowLANAccess(allow).isFailure)
-        reply = Result.success(Ipn.Prefs(ExitNodeAllowLANAccess = allow))
-        assertSame(reply.getOrThrow(), vm.toggleAllowLANAccess(allow).getOrThrow())
+        source.reply = Result.success(Ipn.Prefs(ExitNodeAllowLANAccess = allow))
+        assertSame(source.reply.getOrThrow(), vm.toggleAllowLANAccess(allow).getOrThrow())
       }
     } finally {
-      vm.viewModelScope.cancel()
-      Dispatchers.resetMain()
+      vm.stopAndJoin()
     }
   }
 

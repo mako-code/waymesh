@@ -6,8 +6,6 @@ package com.tailscale.ipn.ui.viewModel
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.dataSource.SettingsDataSource
-import com.tailscale.ipn.ui.dataSource.TailnetLockSetupDataSource
-import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.IpnState.NetworkLockStatus
 import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.Tailcfg
@@ -157,9 +155,8 @@ class SettingsViewModelTest {
     }
   }
 
-  private class FakeSettings : SettingsDataSource, TailnetLockSetupDataSource {
+  private class FakeSettings : SettingsDataSource {
     override val netmap = MutableStateFlow<Netmap.NetworkMap?>(null)
-    override val prefs = MutableStateFlow<Ipn.Prefs?>(null)
     override val isMDMConfiguredFlow = MutableStateFlow(false)
     var savedLogging = false
     val writes = mutableListOf<Boolean>()
@@ -178,9 +175,6 @@ class SettingsViewModelTest {
     ) {
       requests.addLast(callback)
     }
-
-    override fun loadStatus(scope: CoroutineScope, callback: (Result<NetworkLockStatus>) -> Unit) =
-        tailnetLockStatus(scope, callback)
 
     fun changeProfile(id: String) {
       netmap.value =

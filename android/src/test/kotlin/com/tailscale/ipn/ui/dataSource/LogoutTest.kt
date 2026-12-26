@@ -173,7 +173,7 @@ class LogoutTest {
   @Test
   fun failedSwitchPausesOnlyAConfirmedDestinationAndReportsPartialSuccess() = runTest {
     val failure = IllegalStateException("reset failed")
-    suspend fun attempt(current: String?, rejected: Boolean = false): Throwable? {
+    suspend fun attempt(confirmed: Boolean, rejected: Boolean = false): Throwable? {
       val steps = mutableListOf<String>()
       val result =
           switchAfterPause(
@@ -187,21 +187,20 @@ class LogoutTest {
               },
               destinationIsCurrent = {
                 steps.add("verify")
-                current == "two"
+                confirmed
               },
               reconnect = null,
               keepOff = { true },
           )
       val expected = listOf("pause", "switch", "verify")
-      assertEquals(if (current == "two") expected + "pause" else expected, steps)
+      assertEquals(if (confirmed) expected + "pause" else expected, steps)
       return result.exceptionOrNull()
     }
 
-    assertSame(failure, attempt("one"))
-    assertSame(failure, attempt(null))
-    val partial = attempt("two") as IncompleteProfileSwitch
+    assertSame(failure, attempt(confirmed = false))
+    val partial = attempt(confirmed = true) as IncompleteProfileSwitch
     assertSame(failure, partial.cause)
-    val rejected = attempt("two", rejected = true) as SwitchedProfileVpnFailure
+    val rejected = attempt(confirmed = true, rejected = true) as SwitchedProfileVpnFailure
     assertFalse(rejected.reconnect)
   }
 

@@ -25,13 +25,9 @@ import (
 	"tailscale.com/ipn"
 )
 
-// CallLocalAPI is the method for making localapi calls from Kotlin. It calls
-// the given endpoint on the local API using the given HTTP method and
-// optionally sending the given body. It returns a Response representing the
-// result of the call and an error if the call could not be completed or the
-// local API returned a status code in the 400 series or greater.
-// Note - Response includes a response body available from the Body method, it
-// is the caller's responsibility to close this.
+// CallLocalAPI sends a request to the local API and closes any request body.
+// HTTP errors are returned as responses. Callers must drain the response with
+// BodyBytes even when StatusCode indicates failure.
 func (app *App) CallLocalAPI(timeoutMillis int, method, endpoint string, body InputStream) (LocalAPIResponse, error) {
 	return app.callLocalAPI(timeoutMillis, method, endpoint, nil, adaptInputStream(body))
 }
@@ -87,8 +83,7 @@ func writePart(ctx context.Context, mw *multipart.Writer, part *FilePart) error 
 	}
 	header := make(textproto.MIMEHeader, 3)
 	header.Set("Content-Disposition",
-		fmt.Sprintf(`form-data; name="%s"; filename="%s"`,
-			escapeQuotes("file"), escapeQuotes(part.Filename)))
+		fmt.Sprintf(`form-data; name="file"; filename="%s"`, quoteEscaper.Replace(part.Filename)))
 	header.Set("Content-Type", contentType)
 	header.Set("Content-Length", strconv.FormatInt(part.ContentLength, 10))
 	p, err := mw.CreatePart(header)
@@ -207,8 +202,8 @@ func (app *App) callLocalAPI(timeoutMillis int, method, endpoint string, header 
 	}
 }
 
-// Response represents the result of processing an localAPI request.
-// On completion, the response body can be read out of the bodyWriter.
+// Response streams the local API handler's output through a pipe.
+// The writer closes when the handler returns.
 type Response struct {
 	headers              http.Header
 	status               int
@@ -222,8 +217,7 @@ func (r *Response) Header() http.Header {
 	return r.headers
 }
 
-// Write writes the data to the response body which an then be
-// read out as a json object.
+// Write blocks until the caller reads the data or the pipe fails.
 func (r *Response) Write(data []byte) (int, error) {
 	r.Flush()
 	if r.status == 0 {
@@ -260,7 +254,3 @@ func (r *Response) Flush() {
 
 // Below taken from Go stdlib
 var quoteEscaper = strings.NewReplacer("\\", "\\\\", `"`, "\\\"")
-
-func escapeQuotes(s string) string {
-	return quoteEscaper.Replace(s)
-}

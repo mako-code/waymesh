@@ -187,6 +187,7 @@ class RoutingProfilesTest {
           failingWrites = 1
           applyFailingWrite = true
           duringWrite = { account = "other" }
+          duringRead = { fail("Read the replacement account") }
         }
     assertEquals(R.string.tools_review, node.apply())
     node.assertOnlyInitialWrite()

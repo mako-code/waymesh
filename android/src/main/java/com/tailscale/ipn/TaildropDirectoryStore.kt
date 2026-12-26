@@ -7,6 +7,7 @@ import android.content.ContentResolver
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import com.tailscale.ipn.util.ShareFileHelper
@@ -67,17 +68,10 @@ object TaildropDirectoryStore {
   }
 
   @Throws(IOException::class, GeneralSecurityException::class)
-  fun loadSavedDir(): Uri? {
-    val prefs = App.get().getEncryptedPrefs()
-    val uriString = prefs.getString(PREF_KEY_SAF_URI, null) ?: return null
-
-    return try {
-      uriString.toUri()
-    } catch (e: Exception) {
-      // Malformed URI in prefs ‑‑ log and wipe the bad value
-      TSLog.w("MainActivity", "Clearing invalid saved folder URI")
-      prefs.edit { remove(PREF_KEY_SAF_URI) }
-      null
+  fun loadSavedDir(prefs: SharedPreferences = App.get().getEncryptedPrefs()): Uri? {
+    val uri = prefs.getString(PREF_KEY_SAF_URI, null)?.toUri() ?: return null
+    return uri.takeIf {
+      it.scheme == "content" && !it.authority.isNullOrBlank() && DocumentsContract.isTreeUri(it)
     }
   }
 }

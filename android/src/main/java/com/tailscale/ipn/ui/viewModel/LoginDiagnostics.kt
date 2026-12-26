@@ -7,7 +7,10 @@ import android.net.ConnectivityManager
 import com.tailscale.ipn.App
 import com.tailscale.ipn.awaitSingleCallback
 import com.tailscale.ipn.ui.localapi.Client
+import com.tailscale.ipn.ui.model.CONTROL_HOST
 import com.tailscale.ipn.ui.model.Ipn
+import com.tailscale.ipn.ui.model.LOGIN_HOST
+import com.tailscale.ipn.ui.model.isTailscaleControl
 import com.tailscale.ipn.ui.notifier.Notifier
 import java.net.InetAddress
 import java.net.UnknownHostException
@@ -15,18 +18,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal const val CONTROL_HOST = "controlplane.tailscale.com"
-internal const val LOGIN_HOST = "login.tailscale.com"
-
 // Do not send queries to public Tailscale hosts for a custom control server.
 // Only report what Android can observe. An empty answer doesn't identify a DNS provider.
 internal fun loginDnsIssue(
     control: String,
     resolve: (String) -> Array<InetAddress>,
 ): LoginStatus? {
-  val server = control.trimEnd('/')
-  if (server.isNotEmpty() && server != "https://$CONTROL_HOST" && server != "https://$LOGIN_HOST")
-      return null
+  if (!isTailscaleControl(control)) return null
   for (host in listOf(CONTROL_HOST, LOGIN_HOST)) {
     val usable =
         try {

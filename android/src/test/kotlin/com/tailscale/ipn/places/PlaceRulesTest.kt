@@ -13,6 +13,19 @@ class PlaceRulesTest {
   private val office = home.copy(id = "office", name = "Office", arrival = PlaceAction.CONNECT)
 
   @Test
+  fun placeActionsOnlyRunAtNewCrossings() {
+    val rules = listOf(home)
+    val ids = setOf(home.id)
+    assertEquals(PlaceAction.CONNECT, rules.crossing(ids, false)?.action)
+    assertEquals(PlaceAction.DISCONNECT, rules.crossing(ids, true)?.action)
+    val paused = listOf(home.copy(enabled = false))
+    for (entered in listOf(true, false)) {
+      assertNull(listOf(home.copy(inside = entered)).crossing(ids, entered))
+      assertNull(paused.crossing(ids, entered))
+    }
+  }
+
+  @Test
   fun duplicateFirstIdDoesNotHideAnotherTransition() {
     val rules = listOf(home.copy(inside = true), office)
     val ids = setOf(home.id, office.id)
@@ -44,6 +57,7 @@ class PlaceRulesTest {
     val rules = listOf(home.copy(arrival = PlaceAction.KEEP, inside = false))
     val arrival = rules.crossing(setOf(home.id), true)!!
     assertEquals(PlaceAction.KEEP, arrival.action)
+    assertEquals(rules.single().copy(inside = true), arrival.rules.single())
     assertEquals(PlaceAction.CONNECT, arrival.rules.crossing(setOf(home.id), false)?.action)
   }
 

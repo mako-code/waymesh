@@ -59,13 +59,6 @@ internal data class Place(
     val enabled: Boolean = true,
     val inside: Boolean? = null,
 ) {
-  fun actionFor(entered: Boolean): PlaceAction =
-      when {
-        !enabled || inside == entered -> PlaceAction.KEEP
-        entered -> arrival
-        else -> departure
-      }
-
   fun overlaps(other: Place) =
       metresBetween(lat, lon, other.lat, other.lon) <= radius + other.radius
 }
@@ -102,7 +95,7 @@ internal fun List<Place>.crossing(ids: Set<String>, entered: Boolean): Crossing?
   val updated = map { rule ->
     if (!rule.enabled || rule.id !in ids || rule.inside == entered) return@map rule
     changed = true
-    val next = rule.actionFor(entered)
+    val next = if (entered) rule.arrival else rule.departure
     if (action == PlaceAction.KEEP || next == PlaceAction.CONNECT) action = next
     rule.copy(inside = entered)
   }
@@ -121,11 +114,12 @@ internal fun Context.hasPreciseLocation() =
     checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
 
-internal fun Context.hasPlacePermissions() =
-    hasPreciseLocation() &&
-        (Build.VERSION.SDK_INT < 29 ||
-            checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
-                PackageManager.PERMISSION_GRANTED)
+internal fun Context.hasBackgroundLocation() =
+    Build.VERSION.SDK_INT < 29 ||
+        checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+internal fun Context.hasPlacePermissions() = hasPreciseLocation() && hasBackgroundLocation()
 
 // Only the centre, rule and most recent side of the boundary are retained.
 // No samples, location history, analytics or periodic background jobs.
@@ -345,9 +339,9 @@ internal class Places(private val context: Context) {
   companion object {
     const val EVENT = "app.waymesh.android.PLACE_EVENT"
 
-    // Play services drops fences on force stop, on a data clear and while location
-    // is off (GEOFENCE_NOT_AVAILABLE). None of these reach a manifest receiver, so
-    // re-register when the process starts and when location returns while it runs.
+    // Play services can drop fences after a force stop or when location is off
+    // (GEOFENCE_NOT_AVAILABLE). Restore them when the backend starts and retry
+    // failed registrations when location returns.
     // Rule edits happen on the main thread.
     fun monitor(context: Context) {
       val app = context.applicationContext

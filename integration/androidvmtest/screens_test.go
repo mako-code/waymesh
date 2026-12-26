@@ -20,8 +20,31 @@ func isVPNConsentOK(n uiNode) bool {
 	return n.Package == vpnDialogsPackage && n.ResourceID == "android:id/button1"
 }
 
-func isCheckedSwitch(n uiNode) bool {
-	return n.Checkable && n.Checked
+func checkedSwitch(label func(uiNode) bool) func(uiNode) bool {
+	return func(n uiNode) bool { return n.Checkable && n.Checked && n.holds(label) }
+}
+
+func TestCheckedSwitch(t *testing.T) {
+	// A selected peer on the globe also appears as a checked node.
+	peer := uiNode{Checkable: true, Checked: true, Text: "peer"}
+	for _, tt := range []struct {
+		label uiNode
+		match func(uiNode) bool
+	}{
+		{uiNode{Desc: "Connection"}, withDesc("Connection")},
+		{uiNode{Text: "Use Tailscale DNS"}, withText("Use Tailscale DNS")},
+	} {
+		match := checkedSwitch(tt.match)
+		row := uiNode{Checkable: true, Children: []uiNode{tt.label}}
+		screen := uiScreen{nodes: []uiNode{peer, row}}
+		if screen.has(match) {
+			t.Errorf("selected peer masked an unchecked switch for %+v", tt.label)
+		}
+		screen.nodes[1].Checked = true
+		if got, ok := screen.find(match); !ok || !got.holds(tt.match) {
+			t.Errorf("did not find the checked switch for %+v", tt.label)
+		}
+	}
 }
 
 func requireNoDebugPolicies(t *testing.T, apk string) {
@@ -102,11 +125,12 @@ func waitForAppNode(t *testing.T, e *androidEnv, what string, match func(uiNode)
 func waitForConnected(t *testing.T, e *androidEnv) {
 	t.Helper()
 	connected := appString(t, strConnected)
+	vpn := checkedSwitch(withDesc(appString(t, strConnection)))
 	pollUI(t, e.adb, "the VPN switch on with the Connected status", func(s uiScreen) bool {
 		if s.pkg() != androidPackage {
 			dismissForeignApp(t, e, s.pkg())
 			return false
 		}
-		return s.has(withText(connected)) && s.has(isCheckedSwitch)
+		return s.has(withText(connected)) && s.has(vpn)
 	})
 }

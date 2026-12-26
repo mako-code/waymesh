@@ -36,13 +36,7 @@ func fourViaSix(t *testing.T, e *androidEnv, sp *tsnet.Server) {
 	addr, want := e.advertiseVia(t, sp)
 	openSubnetRouting(t, e)
 	useSubnets := appString(t, strUseTailscaleSubnets)
-	pollUI(t, e.adb, "the Use Tailscale subnets switch on", func(s uiScreen) bool {
-		if s.pkg() != androidPackage {
-			dismissForeignApp(t, e, s.pkg())
-			return false
-		}
-		return s.has(withText(useSubnets)) && s.has(isCheckedSwitch)
-	})
+	waitForAppNode(t, e, "the Use Tailscale subnets switch on", checkedSwitch(withText(useSubnets)))
 	e.waitForProbeBody(t, "http://["+addr.String()+"]/", want)
 }
 

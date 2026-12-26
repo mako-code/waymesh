@@ -23,7 +23,7 @@ import (
 )
 
 func taildropSend(t *testing.T, e *androidEnv) {
-	name, content := taildropFile(t, "send", 4<<10)
+	name, content := taildropFile("send", 4<<10)
 	// These characters have a meaning in the URLs the name travels in.
 	name = "50% off #1 " + name
 	shareFromProbe(t, e, name, content, 1)
@@ -35,7 +35,7 @@ func taildropSend(t *testing.T, e *androidEnv) {
 // opened. Android then drops the access that came with the share.
 func taildropSendAndLeave(t *testing.T, e *androidEnv) {
 	const copies = 3
-	name, content := taildropFile(t, "slow", 4<<10)
+	name, content := taildropFile("slow", 4<<10)
 	pending := "files/0-" + name + ".pending"
 	t.Cleanup(func() { e.adb.runAllowError(t, "shell", "run-as", probePackage, "rm", "-f", pending) })
 	shareFromProbe(t, e, name, content, copies)
@@ -61,12 +61,10 @@ func taildropSendAndLeave(t *testing.T, e *androidEnv) {
 	e.adb.shell(t, "run-as", probePackage, "rm", pending)
 	for i := range copies {
 		file := fmt.Sprintf("%d-%s", i, name)
-		deadline := time.Now().Add(30 * time.Second)
-		for !e.peerHasFile(t, file) {
+		for deadline := time.Now().Add(30 * time.Second); !e.peerHasFile(t, file); time.Sleep(time.Second) {
 			if time.Now().After(deadline) {
 				t.Fatalf("the tsnet peer never received %q after the share screen closed", file)
 			}
-			time.Sleep(time.Second)
 		}
 		e.checkPeerFile(t, file, []byte(content))
 	}
@@ -76,7 +74,7 @@ func taildropReceive(t *testing.T, e *androidEnv) {
 	showMainScreen(t, e)
 	waitForConnected(t, e)
 	e.adb.shell(t, "pm", "grant", androidPackage, "android.permission.POST_NOTIFICATIONS")
-	name, content := taildropFile(t, "receive", 32<<10)
+	name, content := taildropFile("receive", 32<<10)
 	sent := e.peerSendsFile(t, name, []byte(content))
 	pickTaildropFolder(t, e)
 	if err := <-sent; err != nil {
@@ -307,12 +305,9 @@ func (e *androidEnv) peerSendsFile(t *testing.T, name string, data []byte) <-cha
 	return done
 }
 
-func taildropFile(t *testing.T, kind string, n int) (name, content string) {
-	t.Helper()
+func taildropFile(kind string, n int) (name, content string) {
 	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		t.Fatal(err)
-	}
+	rand.Read(b)
 	return fmt.Sprintf("taildrop-%s-%d.bin", kind, time.Now().UnixNano()), hex.EncodeToString(b)
 }
 

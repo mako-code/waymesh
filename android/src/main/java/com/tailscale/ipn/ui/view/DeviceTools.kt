@@ -134,8 +134,8 @@ internal fun DeviceBookmarks(node: Tailcfg.Node) {
   }
 }
 
-// Skip transport-only updates and sort off the main thread. Starting from the
-// current map keeps the chips and names in place when a page opens.
+// Sort the current map synchronously so chips and names appear on the first frame.
+// The flow skips transport-only updates and sorts on Dispatchers.Default.
 @Composable
 private fun rememberExitNodes(): State<List<Tailcfg.Node>> {
   val updates = remember {

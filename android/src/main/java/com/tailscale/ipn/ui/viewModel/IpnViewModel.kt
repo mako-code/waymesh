@@ -38,10 +38,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 
-/**
- * Base model for most models in this application. Provides common facilities for watching IPN
- * notifications, managing login/logout, updating preferences, etc.
- */
 open class IpnViewModel(
     protected val loginActionsDataSource: LoginActionsDataSource = LoginActionsDataSourceImpl(),
     private val runExitNodeDataSource: RunExitNodeDataSource = RunExitNodeDataSourceImpl(),
@@ -153,50 +149,14 @@ open class IpnViewModel(
             exitStatus.value?.state ?: NodeState.NONE,
         )
   }
-  val exitNodeName: StateFlow<String?> by lazy {
-    exitStatus
-        .map { it?.name }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(500), exitStatus.value?.name)
-  }
 
   init {
     TSLog.d(TAG, "Created")
   }
 
-  // VPN Control
   fun startVPN() = UninitializedApp.get().startVPN()
 
   fun stopVPN() = UninitializedApp.get().stopVPN()
-
-  // Login/Logout
-
-  /**
-   * Order of operations:
-   * 1. editPrefs() with maskedPrefs (to allow ControlURL override), LoggedOut=false if AuthKey !=
-   *    null
-   * 2. start() starts the LocalBackend state machine with WantRunning=true. to avoid a race: if
-   *    editPrefs() set WantRunning=true, the backend would fire a cc.Login(LoginDefault) on the
-   *    existing control client immediately. start() then tears down this client and creates a new
-   *    one
-   * 3. startLoginInteractive() is currently required for both interactive and non-interactive
-   *    (using auth key) login
-   *
-   * Any failure short‑circuits the chain and invokes completionHandler once.
-   */
-  fun login(
-      maskedPrefs: Ipn.MaskedPrefs? = null,
-      authKey: String? = null,
-      completionHandler: (Result<Unit>) -> Unit = {},
-  ) {
-    loginActionsDataSource.login(
-        scope = viewModelScope,
-        maskedPrefs = maskedPrefs,
-        authKey = authKey,
-        completionHandler = completionHandler,
-    )
-  }
-
-  // Exit Node Manipulation
 
   fun toggleExitNode() {
     val current = prefs.value ?: return

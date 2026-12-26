@@ -20,6 +20,7 @@ import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asFlow
@@ -236,25 +237,32 @@ class DeviceListUpdatesTest {
         object : LifecycleOwner {
           override val lifecycle = LifecycleRegistry.createUnsafe(this)
         }
-    val lifecycle = owner.lifecycle
     Dispatchers.setMain(dispatcher)
     try {
       var refreshes = 0
-      launch(dispatcher) { lifecycle.refreshPeerTimes { refreshes++ } }
-      lifecycle.currentState = Lifecycle.State.RESUMED
+      launch(dispatcher) { owner.lifecycle.refreshPeerTimes { refreshes++ } }
+      owner.lifecycle.currentState = Lifecycle.State.RESUMED
       assertEquals(1, refreshes)
       advanceTimeBy(60_000)
       runCurrent()
       assertEquals(2, refreshes)
-      lifecycle.currentState = Lifecycle.State.STARTED
+      owner.lifecycle.currentState = Lifecycle.State.STARTED
       advanceTimeBy(120_000)
       runCurrent()
       assertEquals(2, refreshes)
-      lifecycle.currentState = Lifecycle.State.RESUMED
+      owner.lifecycle.currentState = Lifecycle.State.RESUMED
       assertEquals(3, refreshes)
     } finally {
-      lifecycle.currentState = Lifecycle.State.DESTROYED
-      Dispatchers.resetMain()
+      try {
+        if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED)) {
+          owner.lifecycle.currentState = Lifecycle.State.DESTROYED
+        } else {
+          // An initialized lifecycle can't be destroyed. Stop its observer before resetting Main.
+          coroutineContext.cancelChildren()
+        }
+      } finally {
+        Dispatchers.resetMain()
+      }
     }
   }
 

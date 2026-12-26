@@ -3,8 +3,6 @@
 
 package com.tailscale.ipn.ui.util
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,9 +19,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -51,14 +46,9 @@ object Lists {
       style: TextStyle = MaterialTheme.typography.titleMedium,
       fontWeight: FontWeight? = null,
       focusable: Boolean = false,
-      backgroundColor: Color = Color.Transparent,
-      fontColor: Color? = null,
       leadingIcon: (@Composable () -> Unit)? = null,
   ) {
-    Box(
-        modifier =
-            Modifier.fillMaxWidth().background(color = backgroundColor, shape = RectangleShape),
-    ) {
+    Box(modifier = Modifier.fillMaxWidth()) {
       Row(
           modifier =
               Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding)
@@ -67,12 +57,7 @@ object Lists {
           horizontalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         leadingIcon?.invoke()
-        Text(
-            text = title,
-            style = style,
-            fontWeight = fontWeight,
-            color = fontColor ?: Color.Unspecified,
-        )
+        Text(text = title, style = style, fontWeight = fontWeight)
       }
     }
   }
@@ -90,20 +75,12 @@ object Lists {
   }
 
   @Composable
-  fun InfoItem(text: CharSequence, onClick: (() -> Unit)? = null) {
+  fun InfoItem(text: String) {
     val style =
         MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
     ListItem(
         headlineContent = {
-          Box(modifier = Modifier.padding(vertical = 4.dp)) {
-            onClick?.let {
-              Text(
-                  text = text as AnnotatedString,
-                  style = style,
-                  modifier = Modifier.clickable { onClick() },
-              )
-            } ?: run { Text(text as String, style = style) }
-          }
+          Box(modifier = Modifier.padding(vertical = 4.dp)) { Text(text, style = style) }
         },
     )
   }
@@ -119,12 +96,9 @@ object Lists {
 }
 
 /** Similar to items() but includes a horizontal divider between items. */
-
-/** Similar to items() but includes a horizontal divider between items. */
 inline fun <T> LazyListScope.itemsWithDividers(
     items: List<T>,
     noinline key: ((item: T) -> Any)? = null,
-    forceLeading: Boolean = false,
     crossinline contentType: (item: T) -> Any? = { _ -> null },
     crossinline itemContent: @Composable LazyItemScope.(item: T) -> Unit,
 ) =
@@ -133,16 +107,6 @@ inline fun <T> LazyListScope.itemsWithDividers(
         key = if (key != null) { index: Int -> key(items[index]) } else null,
         contentType = { index -> contentType(items[index]) },
     ) {
-      if (forceLeading && it == 0 || it > 0 && it < items.size) {
-        Lists.ItemDivider()
-      }
+      if (it > 0) Lists.ItemDivider()
       itemContent(items[it])
     }
-
-inline fun <T> LazyListScope.itemsWithDividers(
-    items: Array<T>,
-    noinline key: ((item: T) -> Any)? = null,
-    forceLeading: Boolean = false,
-    crossinline contentType: (item: T) -> Any? = { _ -> null },
-    crossinline itemContent: @Composable LazyItemScope.(item: T) -> Unit,
-) = itemsWithDividers(items.toList(), key, forceLeading, contentType, itemContent)

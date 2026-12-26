@@ -55,8 +55,7 @@ func TestEmulatorTarget(t *testing.T) {
 }
 
 // Run the real suite's setup in a subprocess so both Fatal and an accidental
-// Skip are observable. Neither a mismatched package nor a missing tool should
-// reach any device command.
+// Skip are observable. Only the matching APK may reach the emulator checks.
 func TestExplicitAndroidRunRejectsInvalidSetup(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("requires a POSIX shell")
@@ -68,30 +67,45 @@ func TestExplicitAndroidRunRejectsInvalidSetup(t *testing.T) {
 	if err := os.MkdirAll(tools, 0700); err != nil {
 		t.Fatal(err)
 	}
+	const device = `printf '%s\n' "$*" >> "$ANDROID_HOME/adb.log"
+case "$*" in
+    "-s emulator-5554 wait-for-device") ;;
+    "-s emulator-5554 shell getprop ro.boot.qemu"|"-s emulator-5554 shell getprop ro.kernel.qemu") echo 0 ;;
+    *) exit 1 ;;
+esac`
 	for path, script := range map[string]string{
-		filepath.Join(tools, "aapt2"): "echo " + releasePackage,
-		filepath.Join(root, "adb"):    `echo called > "$ANDROID_HOME/adb.log"; exit 1`,
+		filepath.Join(tools, "aapt2"): `cat "$3"`, // The test APK contains just its package name.
+		filepath.Join(root, "adb"):    device,
 	} {
 		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	apk := filepath.Join(root, "app.apk")
-	if err := os.WriteFile(apk, []byte("test APK"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct{ adb, want string }{
-		{"missing-adb", "adb not found"},
-		{"adb", "does not match"},
-	} {
+	run := func(adb, pkg, want string) {
+		t.Helper()
+		if err := os.WriteFile(apk, []byte(pkg), 0600); err != nil {
+			t.Fatal(err)
+		}
 		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAndroidAuthKeyLogin$",
-			"-android.apk="+apk, "-android.serial=emulator-5554", "-android.adb="+filepath.Join(root, tc.adb))
-		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), tc.want) {
-			t.Fatalf("%s: expected failure containing %q, got %v\n%s", tc.adb, tc.want, err, out)
+			"-android.apk="+apk, "-android.serial=emulator-5554", "-android.adb="+filepath.Join(root, adb))
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), want) {
+			t.Fatalf("%s (%s): expected failure containing %q, got %v\n%s", adb, pkg, want, err, out)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(root, "adb.log")); !os.IsNotExist(err) {
+	run("missing-adb", releasePackage, "adb not found")
+	run("adb", releasePackage, "does not match")
+	log := filepath.Join(root, "adb.log")
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
 		t.Fatalf("adb ran before setup was validated or log check failed: %v", err)
+	}
+	run("adb", debugPackage, `refusing to install or clear apps on "emulator-5554": not an emulator`)
+	const checks = `-s emulator-5554 wait-for-device
+-s emulator-5554 shell getprop ro.boot.qemu
+-s emulator-5554 shell getprop ro.kernel.qemu
+`
+	if got, err := os.ReadFile(log); err != nil || string(got) != checks {
+		t.Fatalf("expected only emulator checks, got %q (err=%v)", got, err)
 	}
 }
 

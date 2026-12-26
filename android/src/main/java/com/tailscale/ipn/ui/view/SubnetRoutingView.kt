@@ -38,8 +38,6 @@ import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.util.LoadingIndicator
 import com.tailscale.ipn.ui.viewModel.SubnetRoutingViewModel
 import com.tailscale.ipn.ui.viewModel.SubnetRoutingViewModelFactory
-import kotlin.Boolean
-import kotlin.String
 
 @Composable
 fun SubnetRoutingView(

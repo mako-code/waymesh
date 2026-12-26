@@ -4,16 +4,13 @@
 package ranges_calc
 
 import (
-	"fmt"
 	"net/netip"
 	"slices"
 	"testing"
 )
 
 func TestCalculate_NoDisallowed(t *testing.T) {
-	allowed := []netip.Prefix{}
-	p, _ := netip.ParsePrefix("10.0.0.0/8")
-	allowed = append(allowed, p)
+	allowed := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
 
 	v4, v6, err := Calculate(allowed, nil)
 	if err != nil {
@@ -28,21 +25,15 @@ func TestCalculate_NoDisallowed(t *testing.T) {
 }
 
 func TestCalculate_LoopbackIgnored(t *testing.T) {
-	allowed := []netip.Prefix{}
-	a, _ := netip.ParsePrefix("127.0.0.0/8")
-	allowed = append(allowed, a)
-
-	// disallowed contains a loopback address which should be ignored.
-	d := []netip.Prefix{}
-	lp, _ := netip.ParsePrefix("127.0.0.1/32")
-	d = append(d, lp)
+	allowed := []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
+	disallowed := []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
 
 	v4a, v6a, err := Calculate(allowed, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	v4b, v6b, err := Calculate(allowed, d)
+	v4b, v6b, err := Calculate(allowed, disallowed)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -54,19 +45,11 @@ func TestCalculate_LoopbackIgnored(t *testing.T) {
 }
 
 func TestCalculate_CapExceeded(t *testing.T) {
-	// Create more than maxCalculatedRoutes separate /32 prefixes.
-	want := maxCalculatedRoutes + 1
-	allowed := make([]netip.Prefix, 0, want)
-	for i := 0; i < want; i++ {
-		// Generate addresses 10.X.Y.1 where X = i/256, Y = i%256
-		x := (i / 256) % 256
-		y := i % 256
-		s := fmt.Sprintf("10.%d.%d.1/32", x, y)
-		p, err := netip.ParsePrefix(s)
-		if err != nil {
-			t.Fatalf("parse prefix %q: %v", s, err)
-		}
-		allowed = append(allowed, p)
+	// Use one /32 per /24 so the ranges cannot merge.
+	allowed := make([]netip.Prefix, maxCalculatedRoutes+1)
+	for i := range allowed {
+		addr := netip.AddrFrom4([4]byte{10, byte(i / 256), byte(i), 1})
+		allowed[i] = netip.PrefixFrom(addr, 32)
 	}
 
 	_, _, err := Calculate(allowed, nil)

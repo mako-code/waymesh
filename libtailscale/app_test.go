@@ -207,8 +207,9 @@ func TestLocalAPIMultipartClosesParts(t *testing.T) {
 				app.finishStartup(nil)
 				res, err := app.CallLocalAPIMultipart(1000, "POST", "/upload", parts)
 				if tc.timeout {
-					if err == nil {
-						t.Error("upload did not time out")
+					const wantErr = "timeout for /upload"
+					if res != nil || err == nil || err.Error() != wantErr {
+						t.Errorf("upload = (%T, %v), want (nil, %s)", res, err, wantErr)
 					}
 				} else if err != nil || res.StatusCode() != http.StatusBadRequest {
 					t.Errorf("want rejected request, got %v, %v", res, err)

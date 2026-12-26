@@ -7,7 +7,7 @@
 set -eu
 seconds=${1:-60}
 case "$seconds" in
-    ''|*[!0-9]*) echo "Usage: $0 [positive seconds]" >&2; exit 2 ;;
+    *[!0-9]*) echo "Usage: $0 [positive seconds]" >&2; exit 2 ;;
 esac
 if [ "$seconds" -lt 1 ]; then
     echo "Expected a positive interval in seconds" >&2

@@ -24,6 +24,7 @@ const (
 	strAuthKeyMenu              = "auth_key_menu"
 	strChooseExitNode           = "choose_exit_node"
 	strConnected                = "connected"
+	strConnection               = "wm_connection"
 	strSetupConsent             = "setup_permission"
 	strSetupOther               = "setup_other"
 	strSetupDone                = "setup_done"
@@ -68,6 +69,7 @@ var smokeStrings = []string{
 	strAuthKeyMenu,
 	strChooseExitNode,
 	strConnected,
+	strConnection,
 	strSetupConsent, strSetupOther, strSetupDone, strLiveStatus,
 	strCustomControlDesc,
 	strCustomControlMenu,

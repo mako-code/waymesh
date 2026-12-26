@@ -4,6 +4,7 @@
 package com.tailscale.ipn.ui.viewModel
 
 import com.tailscale.ipn.ui.model.IpnState
+import com.tailscale.ipn.ui.util.ConnectionMode
 import com.tailscale.ipn.ui.util.LoadingIndicator
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
@@ -45,10 +46,12 @@ class PolishTest {
   @Test
   fun routeComesFromTheIndividualResponse() {
     val ping = IpnState.PingResult("192.0.2.1", "", 0.05)
-    assertEquals("Direct", ping.copy(Endpoint = "192.0.2.2:1").route().contentKey())
-    assertEquals("PeerRelay", ping.copy(PeerRelay = "relay").route().contentKey())
-    assertEquals("Derp(FRA)", ping.copy(DERPRegionCode = "fra").route().contentKey())
-    assertEquals("NotConnected", ping.route().contentKey())
+    assertTrue(ping.copy(Endpoint = "192.0.2.2:1").route() is ConnectionMode.Direct)
+    assertTrue(ping.copy(PeerRelay = "relay").route() is ConnectionMode.PeerRelay)
+    val derp = ping.copy(DERPRegionCode = "fra").route()
+    assertTrue(derp is ConnectionMode.Derp)
+    assertEquals("FRA", (derp as ConnectionMode.Derp).relayName)
+    assertTrue(ping.route() is ConnectionMode.NotConnected)
   }
 
   @Test

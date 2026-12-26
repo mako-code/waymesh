@@ -74,11 +74,9 @@ func start(dataDir string, hwAttestationPref bool, appCtx AppContext) Applicatio
 }
 
 type backend struct {
-	engine     wgengine.Engine
 	backend    *ipnlocal.LocalBackend
 	sys        *tsd.System
 	devices    *multiTUN
-	settings   settingsFunc
 	lastCfg    *router.Config
 	lastDNSCfg *dns.OSConfig
 	netMon     *netmon.Monitor
@@ -153,13 +151,12 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 	if err != nil {
 		return err
 	}
-	a.logIDPublicAtomic.Store(&b.logIDPublic)
 
 	hc := localapi.HandlerConfig{
 		Actor:    ipnauth.Self,
 		Backend:  b.backend,
 		Logf:     log.Printf,
-		LogID:    *a.logIDPublicAtomic.Load(),
+		LogID:    b.logIDPublic,
 		EventBus: b.bus,
 	}
 	h := localapi.NewHandler(hc)
@@ -258,7 +255,6 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 			}
 		case s := <-onVPNRequested:
 			if vpnService.service != nil && vpnService.service.ID() == s.ID() {
-				// Still the same VPN instance, do nothing
 				break
 			}
 			netns.SetAndroidProtectFunc(func(fd int) error {
@@ -361,10 +357,9 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 
 	logf := logger.Logf(log.Printf)
 	b := &backend{
-		devices:  newTUNDevices(),
-		settings: settings,
-		appCtx:   appCtx,
-		bus:      sys.Bus.Get(),
+		devices: newTUNDevices(),
+		appCtx:  appCtx,
+		bus:     sys.Bus.Get(),
 	}
 
 	var logID logid.PrivateID
@@ -372,7 +367,6 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 	storedLogID, err := store.read(logPrefKey)
 	// In all failure cases we ignore any errors and continue with the dead value above.
 	if err != nil || storedLogID == nil {
-		// Read failed or there was no previous log id.
 		newLogID, err := logid.NewPrivateID()
 		if err == nil {
 			logID = newLogID
@@ -399,7 +393,7 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 		}
 	}()
 	vf := &VPNFacade{
-		SetBoth:           b.setCfg,
+		SetBoth:           settings,
 		GetBaseConfigFunc: b.getDNSBaseConfig,
 	}
 	b.vpnFacade = vf
@@ -431,9 +425,7 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 	ns.ProcessLocalIPs = false // let Android kernel handle it; VpnBuilder sets this up
 	ns.ProcessSubnets = true   // for Android-being-an-exit-node support
 	sys.NetstackRouter.Set(true)
-	if w, ok := sys.Tun.GetOK(); ok {
-		w.Start()
-	}
+	sys.Tun.Get().Start()
 	lb, err := ipnlocal.NewLocalBackend(logf, logID.Public(), sys, 0)
 	if err != nil {
 		return nil, a.failStartup("runBackend: NewLocalBackend", err, closeNetstack, engine.Close)
@@ -444,11 +436,8 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 	if err := ns.Start(lb); err != nil {
 		return nil, a.failStartup("startNetstack", err, closeNetstack, lb.Shutdown)
 	}
-	if b.logger != nil {
-		lb.SetLogUploader(b.logger)
-		lb.SetLogFlusher(b.logger.StartFlush)
-	}
-	b.engine = engine
+	lb.SetLogUploader(b.logger)
+	lb.SetLogFlusher(b.logger.StartFlush)
 	b.backend = lb
 	b.sys = sys
 	if hardwareAttestation {

@@ -4,7 +4,6 @@
 package com.tailscale.ipn.ui.view
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -47,9 +46,6 @@ import com.tailscale.ipn.ui.viewModel.ExitNodePickerNav
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModel
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModelFactory
 import com.tailscale.ipn.ui.viewModel.selected
-import kotlin.String
-import kotlin.collections.component1
-import kotlin.collections.component2
 import kotlinx.coroutines.launch
 
 @Composable
@@ -120,31 +116,29 @@ private fun MullvadItem(
     count: Int,
     selected: Boolean,
 ) {
-  Box {
-    ListItem(
-        modifier = Modifier.clickable { onNavigateToMullvad() },
-        headlineContent = {
-          Text(
-              stringResource(R.string.mullvad_exit_nodes),
-              style = MaterialTheme.typography.bodyMedium,
+  ListItem(
+      modifier = Modifier.clickable { onNavigateToMullvad() },
+      headlineContent = {
+        Text(
+            stringResource(R.string.mullvad_exit_nodes),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+      },
+      supportingContent = {
+        Text(
+            pluralStringResource(R.plurals.wm_countries, count, count),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+      },
+      trailingContent = {
+        if (selected) {
+          Icon(
+              Icons.Outlined.Check,
+              contentDescription = stringResource(R.string.selected_exit_node),
           )
-        },
-        supportingContent = {
-          Text(
-              pluralStringResource(R.plurals.wm_countries, count, count),
-              style = MaterialTheme.typography.bodyMedium,
-          )
-        },
-        trailingContent = {
-          if (selected) {
-            Icon(
-                Icons.Outlined.Check,
-                contentDescription = stringResource(R.string.selected_exit_node),
-            )
-          }
-        },
-    )
-  }
+        }
+      },
+  )
 }
 
 // Traffic stays blocked until another node or None is chosen, so keep the selection visible.
@@ -187,23 +181,21 @@ private fun UnavailableExitItem(waiting: Boolean, managed: Boolean, organization
 
 @Composable
 private fun MullvadInfoItem(onNavigateToMullvadInfo: () -> Unit) {
-  Box {
-    ListItem(
-        modifier = Modifier.clickable { onNavigateToMullvadInfo() },
-        headlineContent = {
-          Text(
-              stringResource(R.string.mullvad_exit_nodes),
-              style = MaterialTheme.typography.bodyMedium,
-          )
-        },
-        supportingContent = {
-          Text(
-              stringResource(R.string.enable_in_the_admin_console),
-              style = MaterialTheme.typography.bodyMedium,
-          )
-        },
-    )
-  }
+  ListItem(
+      modifier = Modifier.clickable { onNavigateToMullvadInfo() },
+      headlineContent = {
+        Text(
+            stringResource(R.string.mullvad_exit_nodes),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+      },
+      supportingContent = {
+        Text(
+            stringResource(R.string.enable_in_the_admin_console),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+      },
+  )
 }
 
 @Composable
@@ -212,31 +204,29 @@ private fun RunAsExitNodeItem(
     isRunningExitNode: Boolean,
     anyActive: Boolean,
 ) {
-  Box {
-    ListItem(
-        modifier =
-            Modifier.clickable(
-                enabled = !anyActive,
-                onClick = onNavigateToRunAsExitNode,
-            ),
-        colors =
-            if (!anyActive) MaterialTheme.colorScheme.listItem
-            else MaterialTheme.colorScheme.disabledListItem,
-        headlineContent = {
-          Text(
-              stringResource(id = R.string.run_as_exit_node),
-              style = MaterialTheme.typography.bodyMedium,
-          )
-        },
-        supportingContent = {
-          if (isRunningExitNode) {
-            Text(stringResource(R.string.enabled))
-          } else {
-            Text(stringResource(R.string.disabled))
-          }
-        },
-    )
-  }
+  ListItem(
+      modifier =
+          Modifier.clickable(
+              enabled = !anyActive,
+              onClick = onNavigateToRunAsExitNode,
+          ),
+      colors =
+          if (!anyActive) MaterialTheme.colorScheme.listItem
+          else MaterialTheme.colorScheme.disabledListItem,
+      headlineContent = {
+        Text(
+            stringResource(id = R.string.run_as_exit_node),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+      },
+      supportingContent = {
+        if (isRunningExitNode) {
+          Text(stringResource(R.string.enabled))
+        } else {
+          Text(stringResource(R.string.disabled))
+        }
+      },
+  )
 }
 
 private data class ExitNodePickerUIState(
@@ -398,9 +388,7 @@ private fun ExitNodePickerScreen(
   }
 }
 
-@Preview(showSystemUi = true)
-@Composable
-private fun ExitNodePickerPreview() {
+internal fun previewExitNodes(): Pair<ExitNode, ExitNode> {
   val node1 =
       ExitNode(
           id = "1",
@@ -427,6 +415,25 @@ private fun ExitNodePickerPreview() {
           city = "Calgary",
       )
 
+  return node1 to node2
+}
+
+internal fun previewExitNodePickerNav() =
+    ExitNodePickerNav(
+        onNavigateBackHome = {},
+        onNavigateBackToExitNodes = {},
+        onNavigateToMullvad = {},
+        onNavigateToMullvadInfo = {},
+        onNavigateBackToMullvad = {},
+        onNavigateToMullvadCountry = {},
+        onNavigateToRunAsExitNode = {},
+    )
+
+@Preview(showSystemUi = true)
+@Composable
+private fun ExitNodePickerPreview() {
+  val (node1, node2) = previewExitNodes()
+
   AppTheme {
     ExitNodePickerScreen(
         state =
@@ -449,16 +456,7 @@ private fun ExitNodePickerPreview() {
             ),
         setExitNode = {},
         toggleAllowLANAccess = {},
-        nav =
-            ExitNodePickerNav(
-                onNavigateBackHome = {},
-                onNavigateBackToExitNodes = {},
-                onNavigateToMullvad = {},
-                onNavigateToMullvadInfo = {},
-                onNavigateBackToMullvad = {},
-                onNavigateToMullvadCountry = {},
-                onNavigateToRunAsExitNode = {},
-            ),
+        nav = previewExitNodePickerNav(),
         isTv = false,
     )
   }

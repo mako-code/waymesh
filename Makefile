@@ -11,11 +11,9 @@
 # The convention here is waymesh-android-build-amd64-<date>-<n>
 DOCKER_IMAGE := waymesh-android-build-amd64-20261221-1
 
-# The integration test image contains the Android emulator, system image, SDK,
-# build-tools, NDK, adb, and helper tools needed to run the emulator-backed Go
-# integration tests. Bump this tag when docker/Dockerfile.android-integration
-# or the required tool versions change, using:
-# tailscale-android-integration-amd64-YYYYMMDD-N
+# The integration image includes the emulator, system image, SDK, build tools,
+# NDK and adb. Bump this tag when docker/Dockerfile.android-integration,
+# the bundled test runner or the required tool versions change.
 ANDROID_INTEGRATION_DOCKER_IMAGE := waymesh-android-integration-amd64-20261226-2
 export TS_USE_TOOLCHAIN=1
 
@@ -35,9 +33,7 @@ GOMOBILE_BUILD_TAGS := ts_omit_cachenetmap,ts_omit_portlist
 # code.
 GOMOBILE_TARGET ?= android
 
-# Pull androidApiLevel from gradle.properties.
 ANDROID_API_LEVEL := $(shell grep '^androidApiLevel=' android/gradle.properties | cut -d'=' -f2)
-# Pull androidCompileSdkPackage from gradle.properties.
 ANDROID_COMPILE_SDK_PACKAGE := $(shell grep '^androidCompileSdkPackage=' android/gradle.properties | cut -d'=' -f2)
 
 ifeq ($(ANDROID_API_LEVEL),)
@@ -56,11 +52,8 @@ DEBUG_APK := tailscale-debug.apk
 VERSION_CODE_BASE ?= $(shell grep '^waymeshVersionCode=' android/gradle.properties | cut -d= -f2)
 export VERSION_CODE_BASE
 
-# Define output filenames.
 LIBTAILSCALE_AAR := android/libs/libtailscale.aar
 UNSTRIPPED_AAR := android/libs/libtailscale_unstripped.aar
-
-# Compute an absolute path for the unstripped AAR.
 ABS_UNSTRIPPED_AAR := $(shell pwd)/$(UNSTRIPPED_AAR)
 
 # Android SDK & Tools settings.
@@ -119,9 +112,7 @@ endif
 
 AVD_BASE_IMAGE := 'system-images;android-$(ANDROID_API_LEVEL);google_apis;'
 export HOST_ARCH := $(shell uname -m)
-ifeq ($(HOST_ARCH),aarch64)
-    AVD_IMAGE := "$(AVD_BASE_IMAGE)arm64-v8a"
-else ifeq ($(HOST_ARCH),arm64)
+ifneq ($(filter aarch64 arm64,$(HOST_ARCH)),)
     AVD_IMAGE := "$(AVD_BASE_IMAGE)arm64-v8a"
 else
     AVD_IMAGE := "$(AVD_BASE_IMAGE)x86_64"
@@ -159,7 +150,7 @@ apk: $(DEBUG_APK)
 .PHONY: tailscale-debug
 tailscale-debug: $(DEBUG_APK)
 
-$(DEBUG_APK): libtailscale debug-symbols version gradle-dependencies build-unstripped-aar
+$(DEBUG_APK): gradle-dependencies version
 	(cd android && ./gradlew test assembleDebug)
 	install -C android/build/outputs/apk/debug/android-debug.apk $@
 
@@ -417,7 +408,6 @@ waymesh-smoke: gradle-dependencies
 	(cd android && ./gradlew --max-workers=4 assembleRelease $(EXTRA_GRADLE_TASKS))
 	$(MAKE) sign-smoke
 
-# CI reuses the already verified release build, with a disposable signing key.
 .PHONY: sign-smoke
 sign-smoke:
 	@set -e; temp=$$(mktemp -d); trap 'rm -rf "$$temp"' EXIT; \

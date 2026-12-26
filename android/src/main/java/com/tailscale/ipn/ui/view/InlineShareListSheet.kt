@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,7 +36,6 @@ import com.tailscale.ipn.ui.viewModel.PendingTaildropViewModel
 import com.tailscale.ipn.util.InlineShare
 
 // Bottom sheet of pending Taildrop items; mirrors iOS InlineShareListSheet.
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InlineShareListSheet(viewModel: PendingTaildropViewModel) {
   val items by viewModel.pendingItems.collectAsStateWithLifecycle()
@@ -119,7 +117,7 @@ private fun PendingItemRow(
     IconButton(onClick = onDismiss) {
       Icon(
           imageVector = Icons.Outlined.Close,
-          contentDescription = stringResource(R.string.taildrop_dismiss),
+          contentDescription = stringResource(R.string.dismiss),
       )
     }
   }
@@ -132,7 +130,6 @@ private fun iconFor(item: PendingTaildropViewModel.PendingTaildropItem): Int =
           if (item.share.kind == InlineShare.Kind.URL) R.drawable.link else R.drawable.single_file
     }
 
-@Composable
 private fun primaryText(item: PendingTaildropViewModel.PendingTaildropItem): String =
     when (item) {
       is PendingTaildropViewModel.PendingTaildropItem.File -> item.partial.Name

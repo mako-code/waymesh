@@ -57,14 +57,25 @@ class KeyExpiryNotificationTest {
     return requests.allValues
   }
 
+  private fun assertPostsOnce(id: UUID) {
+    var posts = 0
+    repeat(2) {
+      KeyExpiryNotificationScheduler.notifyIfCurrent(context, expiry, id) { posts++ }
+      assertEquals(1, posts)
+      assertEquals(expiry, prefs.getString("warned-expiry", null))
+    }
+  }
+
   @Test
   fun aDismissedExpiryWarningIsNotScheduledAgain() = withNotifications {
     prefs.edit {
       putString("current-expiry", expiry)
       putString("warned-expiry", expiry)
     }
+    val before = prefs.all
     KeyExpiryNotificationScheduler.schedule(context, expiry, null) { work }
     verifyNoInteractions(work, notifications)
+    assertEquals(before, prefs.all)
   }
 
   @Test
@@ -90,10 +101,7 @@ class KeyExpiryNotificationTest {
       error("posted old warning")
     }
     assertNull(prefs.getString("warned-expiry", null))
-    var posts = 0
-    KeyExpiryNotificationScheduler.notifyIfCurrent(context, expiry, id) { posts++ }
-    assertEquals(1, posts)
-    assertEquals(expiry, prefs.getString("warned-expiry", null))
+    assertPostsOnce(id)
   }
 
   @Test
@@ -105,13 +113,7 @@ class KeyExpiryNotificationTest {
       error("posted early")
     }
     assertNull(prefs.getString("warned-expiry", null))
-
-    var posts = 0
-    repeat(2) {
-      KeyExpiryNotificationScheduler.notifyIfCurrent(context, expiry, replacement.id) { posts++ }
-    }
-    assertEquals(1, posts)
-    assertEquals(expiry, prefs.getString("warned-expiry", null))
+    assertPostsOnce(replacement.id)
   }
 
   @Test
@@ -124,9 +126,7 @@ class KeyExpiryNotificationTest {
       }
     }
     assertNull(prefs.getString("warned-expiry", null))
-    var posts = 0
-    KeyExpiryNotificationScheduler.notifyIfCurrent(context, expiry, id) { posts++ }
-    assertEquals(1, posts)
+    assertPostsOnce(id)
   }
 
   @Test
@@ -142,11 +142,7 @@ class KeyExpiryNotificationTest {
   @Test
   fun workFromBeforeUpgradeCanStillPostOnce() {
     prefs.edit { putString("current-expiry", expiry) }
-    val id = UUID.randomUUID()
-    var posts = 0
-    repeat(2) { KeyExpiryNotificationScheduler.notifyIfCurrent(context, expiry, id) { posts++ } }
-    assertEquals(1, posts)
-    assertEquals(expiry, prefs.getString("warned-expiry", null))
+    assertPostsOnce(UUID.randomUUID())
   }
 
   @Test

@@ -57,12 +57,11 @@ import com.tailscale.ipn.ui.viewModel.TaildropViewModel.TransferState
 import com.tailscale.ipn.ui.viewModel.TaildropViewModelFactory
 import com.tailscale.ipn.util.InlineShare
 import com.tailscale.ipn.util.TSLog
-import kotlin.Boolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
+fun TaildropView(dataSource: TaildropDataSource, preferred: String?) {
   val TAG = "TaildropView"
   val context = LocalContext.current
 
@@ -108,7 +107,6 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
     return
   }
 
-  // Automatically request focus when the composable is displayed
   LaunchedEffect(Unit) {
     try {
       focusRequester.requestFocus()
@@ -193,8 +191,6 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
   )
 }
 
-// Creates the trailing status view for the peer list item depending on the state of
-// any requested transfers.
 @Composable
 private fun TrailingContentForPeer(status: TaildropViewModel.PeerTransferStatus) {
   Column(modifier = Modifier.fillMaxHeight()) {
@@ -310,7 +306,8 @@ private fun FileShareHeader(
     Row(verticalAlignment = Alignment.CenterVertically) {
       IconForTransfer(fileTransfers, getType)
       Column(modifier = Modifier.padding(horizontal = 8.dp)) {
-        val share = fileTransfers.singleOrNull()?.inlineShare
+        val only = fileTransfers.singleOrNull()
+        val share = only?.inlineShare
         when {
           fileTransfers.isEmpty() ->
               Text(
@@ -324,15 +321,9 @@ private fun FileShareHeader(
                   maxLines = 2,
                   overflow = TextOverflow.Ellipsis,
               )
-          fileTransfers.size == 1 -> {
-            Text(fileTransfers[0].Name, style = MaterialTheme.typography.titleMedium)
-            totalSize?.let { FileSizeText(it) }
-          }
           else -> {
-            Text(
-                stringResource(R.string.file_count, fileTransfers.size),
-                style = MaterialTheme.typography.titleMedium,
-            )
+            val title = only?.Name ?: stringResource(R.string.file_count, fileTransfers.size)
+            Text(title, style = MaterialTheme.typography.titleMedium)
             totalSize?.let { FileSizeText(it) }
           }
         }
@@ -355,53 +346,39 @@ private fun IconForTransfer(
     transfers: List<Ipn.OutgoingFile>,
     getType: (Uri) -> String?,
 ) {
-  when (transfers.size) {
-    0 ->
-        Icon(
-            painter = painterResource(R.drawable.warning),
-            contentDescription = null,
-            modifier = Modifier.size(32.dp),
-        )
-    1 -> {
-      val only = transfers[0]
-      val share = only.inlineShare
-      if (share != null) {
-        val resource =
-            if (share.kind == InlineShare.Kind.URL) R.drawable.link else R.drawable.single_file
-        Icon(
-            painter = painterResource(resource),
-            contentDescription = null,
-            modifier = Modifier.size(40.dp),
-        )
-        return
-      }
-      // Show a thumbnail for single image shares.
-      // The sending app answers this, so it can be slow or fail.
-      val type by
-          produceState<String?>(null, only.uri) {
-            value = null
-            value = withContext(Dispatchers.IO) { runCatching { getType(only.uri) }.getOrNull() }
-          }
-      if (type?.startsWith("image/") == true)
-          AsyncImage(
-              model = only.uri,
-              contentDescription = null,
-              modifier = Modifier.size(40.dp),
-          )
-      else
-          Icon(
-              painter = painterResource(R.drawable.single_file),
-              contentDescription = null,
-              modifier = Modifier.size(40.dp),
-          )
-    }
-    else ->
-        Icon(
-            painter = painterResource(R.drawable.single_file),
-            contentDescription = null,
-            modifier = Modifier.size(40.dp),
-        )
+  if (transfers.isEmpty()) {
+    Icon(
+        painter = painterResource(R.drawable.warning),
+        contentDescription = null,
+        modifier = Modifier.size(32.dp),
+    )
+    return
   }
+  val only = transfers.singleOrNull()
+  val share = only?.inlineShare
+  if (only != null && share == null) {
+    // The sending app answers this, so it can be slow or fail.
+    val type by
+        produceState<String?>(null, only.uri) {
+          value = null
+          value = withContext(Dispatchers.IO) { runCatching { getType(only.uri) }.getOrNull() }
+        }
+    if (type?.startsWith("image/") == true) {
+      AsyncImage(
+          model = only.uri,
+          contentDescription = null,
+          modifier = Modifier.size(40.dp),
+      )
+      return
+    }
+  }
+  val resource =
+      if (share?.kind == InlineShare.Kind.URL) R.drawable.link else R.drawable.single_file
+  Icon(
+      painter = painterResource(resource),
+      contentDescription = null,
+      modifier = Modifier.size(40.dp),
+  )
 }
 
 private data class TaildropUIState(

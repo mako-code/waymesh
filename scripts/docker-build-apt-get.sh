@@ -2,34 +2,26 @@
 #
 # Copyright (c) Tailscale Inc & AUTHORS
 # SPDX-License-Identifier: BSD-3-Clause
-#
-# docker-build-apt-get.sh runs 'apt'-related commands inside
-# the environment that /builds the docker image/
+
 set -x
 set -e
 
 apt-get update
 
 apt-get -y install \
-        \
 	libstdc++6 \
 	libz1 \
 	make \
 	python3 \
 	unzip \
-	zip \
-	\
-	# end of sort region
+	zip
 
 apt-get -y --no-install-recommends install \
-    \
-    ca-certificates \
-    curl \
-    gcc \
-    git \
-    libc6-dev \
-    \
-    # end of sort region
+	ca-certificates \
+	curl \
+	gcc \
+	git \
+	libc6-dev
 
 apt-get -y clean
 

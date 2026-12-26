@@ -6,14 +6,13 @@ package com.tailscale.ipn.ui.viewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.tailscale.ipn.awaitSingleCallback
 import com.tailscale.ipn.ui.dataSource.RunExitNodeDataSource
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.util.AdvertisedRoutesHelper
-import kotlin.coroutines.resume
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 
 class RunExitNodeViewModelFactory(
     private val dataSource: RunExitNodeDataSource,
@@ -46,14 +45,8 @@ class RunExitNodeViewModel(
         dataSource.prefs.value
             ?: return Result.failure(IllegalStateException("Missing preferences"))
 
-    return suspendCancellableCoroutine { continuation ->
-      dataSource.setRunningExitNode(
-          scope = viewModelScope,
-          currentPrefs = currentPrefs,
-          isOn = isOn,
-      ) { result ->
-        continuation.resume(result)
-      }
+    return awaitSingleCallback<Ipn.Prefs> {
+      dataSource.setRunningExitNode(viewModelScope, currentPrefs, isOn, it)
     }
   }
 }

@@ -77,19 +77,11 @@ class UseExitNodeWorker(appContext: Context, workerParams: WorkerParameters) :
             }
 
             Notifier.netmap.awaitPeer(exitNodeName)
-            val peers =
-                (Notifier.netmap.value
-                        ?: run {
-                          return@runAndGetResult app.getString(R.string.not_connected)
-                        })
-                    .Peers
-                    ?: run {
-                      return@runAndGetResult app.getString(R.string.no_peers_found)
-                    }
+            val map = Notifier.netmap.value ?: return app.getString(R.string.not_connected)
+            val peers = map.Peers ?: return app.getString(R.string.no_peers_found)
+            val filteredPeers = peers.filter { it.displayName == exitNodeName }
 
-            val filteredPeers = peers.filter { it.displayName == exitNodeName }.toList()
-
-            // Never show the caller's text: any opted-in app can send it.
+            // Any opted-in app can supply this name. Show it only after an exact peer match.
             if (filteredPeers.isEmpty()) {
               return app.getString(R.string.no_peers_with_name_found)
             } else if (filteredPeers.size > 1) {

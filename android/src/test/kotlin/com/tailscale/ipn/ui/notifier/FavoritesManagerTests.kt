@@ -135,10 +135,7 @@ class FavoritesManagerTest {
     runCurrent()
   }
 
-  @Test
-  fun consecutiveFailuresRollBackToLoadedFavorites() = runTest {
-    val initial = favorites("existing")
-    val manager = createManager(initial)
+  private fun TestScope.startWriteAndDebounceNext(manager: FavoritesManager): PendingWrite {
     manager.toggleDevice("A")
     finishDebounce()
     val first = writes.removeFirst()
@@ -146,6 +143,14 @@ class FavoritesManagerTest {
 
     manager.toggleDevice("B")
     runCurrent()
+    return first
+  }
+
+  @Test
+  fun consecutiveFailuresRollBackToLoadedFavorites() = runTest {
+    val initial = favorites("existing")
+    val manager = createManager(initial)
+    val first = startWriteAndDebounceNext(manager)
     first.fail()
     runCurrent()
     assertEquals(favorites("existing", "A", "B"), manager.favorites.value)
@@ -160,12 +165,7 @@ class FavoritesManagerTest {
   @Test
   fun failureAfterSuccessRollsBackToConfirmedWrite() = runTest {
     val manager = createManager()
-    manager.toggleDevice("A")
-    finishDebounce()
-    val first = writes.removeFirst()
-
-    manager.toggleDevice("B")
-    runCurrent()
+    val first = startWriteAndDebounceNext(manager)
     first.succeed()
     runCurrent()
     assertEquals(favorites("A", "B"), manager.favorites.value)
@@ -180,12 +180,7 @@ class FavoritesManagerTest {
   @Test
   fun successAfterFailureKeepsLatestFavorites() = runTest {
     val manager = createManager()
-    manager.toggleDevice("A")
-    finishDebounce()
-    val first = writes.removeFirst()
-
-    manager.toggleDevice("B")
-    runCurrent()
+    val first = startWriteAndDebounceNext(manager)
     first.fail()
     runCurrent()
     finishDebounce()
@@ -200,12 +195,7 @@ class FavoritesManagerTest {
   @Test
   fun successfulWritesPreserveLatestOptimisticFavorites() = runTest {
     val manager = createManager()
-    manager.toggleDevice("A")
-    finishDebounce()
-    val first = writes.removeFirst()
-
-    manager.toggleDevice("B")
-    runCurrent()
+    val first = startWriteAndDebounceNext(manager)
     first.succeed()
     runCurrent()
     assertEquals(favorites("A", "B"), manager.favorites.value)

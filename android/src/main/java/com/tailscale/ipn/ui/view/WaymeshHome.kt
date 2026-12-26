@@ -37,18 +37,20 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.components.*
+import com.tailscale.ipn.ui.model.CONTROL_HOST
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.IpnLocal
+import com.tailscale.ipn.ui.model.LOGIN_HOST
 import com.tailscale.ipn.ui.model.Tailcfg
+import com.tailscale.ipn.ui.model.isTailscaleControl
 import com.tailscale.ipn.ui.theme.motionAllowed
 import com.tailscale.ipn.ui.util.DisplayAddress
 import com.tailscale.ipn.ui.util.copyText
 import com.tailscale.ipn.ui.util.set
-import com.tailscale.ipn.ui.viewModel.CONTROL_HOST
 import com.tailscale.ipn.ui.viewModel.DeviceOrder
 import com.tailscale.ipn.ui.viewModel.DeviceRows
+import com.tailscale.ipn.ui.viewModel.ExitStatus
 import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
-import com.tailscale.ipn.ui.viewModel.LOGIN_HOST
 import com.tailscale.ipn.ui.viewModel.LoginStatus
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 import com.tailscale.ipn.ui.viewModel.browse
@@ -85,8 +87,8 @@ internal fun WaymeshHeader(user: IpnLocal.LoginProfile?, nav: MainViewNavigation
         )
       }
     }
-    val accountLabel = stringResource(R.string.wm_accounts)
-    if (user != null && !user.isEmpty()) {
+    val accountLabel = stringResource(R.string.accounts)
+    if (user != null) {
       IconButton(
           onClick = nav.onAccounts ?: nav.onNavigateToSettings,
           modifier = Modifier.semantics { contentDescription = accountLabel },
@@ -112,13 +114,6 @@ internal fun WaymeshHeader(user: IpnLocal.LoginProfile?, nav: MainViewNavigation
       }
     }
   }
-}
-
-internal fun isTailscaleControl(url: String?): Boolean {
-  val control = url?.trimEnd('/')
-  return control.isNullOrEmpty() ||
-      control == "https://$CONTROL_HOST" ||
-      control == "https://$LOGIN_HOST"
 }
 
 // NeedsMachineAuth can arrive before the first preferences snapshot identifies the server.
@@ -299,6 +294,18 @@ internal fun CopyAddress(node: Tailcfg.Node, address: String?, modifier: Modifie
   }
 }
 
+private val ExitStatus.isUnavailable: Boolean
+  get() = state == NodeState.OFFLINE_ENABLED || state == NodeState.OFFLINE_MDM
+
+@Composable
+internal fun ExitStatus.label(): String =
+    when {
+      isUnavailable -> stringResource(R.string.wm_exit_unavailable)
+      state == NodeState.WAITING -> stringResource(R.string.wm_exit_waiting)
+      state == NodeState.RUNNING_AS_EXIT_NODE -> stringResource(R.string.running_exit_node)
+      else -> name ?: stringResource(R.string.none)
+    }
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun WaymeshHome(
@@ -472,8 +479,7 @@ internal fun WaymeshHome(
           )
         }
         if (showExit) {
-          val nodeState by vm.nodeState.collectAsStateWithLifecycle()
-          val exit by vm.exitNodeName.collectAsStateWithLifecycle()
+          val exit by vm.exitStatus.collectAsStateWithLifecycle()
           HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
           Row(
               Modifier.fillMaxWidth()
@@ -490,21 +496,11 @@ internal fun WaymeshHome(
                 tint = colors.onSurfaceVariant,
             )
             Text(stringResource(R.string.wm_exit), style = MaterialTheme.typography.bodyMedium)
-            val offline =
-                nodeState == NodeState.OFFLINE_ENABLED || nodeState == NodeState.OFFLINE_MDM
-            val desc =
-                when {
-                  offline -> stringResource(R.string.wm_exit_unavailable)
-                  nodeState == NodeState.WAITING -> stringResource(R.string.wm_exit_waiting)
-                  nodeState == NodeState.RUNNING_AS_EXIT_NODE ->
-                      stringResource(R.string.running_exit_node)
-                  else -> exit ?: stringResource(R.string.none)
-                }
             Text(
-                desc,
+                exit?.label() ?: stringResource(R.string.none),
                 Modifier.weight(1f),
                 textAlign = TextAlign.End,
-                color = if (offline) colors.error else colors.onSurfaceVariant,
+                color = if (exit?.isUnavailable == true) colors.error else colors.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,

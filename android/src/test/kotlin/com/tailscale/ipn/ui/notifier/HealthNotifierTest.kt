@@ -24,13 +24,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import org.mockito.ArgumentMatchers.anyString
-import org.mockito.Mockito.doNothing
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HealthNotifierTest {
 
+  private val notifications = mock(NotificationManagerCompat::class.java)
   private lateinit var originalWrapper: LibtailscaleWrapper
 
   private fun derpWarning() =
@@ -41,6 +41,14 @@ class HealthNotifierTest {
           Text = "Could not connect to relay server.",
           ImpactsConnectivity = true,
           DependsOn = listOf("network-status", "no-derp-home", "warming-up"),
+      )
+
+  private fun controlWarning() =
+      UnhealthyState(
+          WarnableCode = "control-health.session-expired",
+          Severity = Health.Severity.medium,
+          Title = "Sign in",
+          Text = "Session expired",
       )
 
   private fun warmingUpWarning() =
@@ -59,10 +67,8 @@ class HealthNotifierTest {
 
   @Before
   fun setUp() {
-    val logMock = mock(LibtailscaleWrapper::class.java)
-    doNothing().`when`(logMock).sendLog(anyString(), anyString())
     originalWrapper = TSLog.libtailscaleWrapper
-    TSLog.libtailscaleWrapper = logMock
+    TSLog.libtailscaleWrapper = mock(LibtailscaleWrapper::class.java)
   }
 
   @After
@@ -84,7 +90,7 @@ class HealthNotifierTest {
             healthFlow,
             ipnFlow,
             backgroundScope,
-            mock(NotificationManagerCompat::class.java),
+            notifications,
         )
     runCurrent()
     healthFlow.value = emptyHealth()
@@ -96,12 +102,14 @@ class HealthNotifierTest {
   fun warningShownWhileRunningClearsAfterDebounce() = runTest {
     val (healthFlow, _, notifier) = createRunningNotifier()
 
-    healthFlow.value = healthState(derpWarning())
+    val warning = controlWarning()
+    healthFlow.value = healthState(warning)
     settle()
-    assertEquals(1, notifier.currentWarnings.value.size)
+    assertEquals(setOf(warning), notifier.currentWarnings.value)
 
     healthFlow.value = emptyHealth()
     settle()
+    verify(notifications).cancel(warning.WarnableCode.hashCode())
     assertTrue(notifier.currentWarnings.value.isEmpty())
   }
 
@@ -136,13 +144,16 @@ class HealthNotifierTest {
   fun warningsDroppedWhenStateLeavesRunning() = runTest {
     val (healthFlow, ipnFlow, notifier) = createRunningNotifier()
 
-    healthFlow.value = healthState(derpWarning())
+    val warning = controlWarning()
+    healthFlow.value = healthState(warning)
     settle()
-    assertEquals(1, notifier.currentWarnings.value.size)
+    assertEquals(setOf(warning), notifier.currentWarnings.value)
 
     ipnFlow.value = Ipn.State.Stopped
     runCurrent()
+    verify(notifications).cancel(warning.WarnableCode.hashCode())
     assertTrue(notifier.currentWarnings.value.isEmpty())
+    assertNull(notifier.currentIcon.value)
   }
 
   @Test
@@ -154,7 +165,7 @@ class HealthNotifierTest {
             healthFlow,
             ipnFlow,
             backgroundScope,
-            mock(NotificationManagerCompat::class.java),
+            notifications,
         )
     runCurrent()
 
@@ -163,15 +174,8 @@ class HealthNotifierTest {
     assertTrue(notifier.currentWarnings.value.isEmpty())
   }
 
-  /**
-   * Regression test for a startup init-order race: the init block launches a collector that
-   * immediately calls dropAllWarnings() (reading currentWarnings) when the initial ipn state is not
-   * Running. If currentWarnings/currentIcon are declared after the init block, that read hits a
-   * null StateFlow and NPEs. Using Dispatchers.Unconfined runs the launched coroutine eagerly
-   * inside the constructor, deterministically reproducing the race on the old ordering. The NPE
-   * surfaces as an uncaught coroutine exception, which kills the process on Android but only gets
-   * printed on the JVM, so it must be captured explicitly for the test to fail.
-   */
+  // Run the collector inside the constructor. An uncaught coroutine exception would
+  // otherwise only be printed on the JVM and the test could pass after a startup crash.
   @Test
   fun constructionWithNonRunningStateDoesNotCrash() {
     var uncaught: Throwable? = null
@@ -180,8 +184,7 @@ class HealthNotifierTest {
     try {
       val healthFlow = MutableStateFlow<Health.State?>(healthState(derpWarning()))
       val ipnFlow = MutableStateFlow(Ipn.State.Stopped)
-      val notifier =
-          HealthNotifier(healthFlow, ipnFlow, scope, mock(NotificationManagerCompat::class.java))
+      val notifier = HealthNotifier(healthFlow, ipnFlow, scope, notifications)
       uncaught?.let { throw it }
       assertTrue(notifier.currentWarnings.value.isEmpty())
       assertNull(notifier.currentIcon.value)
@@ -333,7 +336,7 @@ class HealthNotifierTest {
             healthFlow,
             ipnFlow,
             backgroundScope,
-            mock(NotificationManagerCompat::class.java),
+            notifications,
         )
     runCurrent()
 

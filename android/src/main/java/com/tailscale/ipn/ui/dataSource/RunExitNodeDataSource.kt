@@ -29,22 +29,11 @@ class RunExitNodeDataSourceImpl : RunExitNodeDataSource {
       isOn: Boolean,
       callback: (Result<Ipn.Prefs>) -> Unit,
   ) {
-    val prefsOut = if (isOn) setZeroRoutes(currentPrefs) else removeAllZeroRoutes(currentPrefs)
+    val defaultRoutes = listOf("0.0.0.0/0", "::/0")
+    val subnets = currentPrefs.AdvertiseRoutes.orEmpty().filterNot { it in defaultRoutes }
+    val prefsOut =
+        Ipn.MaskedPrefs().apply { AdvertiseRoutes = if (isOn) subnets + defaultRoutes else subnets }
 
     Client(scope).editPrefs(prefsOut, callback)
-  }
-
-  private fun setZeroRoutes(prefs: Ipn.Prefs): Ipn.MaskedPrefs {
-    val routes = removeAllZeroRoutes(prefs).AdvertiseRoutes.orEmpty().toMutableList()
-    routes.add("0.0.0.0/0")
-    routes.add("::/0")
-
-    return Ipn.MaskedPrefs().apply { AdvertiseRoutes = routes }
-  }
-
-  private fun removeAllZeroRoutes(prefs: Ipn.Prefs): Ipn.MaskedPrefs {
-    val routes = prefs.AdvertiseRoutes.orEmpty().filterNot { it == "0.0.0.0/0" || it == "::/0" }
-
-    return Ipn.MaskedPrefs().apply { AdvertiseRoutes = routes }
   }
 }

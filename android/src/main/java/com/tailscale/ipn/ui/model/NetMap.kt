@@ -16,16 +16,9 @@ class Netmap {
       var DNS: Tailcfg.DNSConfig? = null,
       var AllCaps: List<String> = emptyList(),
   ) {
-    // Keys are tailcfg.UserIDs thet get stringified
-    // Helpers
-    fun currentUserProfile(): Tailcfg.UserProfile? {
-      return userProfile(User())
-    }
+    fun currentUserProfile(): Tailcfg.UserProfile? = userProfile(SelfNode.User)
 
-    fun User(): UserID {
-      return SelfNode.User
-    }
-
+    // Go encodes the numeric user IDs as JSON object keys.
     fun userProfile(id: Long): Tailcfg.UserProfile? {
       return UserProfiles[id.toString()]
     }

@@ -4,8 +4,9 @@
 package ifaceparse
 
 import (
+	"maps"
 	"net"
-	"sort"
+	"slices"
 	"testing"
 
 	"tailscale.com/net/netmon"
@@ -19,12 +20,7 @@ func TestParseInterfacesJSONAsNetmon(t *testing.T) {
 		wantIfaceName string
 		wantPresent   []string
 		wantAbsent    []string
-
-		wantIfacesTotal   *int
-		wantIfacesParsed  *int
-		wantIfacesSkipped *int
-		wantAddrsTotal    *int
-		minAddrsParsed    *int
+		wantStats     ParseStats
 	}{
 		{
 			name: "basic_v4_v6_and_zoned_linklocal",
@@ -58,11 +54,7 @@ func TestParseInterfacesJSONAsNetmon(t *testing.T) {
 				"2601:647:6801:2640::",
 				"2601:647:6801:2640::/64",
 			},
-			wantIfacesTotal:   intp(1),
-			wantIfacesParsed:  intp(1),
-			wantIfacesSkipped: intp(0),
-			wantAddrsTotal:    intp(3),
-			minAddrsParsed:    intp(2),
+			wantStats: ParseStats{IfacesTotal: 1, IfacesParsed: 1, AddrsTotal: 3, AddrsParsed: 3},
 		},
 		{
 			name: "empty_addrs_ok",
@@ -79,14 +71,9 @@ func TestParseInterfacesJSONAsNetmon(t *testing.T) {
 					"addrs":[]
 				}
 			]`,
-			wantIfaceName:     "wlan0",
-			wantPresent:       nil,
-			wantAbsent:        []string{"10.1.10.0"},
-			wantIfacesTotal:   intp(1),
-			wantIfacesParsed:  intp(1),
-			wantAddrsTotal:    intp(0),
-			minAddrsParsed:    intp(0),
-			wantIfacesSkipped: intp(0),
+			wantIfaceName: "wlan0",
+			wantAbsent:    []string{"10.1.10.0"},
+			wantStats:     ParseStats{IfacesTotal: 1, IfacesParsed: 1},
 		},
 		{
 			name: "skips_bad_ip_but_keeps_good",
@@ -106,13 +93,10 @@ func TestParseInterfacesJSONAsNetmon(t *testing.T) {
 					]
 				}
 			]`,
-			wantIfaceName:    "wlan0",
-			wantPresent:      []string{"10.1.10.131/24"},
-			wantAbsent:       []string{"10.1.10.0"},
-			wantIfacesTotal:  intp(1),
-			wantIfacesParsed: intp(1),
-			wantAddrsTotal:   intp(2),
-			minAddrsParsed:   intp(1),
+			wantIfaceName: "wlan0",
+			wantPresent:   []string{"10.1.10.131/24"},
+			wantAbsent:    []string{"10.1.10.0"},
+			wantStats:     ParseStats{IfacesTotal: 1, IfacesParsed: 1, AddrsTotal: 2, AddrsParsed: 1, AddrsSkipped: 1},
 		},
 		{
 			name: "skips_iface_with_empty_name",
@@ -120,13 +104,10 @@ func TestParseInterfacesJSONAsNetmon(t *testing.T) {
 				{"name":"","index":1,"mtu":1500,"up":true,"broadcast":false,"loopback":false,"pointToPoint":false,"multicast":false,"addrs":[{"ip":"10.0.0.1","prefixLen":24}]},
 				{"name":"wlan0","index":30,"mtu":1500,"up":true,"broadcast":true,"loopback":false,"pointToPoint":false,"multicast":true,"addrs":[{"ip":"10.1.10.131","prefixLen":24}]}
 			]`,
-			wantIfaceName:     "wlan0",
-			wantPresent:       []string{"10.1.10.131/24"},
-			wantIfacesTotal:   intp(2),
-			wantIfacesParsed:  intp(1),
-			wantIfacesSkipped: intp(1),
-			wantAddrsTotal:    intp(1), // only counts addrs for parsed iface
-			minAddrsParsed:    intp(1),
+			wantIfaceName: "wlan0",
+			wantPresent:   []string{"10.1.10.131/24"},
+			// Only addresses on parsed interfaces count.
+			wantStats: ParseStats{IfacesTotal: 2, IfacesParsed: 1, IfacesSkipped: 1, AddrsTotal: 1, AddrsParsed: 1},
 		},
 		{
 			name: "non_json_rejected",
@@ -156,32 +137,20 @@ func TestParseInterfacesJSONAsNetmon(t *testing.T) {
 				t.Fatalf("expected interface %q, got %q", tc.wantIfaceName, ifaces[0].Name)
 			}
 
-			if tc.wantIfacesTotal != nil && st.IfacesTotal != *tc.wantIfacesTotal {
-				t.Fatalf("IfacesTotal=%d, want %d (stats=%+v)", st.IfacesTotal, *tc.wantIfacesTotal, st)
-			}
-			if tc.wantIfacesParsed != nil && st.IfacesParsed != *tc.wantIfacesParsed {
-				t.Fatalf("IfacesParsed=%d, want %d (stats=%+v)", st.IfacesParsed, *tc.wantIfacesParsed, st)
-			}
-			if tc.wantIfacesSkipped != nil && st.IfacesSkipped != *tc.wantIfacesSkipped {
-				t.Fatalf("IfacesSkipped=%d, want %d (stats=%+v)", st.IfacesSkipped, *tc.wantIfacesSkipped, st)
-			}
-			if tc.wantAddrsTotal != nil && st.AddrsTotal != *tc.wantAddrsTotal {
-				t.Fatalf("AddrsTotal=%d, want %d (stats=%+v)", st.AddrsTotal, *tc.wantAddrsTotal, st)
-			}
-			if tc.minAddrsParsed != nil && st.AddrsParsed < *tc.minAddrsParsed {
-				t.Fatalf("AddrsParsed=%d, want >= %d (stats=%+v)", st.AddrsParsed, *tc.minAddrsParsed, st)
+			if st != tc.wantStats {
+				t.Fatalf("stats = %+v, want %+v", st, tc.wantStats)
 			}
 
 			got := collectAltAddrStrings(t, ifaces[0])
 
 			for _, want := range tc.wantPresent {
 				if !got[want] {
-					t.Fatalf("missing %q; got=%v", want, keys(got))
+					t.Fatalf("missing %q; got=%v", want, slices.Sorted(maps.Keys(got)))
 				}
 			}
 			for _, bad := range tc.wantAbsent {
 				if got[bad] {
-					t.Fatalf("unexpected %q; got=%v", bad, keys(got))
+					t.Fatalf("unexpected %q; got=%v", bad, slices.Sorted(maps.Keys(got)))
 				}
 			}
 		})
@@ -210,14 +179,3 @@ func collectAltAddrStrings(t *testing.T, ifc netmon.Interface) map[string]bool {
 	}
 	return out
 }
-
-func keys(m map[string]bool) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func intp(v int) *int { return &v }

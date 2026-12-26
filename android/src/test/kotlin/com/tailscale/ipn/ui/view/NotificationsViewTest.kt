@@ -16,9 +16,11 @@ import org.mockito.Mockito.RETURNS_SELF
 import org.mockito.Mockito.mockConstruction
 import org.mockito.Mockito.withSettings
 import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
@@ -58,9 +60,16 @@ class NotificationsViewTest {
               ),
               targets,
           )
-          verify(intents.constructed().first())
+          val launched = argumentCaptor<Intent>()
+          verify(context, times(2)).startActivity(launched.capture())
+          assertEquals(
+              "Launch the channel intent first and the app intent on retry",
+              intents.constructed(),
+              launched.allValues,
+          )
+          verify(launched.firstValue)
               .putExtra(Settings.EXTRA_CHANNEL_ID, UninitializedApp.LIVE_CHANNEL_ID)
-          verify(intents.constructed().last()).putExtra(Settings.EXTRA_APP_PACKAGE, "app")
+          verify(launched.secondValue).putExtra(Settings.EXTRA_APP_PACKAGE, "app")
         }
   }
 }

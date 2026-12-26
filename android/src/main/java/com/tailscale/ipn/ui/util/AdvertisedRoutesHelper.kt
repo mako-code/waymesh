@@ -4,21 +4,11 @@
 package com.tailscale.ipn.ui.util
 
 import com.tailscale.ipn.ui.model.Ipn
+import com.tailscale.ipn.ui.model.Prefix
 
-class AdvertisedRoutesHelper {
-  companion object {
-    fun exitNodeOnFromPrefs(prefs: Ipn.Prefs): Boolean {
-      var v4 = false
-      var v6 = false
-      prefs.AdvertiseRoutes?.forEach {
-        if (it == "0.0.0.0/0") {
-          v4 = true
-        }
-        if (it == "::/0") {
-          v6 = true
-        }
-      }
-      return v4 && v6
-    }
-  }
+internal fun List<Prefix>?.hasBothDefaultRoutes(): Boolean =
+    this != null && "0.0.0.0/0" in this && "::/0" in this
+
+object AdvertisedRoutesHelper {
+  fun exitNodeOnFromPrefs(prefs: Ipn.Prefs): Boolean = prefs.AdvertiseRoutes.hasBothDefaultRoutes()
 }

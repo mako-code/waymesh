@@ -48,7 +48,7 @@ fun SearchView(
     viewModel: MainViewModel,
     navController: NavController,
     onNavigateBack: () -> Unit,
-    autoFocus: Boolean, // Pass true if coming from the main view, false otherwise.
+    autoFocus: Boolean,
 ) {
   val listState = rememberLazyListState()
   // This is a destination, so NavHost owns the Back gesture. A collapsible
@@ -59,8 +59,7 @@ fun SearchView(
           .safeDrawingPadding()
           .imePadding(),
   ) {
-    // Cursor and composing region changes belong to the input alone. The
-    // list only needs to see results as the debounced filter publishes them.
+    // Cursor and composing region changes belong to the input alone.
     SearchInput(viewModel, listState, onNavigateBack, autoFocus)
     SearchResults(viewModel, listState, navController)
   }

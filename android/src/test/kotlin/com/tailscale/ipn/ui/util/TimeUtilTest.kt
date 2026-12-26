@@ -12,29 +12,20 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
-import org.mockito.ArgumentMatchers.anyString
-import org.mockito.Mockito.doNothing
-import org.mockito.Mockito.mock
+import org.mockito.kotlin.mock
 
 class TimeUtilTest {
 
-  private lateinit var libtailscaleWrapperMock: LibtailscaleWrapper
   private lateinit var originalWrapper: LibtailscaleWrapper
 
   @Before
   fun setUp() {
-    libtailscaleWrapperMock = mock(LibtailscaleWrapper::class.java)
-    doNothing().`when`(libtailscaleWrapperMock).sendLog(anyString(), anyString())
-
-    // Store the original wrapper so we can reset it later
     originalWrapper = TSLog.libtailscaleWrapper
-    // Inject mock into TSLog
-    TSLog.libtailscaleWrapper = libtailscaleWrapperMock
+    TSLog.libtailscaleWrapper = mock()
   }
 
   @After
   fun tearDown() {
-    // Reset TSLog after each test to avoid side effects
     TSLog.libtailscaleWrapper = originalWrapper
   }
 
@@ -71,17 +62,8 @@ class TimeUtilTest {
   }
 
   @Test
-  fun durationInvalidMsUnits() {
-    val input = "5s10ms"
-    val actual = TimeUtil.duration(input)
-    assertNull("Should return null", actual)
-  }
-
-  @Test
-  fun durationInvalidUsUnits() {
-    val input = "5s10us"
-    val actual = TimeUtil.duration(input)
-    assertNull("Should return null", actual)
+  fun durationRejectsSubsecondUnits() {
+    for (input in listOf("5s10ms", "5s10us")) assertNull(input, TimeUtil.duration(input))
   }
 
   @Test
@@ -121,9 +103,6 @@ class TimeUtilTest {
 
   @Test
   fun testBadDInputString() {
-    val libtailscaleWrapperMock = mock(LibtailscaleWrapper::class.java)
-    doNothing().`when`(libtailscaleWrapperMock).sendLog(anyString(), anyString())
-
     val input = "1.0yy1.0w1.0d1.0h1.0m1.0s"
     val actual = TimeUtil.duration(input)
     assertNull("Should return null", actual)

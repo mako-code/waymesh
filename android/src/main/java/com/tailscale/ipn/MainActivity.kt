@@ -20,7 +20,6 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -68,7 +67,6 @@ import com.tailscale.ipn.mdm.ShowHide
 import com.tailscale.ipn.ui.components.LocalPeerTransition
 import com.tailscale.ipn.ui.dataSource.DNSSettingsDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.ExitNodePickerDataSourceImpl
-import com.tailscale.ipn.ui.dataSource.HealthDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.LoginActionsDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.LoginQRDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.PeerDetailsDataSourceImpl
@@ -191,7 +189,6 @@ internal suspend fun Lifecycle.collectQrLogins(pending: StateFlow<String?>, fini
 
 class MainActivity : ComponentActivity() {
   private lateinit var navController: NavHostController
-  private lateinit var vpnPermissionLauncher: ActivityResultLauncher<Intent>
   private lateinit var appViewModel: AppViewModel
   private lateinit var viewModel: MainViewModel
   private var deepLinkNavigator: DeepLinkNavigator? = null
@@ -267,13 +264,11 @@ class MainActivity : ComponentActivity() {
     else if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0)
         pendingDeepLink = deepLinkUri(intent)
 
-    // grab app to make sure it initializes
-    App.get()
-    appViewModel = (application as App).getAppScopedViewModel()
+    appViewModel = App.get().getAppScopedViewModel()
     viewModel =
         ViewModelProvider(this, MainViewModelFactory(appViewModel)).get(MainViewModel::class.java)
 
-    if (shouldSkipSetup()) setIntroScreenViewed(true)
+    if (shouldSkipSetup()) markIntroSeen()
     // (jonathan) TODO: Force the app to be portrait on small screens until we have
     // proper landscape layout support
     if (!isLandscapeCapable()) {
@@ -287,12 +282,12 @@ class MainActivity : ComponentActivity() {
     }
     installSplashScreen()
     configureWaymeshWindow()
-    vpnPermissionLauncher =
+    val vpnPermissionLauncher =
         registerForActivityResult(VpnPermissionContract()) { granted ->
           if (granted) {
             TSLog.d("VpnPermission", "VPN permission granted")
             appViewModel.setVpnPrepared(true)
-            if (!useQRCodeLogin() && Notifier.state.value == Ipn.State.NeedsLogin) {
+            if (!AndroidTVUtil.isAndroidTV() && Notifier.state.value == Ipn.State.NeedsLogin) {
               viewModel.startBrowserLogin()
             } else if (!App.get().startVPN()) {
               Toast.makeText(this, R.string.title_connection_failed, Toast.LENGTH_LONG).show()
@@ -304,7 +299,6 @@ class MainActivity : ComponentActivity() {
               showOtherVPNConflictDialog()
             } else {
               TSLog.d("VpnPermission", "Permission was denied by the user")
-              appViewModel.setVpnPrepared(false)
 
               AlertDialog.Builder(this)
                   .setTitle(R.string.vpn_permission_needed)
@@ -418,7 +412,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val frame =
-            if (AndroidTVUtil.isAndroidTV())
+            if (television)
                 Modifier.background(MaterialTheme.colorScheme.inverseSurface).universalFit()
             else Modifier
         Surface(modifier = frame) {
@@ -532,7 +526,7 @@ class MainActivity : ComponentActivity() {
                         useServer = { openPage(LoginWithCustomControlRoute) },
                         useKey = { openPage(LoginWithAuthKeyRoute) },
                         finish = {
-                          setIntroScreenViewed(true)
+                          markIntroSeen()
                           showIntro = false
                         },
                     )
@@ -588,13 +582,15 @@ class MainActivity : ComponentActivity() {
                 )
               }
               composable<HealthRoute> {
-                val dataSource = remember { HealthDataSourceImpl() }
                 HealthView(
                     vm = viewModel,
                     home = { navController.popBackStack<MainRoute>(false) },
                     exits = { openPage(ExitNodesRoute) },
                     backToSettings = { popPage() },
-                    dataSource = dataSource,
+                    currentWarnings =
+                        remember {
+                          App.get().healthNotifier?.currentWarnings ?: MutableStateFlow(emptySet())
+                        },
                 )
               }
               composable<MullvadRoute> { entry ->
@@ -719,7 +715,7 @@ class MainActivity : ComponentActivity() {
           LaunchedEffect(navController, showIntro) {
             if (television && showIntro && needsSetup()) {
               navController.navigate(IntroRoute)
-              setIntroScreenViewed(true)
+              markIntroSeen()
             }
           }
         }
@@ -751,7 +747,7 @@ class MainActivity : ComponentActivity() {
       }
     }
     lifecycleScope.launch {
-      if (useQRCodeLogin()) {
+      if (AndroidTVUtil.isAndroidTV()) {
         lifecycle.collectQrLogins(Notifier.browseToURL) { viewModel.browserLogin.finish() }
       } else {
         lifecycle.collectBrowserLogins(Notifier.browseToURL) { url ->
@@ -767,18 +763,11 @@ class MainActivity : ComponentActivity() {
         .setTitle(R.string.vpn_permission_denied)
         .setMessage(R.string.multiple_vpn_explainer)
         .setPositiveButton(R.string.go_to_settings) { _, _ ->
-          // Intent to open the VPN settings
           val intent = Intent(Settings.ACTION_VPN_SETTINGS)
           startActivity(intent)
         }
         .setNegativeButton(R.string.cancel, null)
         .show()
-  }
-
-  // Returns true if we should render a QR code instead of launching a browser
-  // for login requests
-  private fun useQRCodeLogin(): Boolean {
-    return AndroidTVUtil.isAndroidTV()
   }
 
   override fun onSaveInstanceState(outState: Bundle) {
@@ -910,8 +899,8 @@ class MainActivity : ComponentActivity() {
     return !getSharedPreferences("introScreen", Context.MODE_PRIVATE).getBoolean("seen", false)
   }
 
-  private fun setIntroScreenViewed(seen: Boolean) {
-    getSharedPreferences("introScreen", Context.MODE_PRIVATE).edit { putBoolean("seen", seen) }
+  private fun markIntroSeen() {
+    getSharedPreferences("introScreen", Context.MODE_PRIVATE).edit { putBoolean("seen", true) }
   }
 }
 

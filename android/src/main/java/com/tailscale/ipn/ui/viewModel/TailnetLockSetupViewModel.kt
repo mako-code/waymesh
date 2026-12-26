@@ -53,7 +53,7 @@ class TailnetLockSetupViewModel(
     _uiState.value = TailnetLockSetupState.Loading
     val result =
         awaitSingleCallback<IpnState.NetworkLockStatus> {
-          dataSource.loadStatus(viewModelScope, it)
+          dataSource.tailnetLockStatus(viewModelScope, it)
         }
     val status = result.getOrNull()
     _uiState.value =

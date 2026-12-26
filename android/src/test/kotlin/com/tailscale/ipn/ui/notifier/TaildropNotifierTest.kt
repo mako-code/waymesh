@@ -16,7 +16,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.tailscale.ipn.App
 import com.tailscale.ipn.InlineShareActionReceiver
+import com.tailscale.ipn.MemoryPreferences
 import com.tailscale.ipn.util.InlineShare
+import com.tailscale.ipn.util.InlineShareInboxStore
 import com.tailscale.ipn.util.PendingInlineShare
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -45,6 +47,14 @@ class TaildropNotifierTest {
   @Mock private lateinit var pendingIntents: MockedStatic<PendingIntent>
   @Mock(answer = Answers.RETURNS_SELF) private lateinit var intents: MockedConstruction<Intent>
 
+  private fun managerFor(context: Context): NotificationManagerCompat {
+    val manager = mock<NotificationManagerCompat>()
+    managers
+        .`when`<NotificationManagerCompat> { NotificationManagerCompat.from(context) }
+        .thenReturn(manager)
+    return manager
+  }
+
   @Test
   fun onlyTheFirstFileOfABatchMakesASound() {
     val batch = TaildropNotifier.FileBatch()
@@ -60,20 +70,18 @@ class TaildropNotifierTest {
           ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
         }
         .thenReturn(PackageManager.PERMISSION_GRANTED)
-    val manager = mock<NotificationManagerCompat>()
-    managers
-        .`when`<NotificationManagerCompat> { NotificationManagerCompat.from(context) }
-        .thenReturn(manager)
-    val notification = mock<Notification>()
+    val manager = managerFor(context)
+    lateinit var notification: Notification
     val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     assertEquals("Aa".hashCode(), "BB".hashCode())
     mockConstruction(
             NotificationCompat.Builder::class.java,
             withSettings().defaultAnswer(Answers.RETURNS_SELF),
         ) { builder, _ ->
+          notification = mock()
           whenever(builder.build()).thenReturn(notification)
         }
-        .use {
+        .use { builders ->
           for (id in listOf("Aa", "BB")) {
             val tapUri = mock<Uri>()
             val dismissUri = mock<Uri>()
@@ -81,6 +89,14 @@ class TaildropNotifierTest {
             uris
                 .`when`<Uri> { Uri.fromParts("waymesh-taildrop", id, "dismiss") }
                 .thenReturn(dismissUri)
+            val tapPending = mock<PendingIntent>()
+            val dismissPending = mock<PendingIntent>()
+            pendingIntents
+                .`when`<PendingIntent> { PendingIntent.getActivity(any(), any(), any(), any()) }
+                .thenReturn(tapPending)
+            pendingIntents
+                .`when`<PendingIntent> { PendingIntent.getBroadcast(any(), any(), any(), any()) }
+                .thenReturn(dismissPending)
             TaildropNotifier.notify(context, PendingInlineShare(id, InlineShare.Kind.TEXT, "hello"))
             val (tap, dismiss) = intents.constructed().takeLast(2)
             verify(tap).data = tapUri
@@ -90,6 +106,10 @@ class TaildropNotifierTest {
             verify(dismiss).putExtra(InlineShareActionReceiver.EXTRA_ID, id)
             pendingIntents.verify { PendingIntent.getActivity(context, 0, tap, flags) }
             pendingIntents.verify { PendingIntent.getBroadcast(context, 0, dismiss, flags) }
+            val builder = builders.constructed().last()
+            verify(builder).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            verify(builder).setContentIntent(tapPending)
+            verify(builder).setDeleteIntent(dismissPending)
             verify(manager).notify(id, 0, notification)
           }
         }
@@ -98,10 +118,7 @@ class TaildropNotifierTest {
   @Test
   fun dismissAfterSwipeNeverCancelsAnUnrelatedLegacyFileWithTheSameHash() {
     val context = mock<Context>()
-    val manager = mock<NotificationManagerCompat>()
-    managers
-        .`when`<NotificationManagerCompat> { NotificationManagerCompat.from(context) }
-        .thenReturn(manager)
+    val manager = managerFor(context)
     val first = "content://files/Aa"
     val second = "content://files/BB"
     assertEquals(first.hashCode(), second.hashCode())
@@ -124,16 +141,17 @@ class TaildropNotifierTest {
   @Test
   fun onlyPreUpgradeInboxEntriesCanCancelAnUntaggedInlineNotification() {
     val context = mock<Context>()
-    val manager = mock<NotificationManagerCompat>()
-    managers
-        .`when`<NotificationManagerCompat> { NotificationManagerCompat.from(context) }
-        .thenReturn(manager)
-    val legacy =
-        Json.decodeFromString<PendingInlineShare>(
-            """{"id":"Aa","kind":"TEXT","content":"old","received":1}""",
-        )
+    val manager = managerFor(context)
+    fun restore(raw: String): PendingInlineShare {
+      val prefs = MemoryPreferences()
+      prefs.edit().putString("inline_share_inbox", raw).apply()
+      return InlineShareInboxStore.load(prefs).single()
+    }
+
+    val legacy = restore("""[{"id":"Aa","kind":"TEXT","content":"old","received":1}]""")
+    assertEquals("old", legacy.content)
     val new = InlineReceipts().register(legacy.copy(id = "BB"))
-    val restored = Json.decodeFromString<PendingInlineShare>(Json.encodeToString(new))
+    val restored = restore(Json.encodeToString(listOf(new)))
     assertEquals(legacy.id.hashCode(), restored.id.hashCode())
     val old = mock<Notification> { on { channelId } doReturn App.FILE_CHANNEL_ID }
     old.deleteIntent = mock()

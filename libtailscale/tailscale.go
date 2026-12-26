@@ -22,20 +22,16 @@ import (
 	"tailscale.com/util/syspolicy/setting"
 )
 
-const (
-	logPrefKey               = "privatelogid"
-	loginMethodPrefKey       = "loginmethod"
-	customLoginServerPrefKey = "customloginserver"
-)
+const logPrefKey = "privatelogid"
 
 func newApp(dataDir string, hardwareAttestationPref bool, appCtx AppContext) Application {
 	a := &App{
 		dataDir: dataDir,
 		appCtx:  appCtx,
+		store:   &stateStore{appCtx: appCtx},
 		ready:   make(chan struct{}),
 	}
 
-	a.store = newStateStore(a.appCtx)
 	a.policyStore = &syspolicyStore{a: a}
 	netmon.RegisterInterfaceGetter(a.getInterfaces)
 	rsop.RegisterStore("DeviceHandler", setting.DeviceScope, a.policyStore)
@@ -75,8 +71,7 @@ func fatalErr(err error) {
 	log.Printf("fatal error: %v", err)
 }
 
-// osVersion returns android.os.Build.VERSION.RELEASE. " [nogoogle]" is appended
-// if Google Play services are not compiled in.
+// osVersion returns android.os.Build.VERSION.RELEASE.
 func (a *App) osVersion() string {
 	version, err := a.appCtx.GetOSVersion()
 	if err != nil {

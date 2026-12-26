@@ -112,11 +112,12 @@ class PeerCategorizerTest {
   }
 
   @Test
-  fun fullDnsSearchIsInvalidatedWhenAccountDisappears() {
+  fun fullDnsSearchIsInvalidatedWhenPolicyHidesAllDevices() {
     regenerate()
     val query = "ALPHA.EXAMPLE.TS.NET"
     assertEquals(listOf("a1"), stableIds(categorizer.groupedAndFilteredPeers(query).single()))
-    categorizer.clear()
+    hideDevices("current-user", "other-users", "tagged-devices")
+    regenerate()
     assertTrue(categorizer.groupedAndFilteredPeers(query).isEmpty())
     assertTrue(categorizer.peerSets.isEmpty())
   }

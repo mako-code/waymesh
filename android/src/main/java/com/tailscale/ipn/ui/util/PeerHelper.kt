@@ -27,16 +27,15 @@ data class PeerSet(
 }
 
 fun List<PeerSet>.withPinnedSection(pinnedIds: List<StableNodeID>): List<PeerSet> {
-  val ids = pinnedIds.distinct()
-  if (ids.isEmpty()) return this
+  val pinned = pinnedIds.toSet()
+  if (pinned.isEmpty()) return this
 
-  val pinned = ids.toSet()
   val byId = mutableMapOf<StableNodeID, Tailcfg.Node>()
   for (set in this) for (node in set.nodes) {
     if (node.StableID in pinned) byId[node.StableID] = node
   }
 
-  val pinnedNodes = ids.mapNotNull { byId[it] }
+  val pinnedNodes = pinned.mapNotNull { byId[it] }
   if (pinnedNodes.isEmpty()) return this
 
   val remaining = mapNotNull { set ->
@@ -61,12 +60,6 @@ class PeerCategorizer {
   var peerSets: List<PeerSet> = emptyList()
   var lastSearchResult: List<PeerSet> = emptyList()
   var lastSearchTerm: String = ""
-
-  fun clear() {
-    peerSets = emptyList()
-    lastSearchTerm = ""
-    lastSearchResult = emptyList()
-  }
 
   fun regenerateGroupedPeers(netmap: Netmap.NetworkMap) {
     val peers: List<Tailcfg.Node> = netmap.Peers.orEmpty()
@@ -95,12 +88,10 @@ class PeerCategorizer {
       val userId = peer.User
       val profile = netmap.userProfile(userId)
 
-      // Mullvad nodes should not be shown in the peer list
       if (peer.isMullvadNode) {
         continue
       }
 
-      // Hide devices based on MDM settings
       if (hideMyDevices && userId == me?.ID) {
         continue
       }
@@ -113,17 +104,13 @@ class PeerCategorizer {
         continue
       }
 
-      if (!grouped.containsKey(userId)) {
-        grouped[userId] = mutableListOf()
-      }
-
-      grouped[userId]?.add(peer)
+      grouped.getOrPut(userId) { mutableListOf() }.add(peer)
     }
 
     peerSets =
         grouped
-            .mapNotNull { (userId, peers) ->
-              PeerSet.create(
+            .map { (userId, peers) ->
+              PeerSet(
                   userId,
                   netmap.userProfile(userId)?.DisplayName,
                   peers.nodeSort(netmap),
@@ -165,7 +152,7 @@ class PeerCategorizer {
         matchDisplay || matchAddress || peer.Name.contains(searchTerm, ignoreCase = true)
       }
 
-      if (matchingPeers.isNotEmpty()) PeerSet(peerSet.id, peerSet.title, matchingPeers) else null
+      PeerSet.create(peerSet.id, peerSet.title, matchingPeers)
     }
 
     this.lastSearchResult = matchingSets

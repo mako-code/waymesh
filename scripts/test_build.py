@@ -116,13 +116,19 @@ class BuildTest(unittest.TestCase):
         self.script("bin/avdmanager", 'echo avd > "$ANDROID_AVD_HOME/$AVD.ini"')
         self.script("bin/emulator", """
             if [ "$1" = -list-avds ]; then echo "$AVD"; exit; fi
+            trap 'echo terminated >> calls; exit 0' TERM
             echo $$ > pid
             if [ "$CASE" = dead ]; then exit 1; fi
-            exec sleep 15
+            i=0
+            while [ "$i" -lt 150 ]; do
+                sleep 0.1
+                i=$((i + 1))
+            done
         """)
         self.script("bin/adb", r"""
             case "$*" in
-                devices) ;;
+                devices)
+                    if [ "$CASE" = occupied ]; then printf 'emulator-5554\tdevice\n'; fi ;;
                 "shell getprop sys.boot_completed")
                     while [ ! -s pid ]; do sleep 0.01; done
                     if [ "$CASE" = dead ]; then
@@ -134,9 +140,10 @@ class BuildTest(unittest.TestCase):
             esac
         """)
         self.script("tool/go", "echo suite >> calls")
-        for case in ("dead", "foreign", "owned"):
+        pid = self.root / "pid"
+        for case in ("occupied", "dead", "foreign", "owned"):
             with self.subTest(case=case):
-                (self.root / "pid").unlink(missing_ok=True)
+                pid.unlink(missing_ok=True)
                 calls = self.root / "calls"
                 calls.write_text("")
                 result = self.command(
@@ -144,7 +151,10 @@ class BuildTest(unittest.TestCase):
                     AVD="owned", RESPONDER="other" if case == "foreign" else "owned",
                 )
                 self.assertEqual(result.returncode == 0, case == "owned", result.stderr)
+                self.assertEqual(pid.exists(), case != "occupied")
                 expected = ["shell input keyevent 82", "suite"] if case == "owned" else []
+                if case in ("foreign", "owned"):
+                    expected.append("terminated")
                 self.assertEqual(calls.read_text().splitlines(), expected)
 
     def test_clean_dry_run(self):

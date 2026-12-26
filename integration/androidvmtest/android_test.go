@@ -406,17 +406,10 @@ func buildProbeAPK(t *testing.T, probePath string) string {
 	classesDir := filepath.Join(dir, "classes")
 	dexDir := filepath.Join(dir, "dex")
 	libDir := filepath.Join(dir, "apkroot", "lib", androidABI(t, *androidGOARCH))
-	if err := os.MkdirAll(kotlinSrcDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(classesDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(dexDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(libDir, 0755); err != nil {
-		t.Fatal(err)
+	for _, path := range []string{kotlinSrcDir, classesDir, dexDir, libDir} {
+		if err := os.MkdirAll(path, 0755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := copyFile(filepath.Join(libDir, "libnetprobe.so"), probePath, 0755); err != nil {
 		t.Fatal(err)
@@ -578,7 +571,7 @@ func repoRoot(t *testing.T) string {
 			}
 		}
 		parent := dir[:strings.LastIndex(dir, "/")]
-		if parent == "" || parent == dir {
+		if parent == "" {
 			t.Fatal("could not find repo root containing tool/go and go.mod")
 		}
 		dir = parent

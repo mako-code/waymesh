@@ -3,7 +3,6 @@
 
 package com.tailscale.ipn.update
 
-import android.content.SharedPreferences
 import com.tailscale.ipn.Everyday
 import com.tailscale.ipn.EverydayTools
 import com.tailscale.ipn.MemoryPreferences
@@ -12,6 +11,7 @@ import com.tailscale.ipn.allowAutomaticStart
 import com.tailscale.ipn.toolsPrefs
 import java.io.IOException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,6 +28,7 @@ import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class UpdateReconnectTest {
   private val prefs = MemoryPreferences()
   private val active = MutableStateFlow(true)
@@ -52,26 +53,8 @@ class UpdateReconnectTest {
 
   @Test
   fun aFailedDurableWriteMustNotStopTheTunnel() = runTest {
-    val failing =
-        object : SharedPreferences by prefs {
-          override fun edit(): SharedPreferences.Editor {
-            val editor = prefs.edit()
-            return object : SharedPreferences.Editor by editor {
-              override fun putBoolean(key: String, value: Boolean) = apply {
-                editor.putBoolean(key, value)
-              }
-
-              override fun commit(): Boolean {
-                editor.apply()
-                return false
-              }
-            }
-          }
-        }
-    val error = runCatching {
-      UpdateReconnect.stop(failing, active, 1, resumed) { error("Stop sent without recovery") }
-    }
-        .exceptionOrNull()
+    prefs.commitResult = false
+    val error = runCatching { stop { error("Stop sent without recovery") } }.exceptionOrNull()
     assertTrue(error is IOException)
     assertFalse(UpdateReconnect.pending(prefs))
   }
@@ -80,6 +63,7 @@ class UpdateReconnectTest {
   fun aRejectedStopLeavesNoReconnectRequest() = runTest {
     val error = runCatching { stop { false } }.exceptionOrNull()
     assertTrue(error is IOException)
+    assertEquals(0L, testScheduler.currentTime)
     assertFalse(UpdateReconnect.claimStop(1))
     assertFalse(UpdateReconnect.pending(prefs))
   }
@@ -89,6 +73,7 @@ class UpdateReconnectTest {
     // The service only claims stops after checking always-on, lockdown and management.
     val error = runCatching { stop { true } }.exceptionOrNull()
     assertTrue(error is IOException)
+    assertEquals(5_000L, testScheduler.currentTime)
     assertFalse(UpdateReconnect.claimStop(1))
     UpdateReconnect.restore(prefs, active) { error("Tunnel never stopped") }
     assertFalse(UpdateReconnect.pending(prefs))
@@ -186,6 +171,7 @@ class UpdateReconnectTest {
   fun aClaimedTimeoutKeepsRecoveryUntilTheTunnelCloses() = runTest {
     val failure = runCatching { stop { UpdateReconnect.claimStop(1) } }.exceptionOrNull()
     assertTrue(failure is IOException)
+    assertEquals(5_000L, testScheduler.currentTime)
     assertTrue(UpdateReconnect.pending(prefs))
     assertFalse(UpdateReconnect.claimStop(1))
     active.value = false
@@ -275,8 +261,10 @@ class UpdateReconnectTest {
     var starts = 0
     val start = { ++starts > 1 }
     UpdateReconnect.afterReplacement(prefs, active.value, wasActive = true, start)
+    assertEquals(1, starts)
     assertTrue(UpdateReconnect.pending(prefs))
     UpdateReconnect.restore(prefs, active, start)
+    assertEquals(2, starts)
     UpdateReconnect.afterReplacement(prefs, active.value, wasActive = true, start)
     UpdateReconnect.restore(prefs, active, start)
     assertEquals(2, starts)

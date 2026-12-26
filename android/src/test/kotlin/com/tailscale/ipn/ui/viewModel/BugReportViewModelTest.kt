@@ -3,9 +3,9 @@
 
 package com.tailscale.ipn.ui.viewModel
 
-import android.content.SharedPreferences
 import android.os.Bundle
 import com.tailscale.ipn.mdm.MDMSettings
+import com.tailscale.ipn.mdm.withTestPolicies
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -20,17 +20,14 @@ import org.mockito.kotlin.mock
 class BugReportViewModelTest {
   @Test
   fun generatesNoReportIfUploadWasDisabledWhileTheScreenWasOpen() = runTest {
-    val prefs = lazyOf(mock<SharedPreferences>())
-    val managed = mock<Bundle>()
-    val original = if (MDMSettings.isMDMConfigured) managed else null
-    try {
-      MDMSettings.loadFrom(prefs, managed)
+    withTestPolicies { policyPrefs ->
+      MDMSettings.loadFrom(policyPrefs, mock<Bundle>())
       val model = BugReportViewModel { MDMSettings.isMDMConfigured }
       val observed = mutableListOf<Boolean>()
       backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
         model.logsUploaded.take(2).toList(observed)
       }
-      MDMSettings.loadFrom(prefs, null)
+      MDMSettings.loadFrom(policyPrefs, null)
       yield()
       model.retry()
 
@@ -38,8 +35,6 @@ class BugReportViewModelTest {
       assertFalse(model.loading.value)
       assertFalse(model.failed.value)
       assertEquals("", model.bugReportID.value)
-    } finally {
-      MDMSettings.loadFrom(prefs, original)
     }
   }
 }

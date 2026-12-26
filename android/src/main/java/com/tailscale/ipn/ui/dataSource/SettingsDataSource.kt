@@ -5,40 +5,23 @@ package com.tailscale.ipn.ui.dataSource
 
 import com.tailscale.ipn.App
 import com.tailscale.ipn.mdm.MDMSettings
-import com.tailscale.ipn.ui.localapi.Client
-import com.tailscale.ipn.ui.model.Ipn
-import com.tailscale.ipn.ui.model.IpnState
 import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.notifier.Notifier
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 
-interface SettingsDataSource {
+interface SettingsDataSource : TailnetLockSetupDataSource {
   val netmap: StateFlow<Netmap.NetworkMap?>
-  val prefs: StateFlow<Ipn.Prefs?>
   val isMDMConfiguredFlow: StateFlow<Boolean>
-
-  fun tailnetLockStatus(
-      scope: CoroutineScope,
-      callback: (Result<IpnState.NetworkLockStatus>) -> Unit,
-  )
 
   fun isClientLoggingEnabled(): Boolean
 
   fun setClientLoggingEnabled(enabled: Boolean)
 }
 
-class SettingsDataSourceImpl : SettingsDataSource {
+class SettingsDataSourceImpl :
+    SettingsDataSource, TailnetLockSetupDataSource by TailnetLockSetupDataSourceImpl() {
   override val netmap = Notifier.netmap
-  override val prefs = Notifier.prefs
   override val isMDMConfiguredFlow = MDMSettings.isMDMConfiguredFlow
-
-  override fun tailnetLockStatus(
-      scope: CoroutineScope,
-      callback: (Result<IpnState.NetworkLockStatus>) -> Unit,
-  ) {
-    Client(scope).tailnetLockStatus(callback)
-  }
 
   override fun isClientLoggingEnabled() = App.get().isClientLoggingEnabled
 

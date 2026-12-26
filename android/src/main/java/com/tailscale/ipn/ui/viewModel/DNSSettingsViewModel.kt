@@ -20,7 +20,6 @@ import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.theme.off
 import com.tailscale.ipn.ui.theme.success
 import com.tailscale.ipn.util.TSLog
-import kotlin.coroutines.resume
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,7 +28,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.suspendCancellableCoroutine
 
 class DNSSettingsViewModelFactory(
     private val dataSource: DNSSettingsDataSource,
@@ -94,10 +92,9 @@ class DNSSettingsViewModel(
     retries.value++
   }
 
-  private suspend fun fetchDNSConfig(): Result<Tailcfg.DNSConfig> =
-      suspendCancellableCoroutine { cont ->
-        dataSource.dnsConfig(viewModelScope) { cont.resume(it) }
-      }
+  private suspend fun fetchDNSConfig(): Result<Tailcfg.DNSConfig> = awaitSingleCallback {
+    dataSource.dnsConfig(viewModelScope, it)
+  }
 
   private val privateDns = com.tailscale.ipn.NetworkChangeCallback.namedPrivateDns
 

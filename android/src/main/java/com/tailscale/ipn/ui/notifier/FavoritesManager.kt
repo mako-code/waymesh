@@ -3,6 +3,7 @@
 
 package com.tailscale.ipn.ui.notifier
 
+import com.tailscale.ipn.awaitSingleCallback
 import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Favorites
 import com.tailscale.ipn.ui.model.FavoritesRequest
@@ -11,7 +12,6 @@ import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.ProfileID
 import com.tailscale.ipn.ui.model.StableNodeID
 import com.tailscale.ipn.util.TSLog
-import kotlin.coroutines.resume
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -28,7 +28,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 
 class FavoritesManager(
     private val ipnStateFlow: StateFlow<Ipn.State>,
@@ -163,9 +162,7 @@ class FavoritesManager(
     _writing.value = true
 
     try {
-      val result = suspendCancellableCoroutine { cont ->
-        client.setFavorites(queued.request) { cont.resume(it) }
-      }
+      val result = awaitSingleCallback<Favorites> { client.setFavorites(queued.request, it) }
 
       if (queued.generation != generation) return
       result

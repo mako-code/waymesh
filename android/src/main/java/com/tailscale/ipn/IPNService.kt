@@ -97,7 +97,6 @@ open class IPNService : VpnService() {
 
   override fun onCreate() {
     super.onCreate()
-    // grab app to make sure it initializes
     app = App.get()
 
     // Android copies these settings into a tunnel when it is built. Check the
@@ -201,11 +200,7 @@ open class IPNService : VpnService() {
         START_STICKY
       }
       ACTION_START_FOREGROUND_ONLY -> {
-        // Start the foreground service notification without creating a VPN tunnel.
-        // This is used during interactive login so that Android does not freeze the process
-        // or restrict network access while the user completes auth in the browser.
-        // An abandoned browser sign-in must not pin this process in the
-        // foreground indefinitely. A real VPN start cancels this timeout.
+        // Keep the process alive during browser login. A tunnel start cancels the timeout.
         val active = app.getAppScopedViewModel().vpnActive
         if (!showForegroundNotification(login = !active.value)) {
           app.awaitingBrowser.value = false
@@ -264,8 +259,6 @@ open class IPNService : VpnService() {
         START_STICKY
       }
       else -> {
-        // This means that we were restarted after the service was killed
-        // (potentially due to OOM).
         if (UninitializedApp.get().isAbleToStartVPN() && !Everyday.held() && !Everyday.paused()) {
           if (!showForegroundNotification()) return failedStart()
           requestTunnel(restore = true)

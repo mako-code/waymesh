@@ -44,10 +44,6 @@ func (a *App) getInterfaces() ([]netmon.Interface, error) {
 	if err != nil {
 		return nil, err
 	}
-	jsonStr = strings.TrimSpace(jsonStr)
-	if jsonStr == "" {
-		return nil, nil
-	}
 
 	ifaces, st, err := ifaceparse.ParseInterfacesJSONAsNetmon([]byte(jsonStr))
 	if err != nil {
@@ -57,7 +53,6 @@ func (a *App) getInterfaces() ([]netmon.Interface, error) {
 	if st.IfacesSkipped > 0 || st.AddrsSkipped > 0 {
 		log.Printf("getInterfaces(JSON): parsed %d/%d ifaces, %d/%d addrs (skipped %d ifaces, %d addrs)",
 			st.IfacesParsed, st.IfacesTotal, st.AddrsParsed, st.AddrsTotal, st.IfacesSkipped, st.AddrsSkipped)
-
 	}
 
 	return ifaces, nil
@@ -110,7 +105,6 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) error {
 	}
 
 	if useExclude {
-		// For API 33+, use ExcludeRoute for LocalRoutes and AddRoute for Routes.
 		for _, route := range rcfg.Routes {
 			// Normalize route address; Builder.addRoute does not accept non-zero masked bits.
 			route = route.Masked()
@@ -132,23 +126,18 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) error {
 
 		b.logger.Logf("updateTUN: added %d routes (exclude-mode), localRoutes=%d", len(rcfg.Routes), len(rcfg.LocalRoutes))
 	} else {
-		// Older APIs: compute allowed-minus-disallowed prefixes and AddRoute them.
 		prefixesV4, prefixesV6, err := rangescalc.Calculate(rcfg.Routes, rcfg.LocalRoutes)
 		if err != nil {
 			b.logger.Logf("updateTUN: route calculation error: %v", err)
 			return err
 		}
 
-		for _, route := range prefixesV4 {
-			route = route.Masked()
-			if err := builder.AddRoute(route.Addr().String(), int32(route.Bits())); err != nil {
-				return err
-			}
-		}
-		for _, route := range prefixesV6 {
-			route = route.Masked()
-			if err := builder.AddRoute(route.Addr().String(), int32(route.Bits())); err != nil {
-				return err
+		for _, prefixes := range [][]netip.Prefix{prefixesV4, prefixesV6} {
+			for _, route := range prefixes {
+				route = route.Masked()
+				if err := builder.AddRoute(route.Addr().String(), int32(route.Bits())); err != nil {
+					return err
+				}
 			}
 		}
 
@@ -176,7 +165,6 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) error {
 	parcelFD, err := builder.Establish()
 	if err != nil {
 		if strings.Contains(err.Error(), "INTERACT_ACROSS_USERS") {
-			// Update VPN status if VPN interface cannot be created
 			b.logger.Logf("updateTUN: could not establish VPN because %v", err)
 			vpnService.service.UpdateVpnStatus(false)
 			return errMultipleUsers
@@ -210,7 +198,6 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) error {
 	return nil
 }
 
-// CloseVPN closes any active TUN devices.
 func (b *backend) CloseTUNs() {
 	b.lastCfg = nil
 	b.tunnelHasRun = false
@@ -230,13 +217,8 @@ func (b *backend) NetworkChanged(ifname string) {
 		}
 	}()
 
-	// Set the interface name and alert the monitor.
 	netmon.UpdateLastKnownDefaultRouteInterface(ifname)
-	if b.netMon != nil {
-		b.netMon.InjectEvent()
-	} else {
-		log.Printf("NetworkChanged: netMon is nil")
-	}
+	b.netMon.InjectEvent()
 }
 
 func (b *backend) getDNSBaseConfig() (ret dns.OSConfig, _ error) {
@@ -254,9 +236,6 @@ func (b *backend) getDNSBaseConfig() (ret dns.OSConfig, _ error) {
 	}()
 	baseConfig := b.androidNetwork.dnsConfig()
 	lines := strings.Split(baseConfig, "\n")
-	if len(lines) == 0 {
-		return dns.OSConfig{}, nil
-	}
 
 	config := dns.OSConfig{}
 	addrs := strings.Trim(lines[0], " \n")
@@ -283,8 +262,4 @@ func (b *backend) getDNSBaseConfig() (ret dns.OSConfig, _ error) {
 	}
 
 	return config, nil
-}
-
-func (b *backend) setCfg(rcfg *router.Config, dcfg *dns.OSConfig) error {
-	return b.settings(rcfg, dcfg)
 }

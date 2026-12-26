@@ -15,7 +15,6 @@ import com.tailscale.ipn.ui.view.ErrorDialogType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
@@ -72,6 +71,26 @@ internal class TrackedLoginDataSource(
       }
 }
 
+private class LoginSubmission {
+  private val _errorDialog = MutableStateFlow<ErrorDialogType?>(null)
+  val errorDialog = _errorDialog.asStateFlow()
+  private val _submitting = MutableStateFlow(false)
+  val submitting = _submitting.asStateFlow()
+
+  fun setError(error: ErrorDialogType?) {
+    _errorDialog.value = error
+  }
+
+  fun submit(onSuccess: () -> Unit, request: ((Result<Unit>) -> Unit) -> Unit) {
+    if (!_submitting.compareAndSet(false, true)) return
+    request { result ->
+      _submitting.value = false
+      result.onFailure { setError(ErrorDialogType.ADD_PROFILE_FAILED) }
+      result.onSuccess { onSuccess() }
+    }
+  }
+}
+
 class LoginWithAuthKeyViewModelFactory(
     private val loginActions: AuthKeyLoginDataSource,
 ) : ViewModelProvider.Factory {
@@ -87,29 +106,16 @@ class LoginWithAuthKeyViewModelFactory(
 class LoginWithAuthKeyViewModel(
     private val loginActions: AuthKeyLoginDataSource,
 ) : ViewModel() {
-  private val _errorDialog = MutableStateFlow<ErrorDialogType?>(null)
-  val errorDialog: StateFlow<ErrorDialogType?> = _errorDialog.asStateFlow()
-  private val _submitting = MutableStateFlow(false)
-  val submitting: StateFlow<Boolean> = _submitting.asStateFlow()
+  private val submission = LoginSubmission()
+  val errorDialog = submission.errorDialog
+  val submitting = submission.submitting
 
-  // Sets the auth key and invokes the login flow
   fun setAuthKey(authKey: String, onSuccess: () -> Unit) {
-    // The most basic of checks for auth key syntax
-    if (authKey.isEmpty()) {
-      _errorDialog.value = ErrorDialogType.INVALID_AUTH_KEY
-      return
-    }
-    if (!_submitting.compareAndSet(false, true)) return
-    loginActions.loginWithAuthKey(viewModelScope, authKey) {
-      _submitting.value = false
-      it.onFailure { _errorDialog.value = ErrorDialogType.ADD_PROFILE_FAILED }
-      it.onSuccess { onSuccess() }
-    }
+    if (authKey.isEmpty()) return submission.setError(ErrorDialogType.INVALID_AUTH_KEY)
+    submission.submit(onSuccess) { loginActions.loginWithAuthKey(viewModelScope, authKey, it) }
   }
 
-  fun clearErrorDialog() {
-    _errorDialog.value = null
-  }
+  fun clearErrorDialog() = submission.setError(null)
 }
 
 class LoginWithCustomControlURLViewModelFactory(
@@ -127,28 +133,18 @@ class LoginWithCustomControlURLViewModelFactory(
 class LoginWithCustomControlURLViewModel(
     private val loginActions: CustomControlURLLoginDataSource,
 ) : ViewModel() {
-  private val _errorDialog = MutableStateFlow<ErrorDialogType?>(null)
-  val errorDialog: StateFlow<ErrorDialogType?> = _errorDialog.asStateFlow()
-  private val _submitting = MutableStateFlow(false)
-  val submitting: StateFlow<Boolean> = _submitting.asStateFlow()
+  private val submission = LoginSubmission()
+  val errorDialog = submission.errorDialog
+  val submitting = submission.submitting
 
-  // Sets the custom control URL and invokes the login flow
   fun setControlURL(urlStr: String, onSuccess: () -> Unit) {
-    if (!validControlServer(urlStr)) {
-      _errorDialog.value = ErrorDialogType.INVALID_CUSTOM_URL
-      return
-    }
-    if (!_submitting.compareAndSet(false, true)) return
-    loginActions.loginWithCustomControlURL(viewModelScope, urlStr) {
-      _submitting.value = false
-      it.onFailure { _errorDialog.value = ErrorDialogType.ADD_PROFILE_FAILED }
-      it.onSuccess { onSuccess() }
+    if (!validControlServer(urlStr)) return submission.setError(ErrorDialogType.INVALID_CUSTOM_URL)
+    submission.submit(onSuccess) {
+      loginActions.loginWithCustomControlURL(viewModelScope, urlStr, it)
     }
   }
 
-  fun clearErrorDialog() {
-    _errorDialog.value = null
-  }
+  fun clearErrorDialog() = submission.setError(null)
 }
 
 // The engine can fall back to its default if given a malformed control URL.

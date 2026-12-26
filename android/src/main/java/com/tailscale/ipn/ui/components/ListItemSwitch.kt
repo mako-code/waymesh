@@ -3,25 +3,25 @@
 
 package com.tailscale.ipn.ui.components
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import com.tailscale.ipn.ui.theme.listItem
-import com.tailscale.ipn.ui.view.TintedSwitch
 
 @Composable
 fun ListItemSwitch(
-    titleRes: Int = 0,
-    title: String? = null,
+    @StringRes titleRes: Int,
     subtitle: String? = null,
     isOn: Boolean,
     enabled: Boolean = true,
-    onToggle: (Boolean) -> Unit = {},
+    onToggle: (Boolean) -> Unit,
 ) {
   ListItem(
       modifier =
@@ -33,21 +33,9 @@ fun ListItemSwitch(
           ),
       colors = MaterialTheme.colorScheme.listItem,
       headlineContent = {
-        Text(
-            title ?: stringResource(titleRes),
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        Text(stringResource(titleRes), style = MaterialTheme.typography.bodyMedium)
       },
-      supportingContent =
-          subtitle?.let {
-            {
-              Text(
-                  it,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          },
-      trailingContent = { TintedSwitch(checked = isOn, onCheckedChange = null, enabled = enabled) },
+      supportingContent = listItemSupportingContent(subtitle),
+      trailingContent = { Switch(checked = isOn, onCheckedChange = null, enabled = enabled) },
   )
 }

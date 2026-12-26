@@ -6,6 +6,7 @@ package com.tailscale.ipn.ui.viewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.tailscale.ipn.awaitSingleCallback
 import com.tailscale.ipn.ui.dataSource.TaildropDataSource
 import com.tailscale.ipn.ui.dataSource.TaildropPeers
 import com.tailscale.ipn.ui.dataSource.TaildropSender
@@ -15,8 +16,8 @@ import com.tailscale.ipn.ui.dataSource.taildropSenders
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.view.ErrorDialogType
-import kotlin.collections.filter
-import kotlin.collections.orEmpty
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -41,12 +42,10 @@ class TaildropViewModelFactory(
 class TaildropViewModel(
     private val dataSource: TaildropDataSource,
 ) : ViewModel() {
-  private val TAG = "TaildropViewModel"
   private val requestedTransfers = dataSource.requestedTransfers
   private val currentSender
     get() = dataSource.netmap.currentTaildropSender()
 
-  // Represents the state of a file transfer
   enum class TransferState {
     SENDING,
     SENT,
@@ -82,7 +81,6 @@ class TaildropViewModel(
   private val _peers = MutableStateFlow<TaildropPeers?>(null)
   val peers = _peers.asStateFlow()
 
-  // Non-null if there's an error to be rendered.
   private val _showDialog = MutableStateFlow<ErrorDialogType?>(null)
   val showDialog: StateFlow<ErrorDialogType?> = _showDialog.asStateFlow()
 
@@ -114,12 +112,8 @@ class TaildropViewModel(
             loading.value = true
             loadFailed.value = false
           }
-          val result =
-              kotlinx.coroutines.suspendCancellableCoroutine<Result<TaildropPeers>> { cont ->
-                dataSource.loadPeers(kotlinx.coroutines.CoroutineScope(cont.context)) {
-                  cont.resumeWith(Result.success(it))
-                }
-              }
+          val scope = CoroutineScope(currentCoroutineContext())
+          val result = awaitSingleCallback<TaildropPeers> { dataSource.loadPeers(scope, it) }
           if (sender != currentSender) return@collectLatest
           result.onSuccess { if (it.sender == sender) _peers.value = it }
           loadFailed.value = _peers.value == null
@@ -163,18 +157,12 @@ class TaildropViewModel(
     return (sent / total).coerceIn(0.0, 1.0)
   }
 
-  // Calculates the overall state of a set of file transfers.
-  // peerId: The peer ID to check for transfers.
-  // transfers: The list of outgoing file transfers for the peer.
   private fun transferState(transfers: List<Ipn.OutgoingFile>): TransferState? {
-    // No transfers? Nothing state
     if (transfers.isEmpty()) return null
 
     return if (transfers.all { it.Finished }) {
-      // Everything done?  SENT if all succeeded, FAILED if any failed.
       if (transfers.any { !it.Succeeded }) TransferState.FAILED else TransferState.SENT
     } else {
-      // Not complete, we're still sending
       TransferState.SENDING
     }
   }

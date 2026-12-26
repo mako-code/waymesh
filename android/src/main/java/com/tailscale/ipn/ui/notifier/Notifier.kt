@@ -381,8 +381,6 @@ object Notifier {
     watchJob = null
   }
 
-  // NotifyWatchOpt is a bitmask of options supplied to the notifier to specify which
-  // what we want to see on the Notify bus
   private enum class NotifyWatchOpt(val value: Int) {
     InitialState(2),
     Prefs(4),
@@ -461,7 +459,7 @@ object Notifier {
     if (self != null) {
       next =
           next.copy(
-              SelfNode = self.withDisplayNames(next.magicDNSSuffix()),
+              SelfNode = self.withDisplayNames(next.SelfNode.magicDNSSuffix()),
               AllCaps = self.capabilities(),
           )
     }
@@ -472,7 +470,7 @@ object Notifier {
     }
     val changed = notify.PeersChanged
     if (!changed.isNullOrEmpty()) {
-      val suffix = next.magicDNSSuffix()
+      val suffix = next.SelfNode.magicDNSSuffix()
       next =
           next.copy(
               Peers =
@@ -604,8 +602,6 @@ object Notifier {
     }
     return true
   }
-
-  private fun Netmap.NetworkMap.magicDNSSuffix(): String = SelfNode.magicDNSSuffix()
 
   private fun Tailcfg.Node.magicDNSSuffix(): String {
     val name = Name.trim('.')

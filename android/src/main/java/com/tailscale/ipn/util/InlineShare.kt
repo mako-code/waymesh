@@ -80,7 +80,6 @@ data class PendingInlineShare(
     val id: String = UUID.randomUUID().toString(),
     val kind: InlineShare.Kind,
     val content: String,
-    val received: Long = System.currentTimeMillis(),
     // SAF URI of the saved file: backs the open-file fallback and delete-on-open for URLs.
     val uri: String? = null,
     // Absent on inbox entries saved before notifications were keyed by their full ID.

@@ -12,9 +12,6 @@ import androidx.work.WorkerParameters;
 
 import com.tailscale.ipn.util.TSLog;
 
-/**
- * A worker that exists to support IPNReceiver.
- */
 public final class StartVPNWorker extends Worker {
 
     public StartVPNWorker(Context appContext, WorkerParameters workerParams) {

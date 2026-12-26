@@ -27,7 +27,6 @@
 <string name="nextdns_id_error">That isn\'t a NextDNS profile ID or address.</string>
 <string name="tools_title">Connection controls</string>
 <string name="tools_open">Open</string>
-<string name="tools_disconnect">Disconnect</string>
 <string name="tools_paused">Paused</string>
 <string name="tools_overdue">Automatic resume is overdue. Tap Connect to try again.</string>
 <string name="tools_until">Paused until %1$s</string>

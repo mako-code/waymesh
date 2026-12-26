@@ -32,7 +32,6 @@ class VPNServiceBuilder(
   }
 
   override fun excludeRoute(p0: String, p1: Int) {
-    // Only run this for API level 33 and up
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       val inetAddress = InetAddress.getByName(p0)
       val prefix = AndroidIpPrefix(inetAddress, p1)

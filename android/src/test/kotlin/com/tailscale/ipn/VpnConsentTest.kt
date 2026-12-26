@@ -96,6 +96,7 @@ class VpnConsentTest {
         }
         // prepare() can disconnect another VPN.
         vpn.verify({ VpnService.prepare(app) }, times(if (ready) 1 else 0))
+        vpn.verifyNoMoreInteractions()
       }
       verify(pending, times(if (ready && consent) 1 else 0)).send()
       verify(context, times(if (accepted) 0 else 1)).startActivity(any())

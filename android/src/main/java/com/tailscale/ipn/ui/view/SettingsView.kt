@@ -42,26 +42,24 @@ import com.tailscale.ipn.ui.dataSource.SettingsDataSource
 import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.util.AndroidTVUtil.isAndroidTV
-import com.tailscale.ipn.ui.util.AppVersion
 import com.tailscale.ipn.ui.util.Lists
+import com.tailscale.ipn.ui.util.shortAppVersion
 import com.tailscale.ipn.ui.viewModel.AppViewModel
 import com.tailscale.ipn.ui.viewModel.DNSSettingsViewModel
-import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 import com.tailscale.ipn.ui.viewModel.SettingsNav
 import com.tailscale.ipn.ui.viewModel.SettingsViewModel
 import com.tailscale.ipn.ui.viewModel.SettingsViewModelFactory
 import com.tailscale.ipn.update.Updater
 import com.tailscale.ipn.update.release
-import kotlin.Boolean
 
 @Composable
 fun SettingsView(
     settingsNav: SettingsNav,
     dataSource: SettingsDataSource,
     dnsModel: DNSSettingsViewModel,
-    mainViewModel: MainViewModel = viewModel(),
-    appViewModel: AppViewModel = viewModel(),
+    mainViewModel: MainViewModel,
+    appViewModel: AppViewModel,
 ) {
   val handler = LocalUriHandler.current
   val context = androidx.compose.ui.platform.LocalContext.current
@@ -113,21 +111,13 @@ fun SettingsView(
                   exitPolicy.value == ShowHide.Show &&
                       mainViewModel.ipnState.collectAsStateWithLifecycle().value ==
                           com.tailscale.ipn.ui.model.Ipn.State.Running,
-              exitDetail =
-                  when (exit?.state) {
-                    null -> null
-                    NodeState.OFFLINE_ENABLED,
-                    NodeState.OFFLINE_MDM -> stringResource(R.string.wm_exit_unavailable)
-                    NodeState.WAITING -> stringResource(R.string.wm_exit_waiting)
-                    NodeState.RUNNING_AS_EXIT_NODE -> stringResource(R.string.running_exit_node)
-                    else -> exit?.name ?: stringResource(R.string.none)
-                  },
+              exitDetail = exit?.label(),
               showTailnetLock = showTailnetLock.value == ShowHide.Show,
               showSubnetRouting = useTailscaleSubnets.value == AlwaysNeverUserDecides.UserDecides,
               isClientRemoteLoggingEnabled = isMDMConfigured || isClientRemoteLoggingEnabled,
               isMDMConfigured = isMDMConfigured,
               isDebugBuild = BuildConfig.DEBUG,
-              appVersion = AppVersion.Short(),
+              appVersion = shortAppVersion,
               showUpdates = remember(context, isMDMConfigured) { Updater.isSupported(context) },
               update =
                   update.release?.let {
@@ -210,6 +200,21 @@ private fun SettingsScreen(
     onLoggingToggle: (Boolean) -> Unit,
     openAdmin: () -> Unit,
 ) {
+  @Composable
+  fun ClientLoggingSwitch() {
+    ListItemSwitch(
+        R.string.client_remote_logging_enabled,
+        subtitle =
+            stringResource(
+                if (state.isMDMConfigured) R.string.client_remote_logging_enabled_subtitle_mdm
+                else R.string.client_remote_logging_enabled_subtitle,
+            ),
+        isOn = state.isClientRemoteLoggingEnabled,
+        enabled = !state.isMDMConfigured,
+        onToggle = onLoggingToggle,
+    )
+  }
+
   SettingsPage(R.string.settings_title, nav.onNavigateBackHome, isTv = isTv) {
     if (!isTv) {
       val scene = sceneClock(840)
@@ -295,24 +300,13 @@ private fun SettingsScreen(
             WaymeshLink(R.drawable.clipboard, R.string.bug_report, nav.onNavigateToBugReport)
             WaymeshLink(
                 R.drawable.info,
-                R.string.about_tailscale,
+                R.string.about_view_header,
                 nav.onNavigateToAbout,
                 state.appVersion,
             )
             if (state.showUpdates)
                 WaymeshLink(R.drawable.wm_update, R.string.update_title, nav.updates, state.update)
-            ListItemSwitch(
-                R.string.client_remote_logging_enabled,
-                subtitle =
-                    stringResource(
-                        if (state.isMDMConfigured)
-                            R.string.client_remote_logging_enabled_subtitle_mdm
-                        else R.string.client_remote_logging_enabled_subtitle,
-                    ),
-                isOn = state.isClientRemoteLoggingEnabled,
-                enabled = !state.isMDMConfigured,
-                onToggle = onLoggingToggle,
-            )
+            ClientLoggingSwitch()
           }
         }
         if (state.isDebugBuild)
@@ -360,17 +354,7 @@ private fun SettingsScreen(
           }
 
           Lists.ItemDivider()
-          ListItemSwitch(
-              R.string.client_remote_logging_enabled,
-              subtitle =
-                  stringResource(
-                      if (state.isMDMConfigured) R.string.client_remote_logging_enabled_subtitle_mdm
-                      else R.string.client_remote_logging_enabled_subtitle,
-                  ),
-              isOn = state.isClientRemoteLoggingEnabled,
-              enabled = !state.isMDMConfigured,
-              onToggle = onLoggingToggle,
-          )
+          ClientLoggingSwitch()
 
           state.managedByOrganization?.let {
             Lists.ItemDivider()
@@ -388,7 +372,7 @@ private fun SettingsScreen(
 
           Lists.ItemDivider()
           ListItemText(
-              R.string.about_tailscale,
+              R.string.about_view_header,
               subtitle = "${stringResource(id = R.string.version)} ${state.appVersion}",
               onClick = nav.onNavigateToAbout,
           )

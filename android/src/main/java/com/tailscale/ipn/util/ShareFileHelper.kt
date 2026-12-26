@@ -21,8 +21,8 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import libtailscale.Libtailscale
@@ -55,9 +55,8 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
     Libtailscale.setShareFileHelper(this)
   }
 
-  val taildropPrompt = MutableSharedFlow<Unit>(replay = 1)
-
-  fun observeTaildropPrompt(): Flow<Unit> = taildropPrompt
+  private val _taildropPrompt = MutableSharedFlow<Unit>(replay = 1)
+  val taildropPrompt = _taildropPrompt.asSharedFlow()
 
   @Volatile private var directoryReady: CompletableDeferred<Unit>? = null
 
@@ -95,7 +94,7 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
           directoryReady?.takeIf { it.isActive }
               ?: CompletableDeferred<Unit>().also {
                 directoryReady = it
-                scope?.launch { taildropPrompt.emit(Unit) }
+                scope?.launch { _taildropPrompt.emit(Unit) }
               }
         }
     if (kotlinx.coroutines.withTimeoutOrNull(120_000L) { gate.await() } == null) {

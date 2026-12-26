@@ -5,6 +5,7 @@ package com.tailscale.ipn.ui.viewModel
 
 import com.tailscale.ipn.ui.dataSource.AuthKeyLoginDataSource
 import com.tailscale.ipn.ui.dataSource.CustomControlURLLoginDataSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -156,9 +157,13 @@ class BrowserLoginTest {
     val login = BrowserLogin(this)
     val source = CustomLogin()
     val tracked = TrackedLoginDataSource(login, mock(), source, {}) { backgroundScope }
-    var replies = 0
-    login.start { it(Result.success(Unit)) }
-    tracked.loginWithCustomControlURL(this, "https://hs.example.com") { replies++ }
+    val replies = mutableListOf<Result<Unit>>()
+    lateinit var original: (Result<Unit>) -> Unit
+    login.start { original = it }
+    tracked.loginWithCustomControlURL(this, "https://hs.example.com") { replies += it }
+    assertEquals(LoginStatus.Waiting, login.state.value)
+    original(Result.failure(IllegalStateException("late failure")))
+    runCurrent()
     assertEquals(LoginStatus.Waiting, login.state.value)
     // The browser can open before the request returns.
     login.finish()
@@ -166,7 +171,7 @@ class BrowserLoginTest {
     source.requests.single()(Result.success(Unit))
     runCurrent()
     advanceUntilIdle()
-    assertEquals(1, replies)
+    assertTrue(replies.single().isSuccess)
     assertEquals(LoginStatus.Idle, login.state.value)
     assertFalse(AccountMutations.state.value.busy)
   }
@@ -247,6 +252,8 @@ class BrowserLoginTest {
     backend.cancel()
     runCurrent()
     assertFalse(AccountMutations.state.value.busy)
+    assertTrue(replies.single().exceptionOrNull() is CancellationException)
+    assertEquals(LoginStatus.Failed, login.state.value)
     source.requests.single()(Result.success(Unit))
     runCurrent()
     assertTrue(replies.single().isFailure)

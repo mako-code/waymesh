@@ -10,9 +10,6 @@ import androidx.work.ForegroundInfo;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
-/**
- * A worker that exists to support IPNReceiver.
- */
 public final class StopVPNWorker extends Worker {
 
     public StopVPNWorker(

@@ -280,8 +280,8 @@ internal class UpdateLifecycle(
 /**
  * Finds, downloads and installs new releases from GitHub.
  *
- * Checks run only while the app is open, so there is no background work. Android accepts an update
- * only from the same signer and asks the user to confirm it.
+ * Automatic checks start when the app enters the foreground and can finish after a pause. Android
+ * accepts an update only from the same signer and asks the user to confirm it.
  */
 internal object Updater {
   private const val TAG = "Updater"

@@ -18,7 +18,6 @@ import androidx.work.workDataOf
 import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.util.TSLog
-import kotlinx.coroutines.CompletableDeferred
 
 /**
  * Test-only worker used by emulator integration tests to log a debug APK into a local testcontrol
@@ -63,15 +62,9 @@ class IntegrationLoginWorker(context: Context, params: WorkerParameters) :
           LoggedOut = false
         }
 
-    await<Unit> { client.editPrefsAndStart(maskedPrefs, authKey, it) }.getOrThrow()
-    await<Unit> { client.startLoginInteractive(it) }.getOrThrow()
+    awaitSingleCallback<Unit> { client.editPrefsAndStart(maskedPrefs, authKey, it) }.getOrThrow()
+    awaitSingleCallback(client::startLoginInteractive).getOrThrow()
     app.startVPN()
-  }
-
-  private suspend fun <T> await(call: ((kotlin.Result<T>) -> Unit) -> Unit): kotlin.Result<T> {
-    val result = CompletableDeferred<kotlin.Result<T>>()
-    call { result.complete(it) }
-    return result.await()
   }
 
   companion object {

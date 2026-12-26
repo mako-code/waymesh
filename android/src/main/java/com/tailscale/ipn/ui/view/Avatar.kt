@@ -37,10 +37,9 @@ import com.tailscale.ipn.ui.util.conditional
 @Composable
 fun Avatar(
     profile: IpnLocal.LoginProfile?,
-    size: Int = 50,
+    size: Int,
     isTv: Boolean,
     action: (() -> Unit)? = null,
-    isFocusable: Boolean = false,
 ) {
   val isFocused = remember { mutableStateOf(false) }
   val focusManager = LocalFocusManager.current
@@ -48,18 +47,12 @@ fun Avatar(
   val isIconLoaded = remember(pictureUrl) { mutableStateOf(false) }
   val interactionSource = remember { MutableInteractionSource() }
 
-  // Outer Box for the larger focusable and clickable area
   Box(
       contentAlignment = Alignment.Center,
       modifier =
           Modifier.conditional(isTv, { padding(4.dp) })
-              .conditional(
-                  isTv && isFocusable,
-                  {
-                    size((size * 1.5f).dp) // Focusable area is larger than the avatar
-                  },
-              )
-              .clip(CircleShape) // Ensure both the focus and click area are circular
+              .conditional(isTv && action != null, { size((size * 1.5f).dp) })
+              .clip(CircleShape)
               .background(
                   if (isFocused.value) MaterialTheme.colorScheme.surface else Color.Transparent,
               )
@@ -72,16 +65,15 @@ fun Avatar(
                     semantics { contentDescription = label }
                         .clickable(
                             interactionSource = interactionSource,
-                            indication = ripple(bounded = true), // Ripple inside circular bounds
+                            indication = ripple(bounded = true),
                             onClick = {
                               action?.invoke()
-                              focusManager.clearFocus() // Clear focus after clicking the avatar
+                              focusManager.clearFocus()
                             },
                         )
                   },
               ),
   ) {
-    // Inner Box to hold the avatar content (Icon or AsyncImage)
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier.size(size.dp).clip(CircleShape),
@@ -90,16 +82,10 @@ fun Avatar(
         Icon(
             imageVector = Icons.Default.Person,
             contentDescription = null,
-            modifier =
-                Modifier.conditional(
-                        isTv,
-                        { size((size * 0.8f).dp) },
-                    )
-                    .clip(CircleShape), // Icon size slightly smaller than the Box
+            modifier = Modifier.conditional(isTv, { size((size * 0.8f).dp) }).clip(CircleShape),
         )
       }
 
-      // Overlay the profile picture if available
       pictureUrl?.let { url ->
         AsyncImage(
             model = url,

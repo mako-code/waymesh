@@ -14,14 +14,12 @@ import android.content.RestrictionsManager
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
-import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
-import androidx.core.net.toUri
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
@@ -40,7 +38,6 @@ import com.tailscale.ipn.ui.viewModel.AppRules
 import com.tailscale.ipn.ui.viewModel.AppViewModel
 import com.tailscale.ipn.ui.viewModel.AppViewModelFactory
 import com.tailscale.ipn.update.UpdateReconnect
-import com.tailscale.ipn.util.FeatureFlags
 import com.tailscale.ipn.util.HardwareKeyStore
 import com.tailscale.ipn.util.NoSuchKeyException
 import com.tailscale.ipn.util.ShareFileHelper
@@ -74,8 +71,6 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     const val FILE_CHANNEL_ID = "tailscale-files"
     const val KEY_EXPIRY_CHANNEL_ID = "tailscale-key-expiry"
     const val KEY_EXPIRY_NOTIFICATION_ID = 3
-    // Key to store the SAF URI in EncryptedSharedPreferences.
-    private val PREF_KEY_SAF_URI = "saf_directory_uri"
     private const val TAG = "App"
     private val interfaceJson = Json { encodeDefaults = true }
     private lateinit var appInstance: App
@@ -92,12 +87,8 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
   }
 
   val dns = DnsConfig()
-  private lateinit var connectivityManager: ConnectivityManager
   private lateinit var app: libtailscale.Application
-  override val viewModelStore: ViewModelStore
-    get() = appViewModelStore
-
-  private val appViewModelStore: ViewModelStore by lazy { ViewModelStore() }
+  override val viewModelStore: ViewModelStore by lazy { ViewModelStore() }
   var healthNotifier: HealthNotifier? = null
   lateinit var favoritesManager: FavoritesManager
 
@@ -109,12 +100,7 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     Log.d(s, s1)
   }
 
-  fun getLibtailscaleApp(): libtailscale.Application {
-    if (!isInitialized) {
-      initOnce() // Calls the synchronized initialization logic
-    }
-    return app
-  }
+  fun getLibtailscaleApp(): libtailscale.Application = app
 
   override fun onCreate() {
     super.onCreate()
@@ -167,7 +153,7 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     WaymeshWidget.refresh(this)
   }
 
-  @Volatile private var isInitialized = false
+  private var isInitialized = false
 
   @Synchronized
   private fun initOnce() {
@@ -179,8 +165,7 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
   }
 
   private fun initializeApp() {
-    // Check if a directory URI has already been stored.
-    val storedUri = getStoredDirectoryUri()
+    val storedUri = TaildropDirectoryStore.loadSavedDir(getEncryptedPrefs())
     val rm = getSystemService(Context.RESTRICTIONS_SERVICE) as RestrictionsManager
     val restrictions = MDMSettings.resolveRestrictions(this, rm)
     val hardwareAttestation =
@@ -193,15 +178,11 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     // at which point the device may have already registered with the wrong hostname.
     MDMSettings.loadFrom(lazy { getEncryptedPrefs() }, restrictions)
 
-    if (storedUri != null && storedUri.toString().startsWith("content://")) {
-      startLibtailscale(storedUri.toString(), hardwareAttestation)
-    } else {
-      startLibtailscale(this.filesDir.absolutePath, hardwareAttestation)
-    }
+    startLibtailscale(storedUri?.toString() ?: filesDir.absolutePath, hardwareAttestation)
     healthNotifier =
         HealthNotifier(Notifier.health, Notifier.state, applicationScope, notificationManager)
     favoritesManager = FavoritesManager(Notifier.state, Notifier.netmap, applicationScope)
-    connectivityManager = this.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    val connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     NextDns.load(this)
     NetworkChangeCallback.monitorDnsChanges(connectivityManager, dns)
     VpnValidation.monitor(connectivityManager, applicationScope)
@@ -281,13 +262,8 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
             else KeyExpiryNotificationScheduler.schedule(this@App, expiry, notice)
           }
     }
-    FeatureFlags.initialize(mapOf("enable_new_search" to true))
   }
 
-  /**
-   * Called when a SAF directory URI is available (either already stored or chosen). We must restart
-   * Tailscale because directFileRoot must be set before LocalBackend starts being used.
-   */
   fun startLibtailscale(directFileRoot: String, hardwareAttestation: Boolean) {
     app = Libtailscale.start(this.filesDir.absolutePath, directFileRoot, hardwareAttestation, this)
     ShareFileHelper.init(this, directFileRoot, applicationScope)
@@ -297,7 +273,7 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
 
   private fun initViewModels() {
     appViewModel =
-        ViewModelProvider(this, AppViewModelFactory(this, ShareFileHelper.observeTaildropPrompt()))
+        ViewModelProvider(this, AppViewModelFactory(this, ShareFileHelper.taildropPrompt))
             .get(AppViewModel::class.java)
   }
 
@@ -331,8 +307,6 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     }
   }
 
-  // decryptFromPref decrypts a encrypted preference using the Jetpack Security
-  // library and returns the plaintext.
   @Throws(IOException::class, GeneralSecurityException::class)
   override fun decryptFromPref(prefKey: String?): String? {
     return getEncryptedPrefs().getString(prefKey, null)
@@ -365,11 +339,6 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
   @Throws(IOException::class, GeneralSecurityException::class)
   fun getEncryptedPrefs(): SharedPreferences = statePreferences
 
-  fun getStoredDirectoryUri(): Uri? {
-    val uriString = getEncryptedPrefs().getString(PREF_KEY_SAF_URI, null)
-    return uriString?.toUri()
-  }
-
   /*
    * setAbleToStartVPN remembers whether or not we're able to start the VPN
    * by storing this in a shared preference. This allows us to check this
@@ -381,7 +350,6 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
   }
 
   override fun getDeviceName(): String {
-    // Try user-defined device name first
     android.provider.Settings.Global.getString(
             contentResolver,
             android.provider.Settings.Global.DEVICE_NAME,
@@ -390,10 +358,8 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
           return it
         }
 
-    // Otherwise fallback to manufacturer + model
     val manu = Build.MANUFACTURER
     var model = Build.MODEL
-    // Strip manufacturer from model.
     val idx = model.lowercase(Locale.getDefault()).indexOf(manu.lowercase(Locale.getDefault()))
     if (idx != -1) {
       model = model.substring(idx + manu.length).trim()
@@ -464,7 +430,6 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
       }
     }
 
-    // Avoid pretty printing to keep payload small.
     return interfaceJson.encodeToString(out)
   }
 
@@ -633,8 +598,6 @@ open class UninitializedApp : Application() {
     // A tunnel runs only in a process that App.get() has initialized.
     private fun backendStarted() = ::appViewModel.isInitialized
 
-    private fun activeTunnel() = backendStarted() && appViewModel.vpnActive.value
-
     @JvmStatic
     fun get(): UninitializedApp {
       return appInstance
@@ -654,7 +617,7 @@ open class UninitializedApp : Application() {
   }
 
   // An incoming boundary event can wake a cold process without a tunnel.
-  fun hasActiveVpn(): Boolean = activeTunnel()
+  fun hasActiveVpn(): Boolean = backendStarted() && appViewModel.vpnActive.value
 
   protected fun setUnprotectedInstance(instance: UninitializedApp) {
     appInstance = instance

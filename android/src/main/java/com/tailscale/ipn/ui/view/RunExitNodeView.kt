@@ -67,7 +67,6 @@ fun RunExitNodeView(
                   try {
                     if (runExitNodeViewModel.setRunningExitNode(isOn = shouldRun).isFailure) {
                       reportFailure()
-                      return@launch
                     }
                   } finally {
                     LoadingIndicator.stop()
@@ -161,30 +160,26 @@ private fun RunExitNodeScreen(
                 active = state.isRunningExitNode,
             )
 
-        if (state.isRunningExitNode) {
-          Text(
-              stringResource(R.string.running_as_exit_node),
-              fontFamily = MaterialTheme.typography.titleLarge.fontFamily,
-              fontSize = MaterialTheme.typography.titleLarge.fontSize,
-              fontWeight = FontWeight.SemiBold,
-          )
-          Text(stringResource(R.string.run_exit_node_explainer_running))
-        } else {
-          Text(
-              stringResource(R.string.run_this_device_as_an_exit_node),
-              fontFamily = MaterialTheme.typography.titleLarge.fontFamily,
-              fontSize = MaterialTheme.typography.titleLarge.fontSize,
-              fontWeight = FontWeight.SemiBold,
-          )
-          Text(stringResource(R.string.run_exit_node_explainer))
-        }
+        val (title, explainer) =
+            if (state.isRunningExitNode) {
+              R.string.running_as_exit_node to R.string.run_exit_node_explainer_running
+            } else {
+              R.string.run_this_device_as_an_exit_node to R.string.run_exit_node_explainer
+            }
+        Text(
+            stringResource(title),
+            fontFamily = MaterialTheme.typography.titleLarge.fontFamily,
+            fontSize = MaterialTheme.typography.titleLarge.fontSize,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(stringResource(explainer))
         Text(stringResource(R.string.run_exit_node_caution))
 
         Button(onClick = state.toggleExitNode) {
           if (state.isRunningExitNode) {
             Text(stringResource(R.string.stop_running_as_exit_node))
           } else {
-            Text(stringResource(R.string.start_running_as_exit_node))
+            Text(stringResource(R.string.run_as_exit_node))
           }
         }
         Spacer(modifier = Modifier.size(24.dp))
@@ -205,16 +200,7 @@ private fun RunExitNodePreview() {
                 isRunningExitNode = isRunning,
                 toggleExitNode = { isRunning = !isRunning },
             ),
-        nav =
-            ExitNodePickerNav(
-                onNavigateBackHome = {},
-                onNavigateBackToExitNodes = {},
-                onNavigateToMullvad = {},
-                onNavigateToMullvadInfo = {},
-                onNavigateBackToMullvad = {},
-                onNavigateToMullvadCountry = {},
-                onNavigateToRunAsExitNode = {},
-            ),
+        nav = previewExitNodePickerNav(),
         isTv = false,
     )
   }
