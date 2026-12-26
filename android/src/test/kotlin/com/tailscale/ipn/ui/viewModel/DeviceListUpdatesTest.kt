@@ -181,7 +181,14 @@ class DeviceListUpdatesTest {
         ExitStatus(NodeState.ACTIVE_AND_RUNNING, "server"),
         resolveExitStatus(active, initial, false),
     )
-    assertEquals(ExitStatus(NodeState.ACTIVE_NOT_RUNNING), resolveExitStatus(prior, initial, false))
+    val selected = resolveExitStatus(prior, initial, false)
+    assertEquals(ExitStatus(NodeState.ACTIVE_NOT_RUNNING, displayName = "server"), selected)
+    val renamed = initial.copy(Peers = listOf(peer.copy(Name = "renamed")))
+    val updated = resolveExitStatus(prior, renamed, false)
+    assertNotEquals(selected, updated)
+    assertNull(updated?.name)
+    assertEquals("renamed", updated?.displayName)
+    assertEquals("server", resolveExitStatus(prior, offline, true)?.displayName)
     assertEquals(NodeState.OFFLINE_ENABLED, resolveExitStatus(active, offline, false)?.state)
     assertEquals(NodeState.OFFLINE_DISABLED, resolveExitStatus(prior, offline, false)?.state)
     assertEquals(NodeState.OFFLINE_MDM, resolveExitStatus(active, offline, true)?.state)
@@ -192,6 +199,8 @@ class DeviceListUpdatesTest {
     assertEquals(ExitStatus(NodeState.WAITING), resolveExitStatus(auto, initial, true))
     val gone = initial.copy(Peers = emptyList())
     val revoked = initial.copy(Peers = listOf(peer.copy(AllowedIPs = null)))
+    assertNull(resolveExitStatus(active, gone, false)?.displayName)
+    assertEquals("server", resolveExitStatus(active, revoked, false)?.displayName)
     for (lost in listOf(gone, revoked)) {
       assertEquals(NodeState.OFFLINE_ENABLED, resolveExitStatus(active, lost, false)?.state)
       assertEquals(NodeState.OFFLINE_MDM, resolveExitStatus(active, lost, true)?.state)

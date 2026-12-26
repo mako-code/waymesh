@@ -15,13 +15,17 @@ import com.tailscale.ipn.EverydayTools
 import com.tailscale.ipn.MemoryPreferences
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.model.Ipn
+import com.tailscale.ipn.ui.viewModel.ExitStatus
+import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import org.junit.After
 import org.junit.Assert.*
@@ -83,6 +87,29 @@ class RunningVpnTest : LifecycleOwner {
     verify(app, never()).startVPN()
     verify(app, never()).notifyVpnFailure(any())
     verify(model, never()).showVPNPermissionLauncherIfUnauthorized()
+  }
+
+  @Test
+  fun tvHomeWaitsForANewExitBeforeShowingAnActionAfterResume() = runTest {
+    val updates = MutableSharedFlow<ExitStatus?>()
+    val shown = mutableListOf<ExitStatus?>()
+    backgroundScope.launch { lifecycle.observeTvExit(updates) { shown.add(it) } }
+    runCurrent()
+    val first = ExitStatus(NodeState.ACTIVE_AND_RUNNING, "office")
+    val second = ExitStatus(NodeState.OFFLINE_MDM, "work")
+    updates.emit(first)
+    runCurrent()
+    assertEquals(listOf(first), shown)
+    lifecycle.currentState = Lifecycle.State.CREATED
+    runCurrent()
+    assertEquals(listOf(first, null), shown)
+    updates.emit(first)
+    lifecycle.currentState = Lifecycle.State.STARTED
+    runCurrent()
+    assertNull(shown.last())
+    updates.emit(second)
+    runCurrent()
+    assertEquals(listOf(first, null, second), shown)
   }
 
   @Test

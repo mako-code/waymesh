@@ -37,6 +37,7 @@ class MainViewTest {
     assertFalse(showExitNodeAction(NodeState.OFFLINE_MDM, "forced"))
     assertFalse(showExitNodeAction(NodeState.OFFLINE_MDM, null))
     assertFalse(showExitNodeAction(NodeState.NONE, null))
+    assertFalse(showExitNodeAction(null, null))
     assertTrue(showExitNodeAction(NodeState.RUNNING_AS_EXIT_NODE, "forced"))
   }
 }

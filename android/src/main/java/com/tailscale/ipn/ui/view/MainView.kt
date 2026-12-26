@@ -57,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.withResumed
 import com.tailscale.ipn.App
 import com.tailscale.ipn.Everyday
@@ -119,11 +121,13 @@ import com.tailscale.ipn.ui.util.PeerSet
 import com.tailscale.ipn.ui.util.PeerSet.Companion.FAVORITES_ID
 import com.tailscale.ipn.ui.util.copyText
 import com.tailscale.ipn.ui.util.itemsWithDividers
+import com.tailscale.ipn.ui.viewModel.ExitStatus
 import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import com.tailscale.ipn.ui.viewModel.LoginStatus
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 import com.tailscale.ipn.ui.viewModel.isConnecting
 import com.tailscale.ipn.ui.viewModel.peerForAction
+import kotlinx.coroutines.flow.Flow
 
 data class MainViewNavigation(
     val onControls: () -> Unit = {},
@@ -388,8 +392,9 @@ internal suspend fun Lifecycle.attachRunningVpn(
   false
 }
 
-internal fun showExitNodeAction(state: NodeState, forcedExitNodeId: String?): Boolean =
+internal fun showExitNodeAction(state: NodeState?, forcedExitNodeId: String?): Boolean =
     when (state) {
+      null,
       NodeState.NONE,
       NodeState.OFFLINE_MDM -> false
       // Stopping this device from advertising is independent of the forced remote exit.
@@ -397,19 +402,32 @@ internal fun showExitNodeAction(state: NodeState, forcedExitNodeId: String?): Bo
       else -> forcedExitNodeId == null
     }
 
+// An account switch can finish while TV Home is stopped. Drop the label and action together.
+internal suspend fun Lifecycle.observeTvExit(
+    updates: Flow<ExitStatus?>,
+    show: (ExitStatus?) -> Unit,
+) {
+  repeatOnLifecycle(Lifecycle.State.STARTED) {
+    try {
+      updates.collect { show(it) }
+    } finally {
+      show(null)
+    }
+  }
+}
+
 @Composable
 private fun ExitNodeStatus(navAction: () -> Unit, viewModel: MainViewModel) {
-  val nodeState by viewModel.nodeState.collectAsStateWithLifecycle()
+  if (viewModel.prefs.collectAsStateWithLifecycle().value == null) return
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  val exit by
+      produceState<ExitStatus?>(null, lifecycle, viewModel) {
+        lifecycle.observeTvExit(viewModel.exitStatusUpdates) { value = it }
+      }
+  val status = exit
+  val nodeState = status?.state
   val forcedExitNodeId by MDMSettings.exitNodeID.flow.collectAsStateWithLifecycle()
-  val maybePrefs by viewModel.prefs.collectAsStateWithLifecycle()
-  val netmap by viewModel.netmap.collectAsStateWithLifecycle()
   val managedByOrganization by viewModel.managedByOrganization.collectAsStateWithLifecycle()
-  val prefs = maybePrefs ?: return
-  // The activeExitNode is the source of truth.  The selectedExitNode is only relevant if we
-  // don't have an active node.
-  val chosenExitNodeId = prefs.activeExitNodeID ?: prefs.selectedExitNodeID
-  val exitNodePeer = chosenExitNodeId?.let { id -> netmap?.Peers?.find { it.StableID == id } }
-  val name = exitNodePeer?.exitNodeName
 
   Box(
       modifier =
@@ -474,11 +492,12 @@ private fun ExitNodeStatus(navAction: () -> Unit, viewModel: MainViewModel) {
               Text(
                   text =
                       when (nodeState) {
+                        null -> stringResource(R.string.choose_exit_node)
                         NodeState.NONE -> stringResource(id = R.string.none)
                         NodeState.WAITING -> stringResource(R.string.wm_exit_waiting)
                         NodeState.RUNNING_AS_EXIT_NODE ->
                             stringResource(id = R.string.running_exit_node)
-                        else -> name ?: stringResource(R.string.wm_exit_unavailable)
+                        else -> status.displayName ?: stringResource(R.string.wm_exit_unavailable)
                       },
                   style = MaterialTheme.typography.bodyMedium,
                   maxLines = 1,

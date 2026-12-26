@@ -84,7 +84,8 @@ fun SettingsView(
   val isMDMConfigured by settingsViewModel.isMDMConfiguredFlow.collectAsStateWithLifecycle()
   val isClientRemoteLoggingEnabled by
       settingsViewModel.isClientRemoteLoggingEnabled.collectAsStateWithLifecycle()
-  val exit by mainViewModel.exitStatus.collectAsStateWithLifecycle()
+  val isTv = isAndroidTV()
+  val exit = if (isTv) null else mainViewModel.exitStatus.collectAsStateWithLifecycle().value
   val exitPolicy by MDMSettings.exitNodesPicker.flow.collectAsStateWithLifecycle()
   val isVPNPrepared by appViewModel.vpnPrepared.collectAsStateWithLifecycle()
   val showTailnetLock by MDMSettings.manageTailnetLock.flow.collectAsStateWithLifecycle()
@@ -106,7 +107,8 @@ fun SettingsView(
               dnsTitle = dns.enablementState.title,
               isVPNPrepared = isVPNPrepared,
               showExit =
-                  exitPolicy.value == ShowHide.Show &&
+                  !isTv &&
+                      exitPolicy.value == ShowHide.Show &&
                       mainViewModel.ipnState.collectAsStateWithLifecycle().value ==
                           com.tailscale.ipn.ui.model.Ipn.State.Running,
               exitDetail = exit?.label(),
@@ -123,7 +125,7 @@ fun SettingsView(
                   },
           ),
       nav = settingsNav,
-      isTv = isAndroidTV(),
+      isTv = isTv,
       onLoggingToggle = { enabled ->
         if (enabled) settingsViewModel.setClientRemoteLoggingEnabled(true)
         else showDisableLoggingDialog = true

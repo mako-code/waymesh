@@ -120,24 +120,25 @@ open class IpnViewModel(
     RUNNING_AS_EXIT_NODE,
   }
 
-  // Resolve the chosen peer once off the UI thread, only for visible consumers.
-  // Derive both fields from the same preferences, including advertised routes.
-  // Seed on first use and keep the last value while unobserved, so no page shows None first.
-  // Null until the preferences and network map have loaded.
-  internal val exitStatus: StateFlow<ExitStatus?> by lazy {
+  // TV also shows the prior selection. Start with the current account when that screen opens.
+  internal val exitStatusUpdates: Flow<ExitStatus?> by lazy {
     combine(prefs, runningMap, MDMSettings.exitNodeID.flow) { prefs, map, policy ->
           resolveExitStatus(prefs, map, policy.value != null)
         }
         .flowOn(Dispatchers.Default)
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(500),
-            resolveExitStatus(
-                prefs.value,
-                netmap.value.takeIf { Notifier.state.value == Ipn.State.Running },
-                MDMSettings.exitNodeID.flow.value.value != null,
-            ),
-        )
+  }
+
+  // Share the resolved peer across Home and Settings. Seed on first use to avoid flashing None.
+  internal val exitStatus: StateFlow<ExitStatus?> by lazy {
+    exitStatusUpdates.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(500),
+        resolveExitStatus(
+            prefs.value,
+            netmap.value.takeIf { Notifier.state.value == Ipn.State.Running },
+            MDMSettings.exitNodeID.flow.value.value != null,
+        ),
+    )
   }
 
   val nodeState: StateFlow<NodeState> by lazy {
@@ -263,7 +264,11 @@ internal fun Tailcfg.Node?.sameDeviceRow(next: Tailcfg.Node?): Boolean {
   else copy(Endpoints = next.Endpoints, LastSeen = next.LastSeen) == next
 }
 
-internal data class ExitStatus(val state: IpnViewModel.NodeState, val name: String? = null)
+internal data class ExitStatus(
+    val state: IpnViewModel.NodeState,
+    val name: String? = null,
+    val displayName: String? = name,
+)
 
 private val NoExit = ExitStatus(IpnViewModel.NodeState.NONE)
 private val WaitingExit = ExitStatus(IpnViewModel.NodeState.WAITING)
@@ -293,5 +298,6 @@ internal fun resolveExitStatus(
         active != null -> IpnViewModel.NodeState.ACTIVE_AND_RUNNING
         else -> IpnViewModel.NodeState.ACTIVE_NOT_RUNNING
       }
-  return ExitStatus(state, if (active == null) null else peer?.exitNodeName)
+  val displayName = peer?.exitNodeName
+  return ExitStatus(state, if (active == null) null else displayName, displayName)
 }
