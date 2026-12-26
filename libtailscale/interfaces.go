@@ -183,8 +183,20 @@ func RequestVPN(service IPNService) {
 
 // RefreshVPN reapplies Android app rules on an existing service. It never starts a VPN.
 func RefreshVPN(serviceID string) {
+	RefreshVPNIfNeeded(serviceID, nil)
+}
+
+// VPNPolicyCheck creates a builder only if the installed settings are stale.
+type VPNPolicyCheck interface {
+	// NewBuilderIfNeeded returns nil if the current tunnel already has the desired policy.
+	NewBuilderIfNeeded() VPNServiceBuilder
+}
+
+// RefreshVPNIfNeeded checks the policy on the tunnel loop. A concurrent route
+// or DNS update may already have applied the edit by the time the loop is ready.
+func RefreshVPNIfNeeded(serviceID string, policy VPNPolicyCheck) {
 	select {
-	case onRefreshVPN <- serviceID:
+	case onRefreshVPN <- vpnRefresh{serviceID: serviceID, policy: policy}:
 	case <-backendFailed:
 	}
 }

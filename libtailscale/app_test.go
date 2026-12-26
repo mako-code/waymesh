@@ -33,6 +33,58 @@ type startupService struct {
 
 func (s *startupService) DisconnectVPN() { s.disconnected = true }
 
+type testPolicy struct {
+	IPNService
+	VPNServiceBuilder
+	installed, desired string
+}
+
+func (p *testPolicy) NewBuilder() VPNServiceBuilder { return p }
+
+func (p *testPolicy) NewBuilderIfNeeded() VPNServiceBuilder {
+	if p.installed == p.desired {
+		return nil
+	}
+	return p
+}
+
+func TestQueuedVPNRefreshChecksLatestInstallation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		failed, refresh := backendFailed, onRefreshVPN
+		defer func() { backendFailed, onRefreshVPN = failed, refresh }()
+		backendFailed = make(chan struct{})
+		onRefreshVPN = make(chan vpnRefresh)
+
+		p := &testPolicy{installed: "A", desired: "B"}
+		go RefreshVPNIfNeeded("current", p)
+		synctest.Wait()
+		// A route update installed the edit while the refresh was waiting.
+		p.installed = "B"
+		req := <-onRefreshVPN
+		if req.serviceID != "current" || req.builder(p, false) != nil {
+			t.Fatal("replaced a tunnel that already has the desired policy")
+		}
+		if req.builder(p, true) == nil {
+			t.Fatal("skipped a required route or DNS update")
+		}
+
+		// The opposite interleaving still requires the pending edit, even
+		// if the backend can't act on the request until it is Running.
+		go RefreshVPNIfNeeded("current", p)
+		req = <-onRefreshVPN
+		p.desired = "A"
+		if req.builder(p, false) == nil {
+			t.Fatal("lost an edit while the refresh was deferred")
+		}
+		go RefreshVPN("current")
+		req = <-onRefreshVPN
+		p.installed = p.desired
+		if req.builder(p, false) == nil {
+			t.Fatal("an unconditional service refresh must always replace the tunnel")
+		}
+	})
+}
+
 func TestBackendStartupFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// Isolate the process-wide callbacks and let synctest track blocked sends.
@@ -42,7 +94,7 @@ func TestBackendStartupFailure(t *testing.T) {
 		}()
 		backendFailed = make(chan struct{})
 		onVPNRequested = make(chan IPNService)
-		onRefreshVPN = make(chan string)
+		onRefreshVPN = make(chan vpnRefresh)
 		onDisconnect = make(chan IPNService)
 
 		app := &App{ready: make(chan struct{})}

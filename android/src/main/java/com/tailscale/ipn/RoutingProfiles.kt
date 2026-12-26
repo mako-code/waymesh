@@ -34,7 +34,7 @@ internal fun currentRoute(name: String, prefs: Ipn.Prefs): RoutePreset {
 
 // Writes the exit node and DNS, then the app selection, and restores the previous
 // settings when a step fails. Never restores over a different account. Returns a
-// tools_* message. On success the caller checks for pending app rule changes.
+// tools_* message. Check the installed rules after either a save or a rollback.
 internal suspend fun applyRoute(
     old: RoutePreset,
     next: RoutePreset,
@@ -44,6 +44,7 @@ internal suspend fun applyRoute(
     write: suspend (Ipn.MaskedPrefs) -> Ipn.Prefs?,
     read: suspend () -> Ipn.Prefs?,
     savePackages: ((RoutePreset) -> Boolean)?,
+    refreshPackages: (() -> Boolean)?,
 ): Int {
   val fail = R.string.tools_route_failed
   val changeExit = next.exit != prefs.activeExitNodeID.orEmpty()
@@ -86,9 +87,12 @@ internal suspend fun applyRoute(
   }
   if (savePackages != null && !runCatching { savePackages(next) }.getOrDefault(false)) {
     val appsRestored = runCatching { savePackages(old) }.getOrDefault(false)
-    return if (appsRestored && canContinue() && (!changePrefs || restorePrefs())) fail
+    // A reconnect may have read the in-memory edit before commit() failed.
+    val refreshed = refreshPackages?.invoke() != false
+    return if (appsRestored && canContinue() && (!changePrefs || restorePrefs()) && refreshed) fail
     else R.string.tools_review
   }
+  if (refreshPackages?.invoke() == false) return R.string.tools_review
   return R.string.tools_applied
 }
 
@@ -176,12 +180,9 @@ internal object RoutingProfiles {
                 },
                 { awaitSingleCallback(client::prefs).getOrNull() },
                 if (packages) { p -> app.saveProfilePackages(p.packages, p.include) } else null,
+                if (profile != null) app::refreshAppRulesIfNeeded else null,
             )
-        if (result == R.string.tools_applied) {
-          if (profile != null && !app.refreshAppRulesIfNeeded())
-              return@coroutineScope R.string.tools_review
-          Everyday.log(Event.ROUTE)
-        }
+        if (result == R.string.tools_applied) Everyday.log(Event.ROUTE)
         result
       }
 }

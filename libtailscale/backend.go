@@ -206,7 +206,7 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 	}()
 	// Only this event loop owns the Android tunnel. Reconcile all inputs
 	// through one gate, including DNS-only changes during device approval.
-	var refreshPending bool
+	var pendingRefresh *vpnRefresh
 	reconcile := func() error {
 		defer func() {
 			if b.lastCfg != nil && state == ipn.Running {
@@ -216,12 +216,14 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 		configured := cfg.rcfg != nil && len(cfg.rcfg.LocalAddrs) != 0
 		switch nextTunnelAction(state, vpnService.service != nil, b.lastCfg != nil, b.tunnelHasRun, configured) {
 		case releaseTunnel:
-			refreshPending = false
+			pendingRefresh = nil
 			b.CloseTUNs()
 		case installTunnel:
-			if refreshPending || b.isConfigNonNilAndDifferent(cfg.rcfg, cfg.dcfg) {
-				refreshPending = false
-				return b.updateTUN(cfg.rcfg, cfg.dcfg)
+			refresh := pendingRefresh
+			pendingRefresh = nil
+			changed := b.isConfigNonNilAndDifferent(cfg.rcfg, cfg.dcfg)
+			if builder := refresh.builder(vpnService.service, changed); builder != nil {
+				return b.updateTUN(builder, cfg.rcfg, cfg.dcfg)
 			}
 		}
 		return nil
@@ -241,15 +243,16 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 		case c := <-configs:
 			cfg = c
 			configErrs <- reconcile()
-		case id := <-onRefreshVPN:
+		case request := <-onRefreshVPN:
 			// A user may disconnect or change accounts while a rule edit is
 			// queued. Never attach that edit to a replacement service.
-			if vpnService.service == nil || !canRefreshTunnel(id, vpnService.service.ID(), b.lastCfg != nil) {
+			if vpnService.service == nil || !canRefreshTunnel(request.serviceID, vpnService.service.ID(), b.lastCfg != nil) {
 				break
 			}
-			// Builder.establish swaps descriptors. Keep the existing tunnel and
-			// control connection alive until its replacement is ready.
-			refreshPending = true
+			// Never downgrade a required service replacement while Starting.
+			if pendingRefresh == nil || pendingRefresh.policy != nil {
+				pendingRefresh = &request
+			}
 			if err := reconcile(); err != nil {
 				a.closeVpnService(err, b)
 			}
@@ -288,7 +291,10 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 			// See https://github.com/tailscale/corp/issues/13814
 			b.backend.DebugRebind()
 
-			refreshPending = b.lastCfg != nil
+			pendingRefresh = nil
+			if b.lastCfg != nil {
+				pendingRefresh = &vpnRefresh{serviceID: s.ID()}
+			}
 			vpnService.service = s
 
 			if err := reconcile(); err != nil {
@@ -296,7 +302,7 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 			}
 		case s := <-onDisconnect:
 			if vpnService.service != nil && vpnService.service.ID() == s.ID() {
-				refreshPending = false
+				pendingRefresh = nil
 				b.CloseTUNs()
 				netns.SetAndroidProtectFunc(nil)
 				netns.SetAndroidBindToNetworkFunc(nil)
@@ -451,7 +457,6 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 
 func (b *backend) isConfigNonNilAndDifferent(rcfg *router.Config, dcfg *dns.OSConfig) bool {
 	if reflect.DeepEqual(rcfg, b.lastCfg) && reflect.DeepEqual(dcfg, b.lastDNSCfg) {
-		b.logger.Logf("isConfigNonNilAndDifferent: no change to Routes or DNS, ignore")
 		return false
 	}
 	return rcfg != nil

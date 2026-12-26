@@ -8,8 +8,10 @@ import android.app.Service
 import android.content.Intent
 import com.tailscale.ipn.ui.viewModel.AppRules
 import com.tailscale.ipn.util.TSLog
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.test.*
@@ -128,37 +130,75 @@ class IPNServiceTest {
   @Test
   fun builderTracksEffectivePackageRulesAndManagedDns() {
     val split = builderPolicy(null, " app.a, ,app.b ", named = true, managed = false)
-    assertEquals(BuilderPolicy(listOf("app.a", "app.b"), false, true), split)
+    assertEquals(BuilderPolicy(setOf("app.a", "app.b"), false, true), split)
     assertEquals(split.copy(inheritNamedDns = false), builderPolicy("", "app.a,app.b", true, true))
     val included = builderPolicy("app.c", "app.a", true, true)
-    assertEquals(BuilderPolicy(listOf("app.c"), true, false), included)
+    assertEquals(BuilderPolicy(setOf("app.c"), true, false), included)
     assertEquals(included, builderPolicy("app.c", "app.b", false, true))
-    assertEquals(BuilderPolicy(emptyList(), false, true), builderPolicy(null, null, true, false))
+    assertEquals(BuilderPolicy(emptySet(), false, true), builderPolicy(null, null, true, false))
+  }
+
+  @Test
+  fun managedPackageOrderAndDuplicatesDoNotChangeTheTunnel() {
+    val original = "app.a, app.b"
+    val equivalent = " app.b, app.a, ,app.b "
+    assertEquals(
+        builderPolicy(original, null, false, true),
+        builderPolicy(equivalent, null, false, true),
+    )
+    assertEquals(
+        builderPolicy(null, original, false, true),
+        builderPolicy(null, equivalent, false, true),
+    )
   }
 
   @Test
   fun appSelectionIsAppliedAsAPairUnlessOverriddenByPolicy() {
     val user = AppRules(true, setOf("app.b", "app.a"))
     assertEquals(
-        BuilderPolicy(listOf("app.a", "app.b"), true, true),
+        BuilderPolicy(setOf("app.a", "app.b"), true, true),
         builderPolicy(null, null, true, false, user),
     )
     assertEquals(
-        BuilderPolicy(listOf("excluded"), false, false),
+        BuilderPolicy(setOf("excluded"), false, false),
         builderPolicy(null, "excluded", true, true, user),
     )
   }
 
   @Test
+  fun installationUsesTheLastObservedSettingsEvenIfAnEditWasConflated() = runTest {
+    val a = BuilderPolicy(setOf("a"), false, true)
+    val b = a.copy(packages = setOf("b"))
+    val desired = MutableStateFlow(b)
+    val installed = MutableStateFlow<InstalledPolicy?>(null)
+    val resume = CompletableDeferred<Unit>()
+    val settings = flow {
+      desired.collect {
+        emit(it)
+        resume.await()
+      }
+    }
+    val requested = mutableListOf<BuilderPolicy>()
+    staleBuilderPolicies(installed, settings).onEach { requested.add(it) }.launchIn(backgroundScope)
+    runCurrent()
+    // The settings collector sees B both before and after the install.
+    desired.value = a
+    installed.value = InstalledPolicy(a)
+    runCurrent()
+    desired.value = b
+    resume.complete(Unit)
+    runCurrent()
+    assertEquals(listOf(b), requested)
+  }
+
+  @Test
   fun installedSnapshotIsCheckedEvenWhenTheDesiredRulesReturnToTheirInitialValue() = runTest {
-    val a = BuilderPolicy(listOf("a"), false, true)
-    val b = a.copy(packages = listOf("b"))
+    val a = BuilderPolicy(setOf("a"), false, true)
+    val b = a.copy(packages = setOf("b"))
     val desired = MutableStateFlow(a)
     val installed = MutableStateFlow<InstalledPolicy?>(null)
     val requested = mutableListOf<BuilderPolicy>()
-    staleBuilderPolicies(installed, desired) { desired.value }
-        .onEach { requested.add(it) }
-        .launchIn(backgroundScope)
+    staleBuilderPolicies(installed, desired).onEach { requested.add(it) }.launchIn(backgroundScope)
     runCurrent()
     desired.value = b
     runCurrent()
@@ -178,61 +218,37 @@ class IPNServiceTest {
     installed.value = InstalledPolicy(a)
     desired.value = b
     runCurrent()
+    assertEquals(listOf(a, b, b), requested)
+    assertEquals(true, installed.needsBuilderRefresh(desired.value))
+    // The native loop saw A and skipped a rebuild. The collector only sees B.
+    desired.value = a
+    assertEquals(false, installed.needsBuilderRefresh(desired.value))
+    desired.value = b
+    runCurrent()
     installed.value = null
     desired.value = a
     runCurrent()
-    assertEquals(listOf(a, b, b), requested)
+    assertEquals(false, installed.needsBuilderRefresh(desired.value))
+    assertEquals(listOf(a, b, b, b), requested)
   }
 
   @Test
-  fun allowedPackagesIncludeTailscale() {
-    val packages =
-        packagesForVpnBuilder(
-            packagesList = listOf("com.termux"),
-            allowPackages = true,
-            tailscalePackageName = "com.tailscale.ipn",
-            builtInDisallowedPackages = emptyList(),
-        )
-
-    assertEquals(listOf("com.termux", "com.tailscale.ipn"), packages)
+  fun explicitAndImplicitPackageDefaultsProduceTheSamePolicy() {
+    val self = "app.waymesh.android"
+    val builtIn = listOf("app.builtin")
+    val include = BuilderPolicy(setOf("app.a"), true, false)
+    val exclude = include.copy(include = false)
+    val expectedInclude = include.copy(packages = setOf("app.a", self))
+    val expectedExclude = exclude.copy(packages = setOf("app.a", "app.builtin"))
+    assertEquals(expectedInclude, include.withPackageDefaults(self, builtIn))
+    assertEquals(expectedInclude, expectedInclude.withPackageDefaults(self, builtIn))
+    assertEquals(expectedExclude, exclude.withPackageDefaults(self, builtIn))
+    assertEquals(expectedExclude, expectedExclude.withPackageDefaults(self, builtIn))
   }
 
   @Test
-  fun excludedPackagesIncludeBuiltInDisallowedPackages() {
-    val packages =
-        packagesForVpnBuilder(
-            packagesList = listOf("com.example.excluded"),
-            allowPackages = false,
-            tailscalePackageName = "com.tailscale.ipn",
-            builtInDisallowedPackages = listOf("com.example.builtin"),
-        )
-
-    assertEquals(listOf("com.example.excluded", "com.example.builtin"), packages)
-  }
-
-  @Test
-  fun emptyAllowedPackagesDoesNotAddTailscale() {
-    val packages =
-        packagesForVpnBuilder(
-            packagesList = emptyList(),
-            allowPackages = true,
-            tailscalePackageName = "com.tailscale.ipn",
-            builtInDisallowedPackages = emptyList(),
-        )
-
-    assertEquals(emptyList<String>(), packages)
-  }
-
-  @Test
-  fun allowedPackagesDeduplicatesTailscale() {
-    val packages =
-        packagesForVpnBuilder(
-            packagesList = listOf("com.termux", "com.tailscale.ipn"),
-            allowPackages = true,
-            tailscalePackageName = "com.tailscale.ipn",
-            builtInDisallowedPackages = emptyList(),
-        )
-
-    assertEquals(listOf("com.termux", "com.tailscale.ipn"), packages)
+  fun emptyAllowListDoesNotRestrictTheVpnToItself() {
+    val empty = BuilderPolicy(emptySet(), true, false)
+    assertEquals(empty, empty.withPackageDefaults("app.waymesh.android", listOf("app.builtin")))
   }
 }

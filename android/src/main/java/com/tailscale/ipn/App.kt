@@ -960,11 +960,19 @@ open class UninitializedApp : Application() {
   }
 
   internal val installedPolicy = MutableStateFlow<InstalledPolicy?>(null)
+  internal val appRulesRevision = MutableStateFlow(0L)
 
-  internal fun refreshAppRulesIfNeeded(): Boolean =
-      !shouldRestartForAppRules(Notifier.state.value, appViewModel.vpnActive.value) ||
-          installedPolicy.value?.policy == currentBuilderPolicy() ||
-          restartVPN()
+  internal fun refreshAppRulesIfNeeded(): Boolean {
+    // The service reads the preference pair on subscription and on each edit.
+    // Keep the command fallback for a service that is still starting.
+    if (appRulesRevision.subscriptionCount.value > 0) {
+      appRulesRevision.update { it + 1 }
+      return true
+    }
+    return !shouldRestartForAppRules(Notifier.state.value, appViewModel.vpnActive.value) ||
+        installedPolicy.value?.policy == currentBuilderPolicy() ||
+        restartVPN()
+  }
 
   fun updateUserSelectedPackages(packageNames: Set<String>, allowSelected: Boolean): Boolean {
     if (packageNames.any { it.isBlank() } || (allowSelected && packageNames.isEmpty())) return false

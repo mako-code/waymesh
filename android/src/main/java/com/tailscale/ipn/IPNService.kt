@@ -26,12 +26,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -54,7 +55,7 @@ open class IPNService : VpnService() {
 
   // STOP followed by START can reuse the Android service. Give each attachment
   // its own identity so a late Go callback cannot close its replacement.
-  private inner class Tunnel : libtailscale.IPNService {
+  private inner class Tunnel : libtailscale.IPNService, libtailscale.VPNPolicyCheck {
     private val id = UUID.randomUUID().toString()
     private lateinit var building: BuilderPolicy
 
@@ -62,9 +63,18 @@ open class IPNService : VpnService() {
 
     override fun protect(fd: Int) = this@IPNService.protect(fd)
 
+    override fun newBuilderIfNeeded(): VPNServiceBuilder? {
+      if (tunnel !== this) return null
+      val desired = app.currentBuilderPolicy()
+      if (!app.installedPolicy.needsBuilderRefresh(desired)) return null
+      return createBuilder(desired)
+    }
+
     // Go serializes newBuilder and updateVpnStatus on the tunnel event loop.
-    override fun newBuilder(): VPNServiceBuilder {
-      building = app.currentBuilderPolicy()
+    override fun newBuilder() = createBuilder(app.currentBuilderPolicy())
+
+    private fun createBuilder(policy: BuilderPolicy): VPNServiceBuilder {
+      building = policy
       return this@IPNService.newBuilder(building)
     }
 
@@ -103,17 +113,9 @@ open class IPNService : VpnService() {
     // actual installed snapshot again after establishment, including changes
     // that arrived while Go was building or while this collector was suspended.
     scope.launch(nativeCommands) {
-      staleBuilderPolicies(
-              app.installedPolicy,
-              NetworkChangeCallback.namedPrivateDns,
-              Notifier.prefs.map { it?.activeExitNodeID != null }.distinctUntilChanged(),
-              MDMSettings.isMDMConfiguredFlow,
-              MDMSettings.includedPackages.flow,
-              MDMSettings.excludedPackages.flow,
-          ) {
-            app.currentBuilderPolicy()
-          }
-          .collect { tunnel?.let { Libtailscale.refreshVPN(it.id()) } }
+      staleBuilderPolicies(app.installedPolicy, app.desiredBuilderPolicies()).collect {
+        tunnel?.let { Libtailscale.refreshVPNIfNeeded(it.id(), it) }
+      }
     }
     NetworkChangeCallback.setUnderlyingNetworkListener { network ->
       updateUnderlyingNetwork(network)
@@ -194,8 +196,7 @@ open class IPNService : VpnService() {
           return if (tunnelRequested) START_STICKY else START_NOT_STICKY
         }
         app.applicationScope.launch(nativeCommands) {
-          if (tunnel === current && app.installedPolicy.value?.policy != app.currentBuilderPolicy())
-              Libtailscale.refreshVPN(current.id())
+          if (tunnel === current) Libtailscale.refreshVPNIfNeeded(current.id(), current)
         }
         START_STICKY
       }
@@ -431,20 +432,12 @@ open class IPNService : VpnService() {
     val underlyingNetwork = NetworkChangeCallback.cachedDefaultNetwork
     b.setUnderlyingNetworks(underlyingNetwork?.let { arrayOf(it) })
 
-    val packagesList =
-        packagesForVpnBuilder(
-            packagesList = policy.packages,
-            allowPackages = policy.include,
-            tailscalePackageName = app.packageName,
-            builtInDisallowedPackages = app.builtInDisallowedPackageNames,
-        )
-
     if (policy.include) {
-      TSLog.d(TAG, "Including ${packagesList.size} apps")
-      for (packageName in packagesList) allowApp(b, packageName)
+      TSLog.d(TAG, "Including ${policy.packages.size} apps")
+      for (packageName in policy.packages) allowApp(b, packageName)
     } else {
-      TSLog.d(TAG, "Disallowing ${packagesList.size} apps")
-      for (packageName in packagesList) disallowApp(b, packageName)
+      TSLog.d(TAG, "Disallowing ${policy.packages.size} apps")
+      for (packageName in policy.packages) disallowApp(b, packageName)
     }
 
     return VPNServiceBuilder(b, policy.inheritNamedDns)
@@ -549,56 +542,78 @@ internal class RunningPreferenceWriter(
   }
 }
 
-internal fun packagesForVpnBuilder(
-    packagesList: List<String>,
-    allowPackages: Boolean,
-    tailscalePackageName: String,
-    builtInDisallowedPackages: List<String>,
-): List<String> =
-    if (allowPackages) {
-      if (packagesList.isEmpty()) {
-        emptyList()
-      } else {
-        (packagesList + tailscalePackageName).distinct()
-      }
-    } else {
-      (packagesList + builtInDisallowedPackages).distinct()
-    }
-
 internal fun shouldRestartForAppRules(state: Ipn.State, active: Boolean): Boolean =
     active && (state == Ipn.State.Running || state == Ipn.State.Starting)
+
+// Compare collected values. Rereading a live setting on an installation event
+// can observe a transient value that its StateFlow never delivers.
+private fun UninitializedApp.desiredBuilderPolicies(): Flow<BuilderPolicy> {
+  val packages =
+      combine(MDMSettings.includedPackages.flow, MDMSettings.excludedPackages.flow) { inc, exc ->
+        inc.value to exc.value
+      }
+  val user = combine(installedPolicy, appRulesRevision) { _, _ -> selectedAppRules() }
+  return combine(
+      packages,
+      NetworkChangeCallback.namedPrivateDns,
+      MDMSettings.isMDMConfiguredFlow,
+      user.distinctUntilChanged(),
+      Notifier.prefs.map { it?.activeExitNodeID != null }.distinctUntilChanged(),
+  ) { (included, excluded), named, managed, rules, exit ->
+    builderPolicy(included, excluded, named, managed, rules, exit)
+        .withPackageDefaults(packageName, builtInDisallowedPackageNames)
+  }
+}
 
 // A restriction reload publishes individual settings under this same lock. Read the
 // complete pair so a switch between allow and deny lists never installs an interim rule.
 internal fun UninitializedApp.currentBuilderPolicy() =
     synchronized(MDMSettings) {
       builderPolicy(
-          MDMSettings.includedPackages.flow.value.value,
-          MDMSettings.excludedPackages.flow.value.value,
-          NetworkChangeCallback.namedPrivateDns.value,
-          MDMSettings.isMDMConfigured,
-          selectedAppRules(),
-          exit = Notifier.prefs.value?.activeExitNodeID != null,
-      )
+              MDMSettings.includedPackages.flow.value.value,
+              MDMSettings.excludedPackages.flow.value.value,
+              NetworkChangeCallback.namedPrivateDns.value,
+              MDMSettings.isMDMConfigured,
+              selectedAppRules(),
+              exit = Notifier.prefs.value?.activeExitNodeID != null,
+          )
+          .withPackageDefaults(packageName, builtInDisallowedPackageNames)
     }
 
+// Compare the exact set passed to Android. Even a redundant establish() can interrupt traffic.
 internal data class BuilderPolicy(
-    val packages: List<String>,
+    val packages: Set<String>,
     val include: Boolean,
     val inheritNamedDns: Boolean,
-)
+) {
+  fun withPackageDefaults(self: String, exclusions: List<String>): BuilderPolicy =
+      when {
+        !include -> copy(packages = packages + exclusions)
+        packages.isEmpty() -> this
+        else -> copy(packages = packages + self)
+      }
+}
 
 // Identity matters here. A rebuild with the same settings can still miss a
 // second edit while the first refresh is waiting for the native event loop.
 internal class InstalledPolicy(val policy: BuilderPolicy)
 
+internal fun MutableStateFlow<InstalledPolicy?>.needsBuilderRefresh(
+    desired: BuilderPolicy,
+): Boolean {
+  val installed = value ?: return false
+  if (installed.policy != desired) return true
+  // The collector may miss a brief return to the installed rules while Go
+  // checks them. Recheck after a skipped rebuild, unless already replaced.
+  compareAndSet(installed, InstalledPolicy(installed.policy))
+  return false
+}
+
 internal fun staleBuilderPolicies(
     installed: StateFlow<InstalledPolicy?>,
-    vararg changes: Flow<*>,
-    desired: () -> BuilderPolicy,
+    desired: Flow<BuilderPolicy>,
 ): Flow<BuilderPolicy> =
-    merge(installed, *changes)
-        .map { installed.value to desired() }
+    combine(installed, desired) { active, wanted -> active to wanted }
         .distinctUntilChanged()
         .mapNotNull { (active, wanted) ->
           if (active != null && active.policy != wanted) wanted else null
@@ -612,11 +627,12 @@ internal fun builderPolicy(
     user: AppRules = AppRules(false, emptySet()),
     exit: Boolean = false,
 ): BuilderPolicy {
-  fun packages(raw: String?) = raw.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+  fun packages(raw: String?) =
+      raw.orEmpty().splitToSequence(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
   val allowed = packages(included)
   val restricted = allowed.ifEmpty { packages(excluded) }
   return BuilderPolicy(
-      restricted.ifEmpty { user.packages.sorted() },
+      restricted.ifEmpty { user.packages },
       if (restricted.isEmpty()) user.include else allowed.isNotEmpty(),
       named && !managed && !exit,
   )

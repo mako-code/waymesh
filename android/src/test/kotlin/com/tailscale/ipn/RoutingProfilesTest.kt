@@ -29,6 +29,8 @@ class RoutingProfilesTest {
     var failingWrites = 0
     var applyFailingWrite = false
     var failingPackageSaves = 0
+    var installed: RoutePreset? = null
+    var refreshAccepted = true
     var readable = true
     var ready = true
     var duringAccountCheck: () -> Unit = {}
@@ -80,6 +82,7 @@ class RoutingProfilesTest {
                 else
                     { p ->
                       if (failingPackageSaves > 0) {
+                        installed = p // A reconnect read the pending preference edit.
                         failingPackageSaves--
                         false
                       } else {
@@ -87,6 +90,10 @@ class RoutingProfilesTest {
                         true
                       }
                     },
+            refreshPackages = {
+              if (refreshAccepted) installed = packages
+              refreshAccepted
+            },
         )
 
     fun assertOnlyInitialWrite() {
@@ -241,6 +248,20 @@ class RoutingProfilesTest {
     assertTrue(node.writes.isEmpty())
     assertEquals(paused, node.prefs)
     assertEquals(old, node.packages)
+    assertEquals(old, node.installed)
+  }
+
+  @Test
+  fun failedRefreshAfterPackageRollbackStillRestoresTheRoute() = runBlocking {
+    val node =
+        Node().apply {
+          failingPackageSaves = 1
+          refreshAccepted = false
+        }
+    assertEquals(R.string.tools_review, node.apply())
+    assertTrue(old.matches(node.prefs))
+    assertEquals(old, node.packages)
+    assertEquals(next, node.installed)
   }
 
   @Test
