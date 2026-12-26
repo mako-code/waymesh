@@ -39,7 +39,7 @@ import org.mockito.kotlin.verify
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountActionTest {
-  private val first = LoginProfile("one", "one", "", Tailcfg.UserProfile(), LocalUserID = "")
+  private val first = LoginProfile("one", "one", Tailcfg.UserProfile())
   private val second = first.copy(ID = "two", Name = "two")
   private val blank = first.copy(ID = "")
   private val originalLogger = TSLog.libtailscaleWrapper

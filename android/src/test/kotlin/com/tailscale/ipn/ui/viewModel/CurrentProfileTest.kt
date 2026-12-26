@@ -23,7 +23,7 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CurrentProfileTest {
-  private val first = LoginProfile("one", "one", "", Tailcfg.UserProfile(), LocalUserID = "")
+  private val first = LoginProfile("one", "one", Tailcfg.UserProfile())
   private val second = first.copy(ID = "two")
   private val blank = first.copy(ID = "", ControlURL = "https://control.example")
   private val state = MutableStateFlow(Ipn.State.Running)

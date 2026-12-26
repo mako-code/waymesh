@@ -390,28 +390,24 @@ private fun UserSwitcherViewPreview() {
       IpnLocal.LoginProfile(
           ID = "1",
           Name = "User 1",
-          Key = "123",
           UserProfile =
               Tailcfg.UserProfile(
                   DisplayName = "Person 1",
                   LoginName = "Person 1",
               ),
           NetworkProfile = Tailcfg.NetworkProfile(DomainName = "tailscale.com"),
-          LocalUserID = "1",
           ControlURL = null,
       )
   val user2 =
       IpnLocal.LoginProfile(
           ID = "2",
           Name = "User 2",
-          Key = "123",
           UserProfile =
               Tailcfg.UserProfile(
                   DisplayName = "Person 2",
                   LoginName = "Person 2",
               ),
           NetworkProfile = Tailcfg.NetworkProfile(DomainName = "tailscale.com"),
-          LocalUserID = "2",
           ControlURL = null,
       )
   AppTheme {

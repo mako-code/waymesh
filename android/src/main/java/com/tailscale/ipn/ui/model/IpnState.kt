@@ -137,10 +137,8 @@ class IpnLocal {
   data class LoginProfile(
       var ID: String,
       val Name: String,
-      val Key: String,
       val UserProfile: Tailcfg.UserProfile,
       val NetworkProfile: Tailcfg.NetworkProfile? = null,
-      val LocalUserID: String,
       var ControlURL: String? = null,
   ) {
     fun isEmpty(): Boolean {

@@ -11,7 +11,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LoginProfileTest {
-  private val blank = LoginProfile("", "", "", Tailcfg.UserProfile(), LocalUserID = "")
+  private val blank = LoginProfile("", "", Tailcfg.UserProfile())
   private val signedIn = blank.copy(ID = "one")
   private var added = 0
 

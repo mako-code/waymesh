@@ -69,9 +69,7 @@ class FavoritesManagerTest {
         IpnLocal.LoginProfile(
             ID = "profile-1",
             Name = "test",
-            Key = "key",
             UserProfile = Tailcfg.UserProfile(),
-            LocalUserID = "user-1",
         )
     clientConstruction =
         mockConstruction(Client::class.java) { client, _ ->

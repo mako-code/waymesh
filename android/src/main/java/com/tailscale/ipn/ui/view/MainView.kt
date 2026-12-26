@@ -784,10 +784,8 @@ private fun ConnectViewPreview() {
       IpnLocal.LoginProfile(
           ID = "id",
           Name = "name",
-          Key = "key",
           UserProfile = Tailcfg.UserProfile(ID = -1),
           NetworkProfile = null,
-          LocalUserID = "id",
           ControlURL = null,
       )
 

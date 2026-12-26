@@ -156,6 +156,33 @@ class ClientTest {
     Mockito.verifyNoMoreInteractions(app)
   }
 
+  @OptIn(ExperimentalSerializationApi::class)
+  @Test
+  fun profilesRequireAnIDButNoStorageOrWindowsOwnerFields() = runBlocking {
+    val app = mock<libtailscale.Application>()
+    val client = Client(this) { app }
+    val current =
+        """{"ID":"p1","Name":"Work","UserProfile":{"ID":7},"ControlURL":"https://control.example"}"""
+    val profiles = apiResponse(200, "[$current]")
+    val active = apiResponse(200, current)
+    val blank = apiResponse(200, """{"ID":"","Name":"","UserProfile":{}}""")
+    val missingId = apiResponse(200, """{"Name":"Work","UserProfile":{"ID":7}}""")
+    whenever(app.callLocalAPI(30_000L, "GET", "/localapi/v0/profiles/", null)).thenReturn(profiles)
+    whenever(app.callLocalAPI(30_000L, "GET", "/localapi/v0/profiles/current", null))
+        .thenReturn(active, blank, missingId)
+
+    withTimeout(5_000) {
+      val user = awaitSingleCallback(client::profiles).getOrThrow().single()
+      assertEquals("p1", user.ID)
+      val selected = awaitSingleCallback(client::currentProfile).getOrThrow()
+      assertEquals(user, selected)
+      assertEquals("control.example", selected.customControlServerHostname())
+      assertTrue(awaitSingleCallback(client::currentProfile).getOrThrow().isEmpty())
+      val failure = awaitSingleCallback(client::currentProfile).exceptionOrNull()
+      assertEquals(listOf("ID"), (failure as MissingFieldException).missingFields)
+    }
+  }
+
   @Test
   fun loginStatusReturnsPendingLoginWithoutRequestingPeers() = runBlocking {
     val app = mock<libtailscale.Application>()
