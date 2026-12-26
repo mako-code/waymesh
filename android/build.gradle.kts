@@ -29,6 +29,7 @@ android {
 
     versionCode = computeVersionCode()
     versionName = providers.gradleProperty("waymeshVersionName").get()
+    manifestPlaceholders["leanbackRequired"] = isTV()
     buildConfigField("String", "ENGINE_VERSION", "\"${getVersionProperty("VERSION_SHORT")}\"")
 
     // A transitive dependency ships for every ABI. A local single-ABI engine must
@@ -76,13 +77,9 @@ android {
   namespace = "com.tailscale.ipn"
 
   buildTypes {
-    debug {
-      applicationIdSuffix = ".debug"
-      manifestPlaceholders["leanbackRequired"] = isTV()
-    }
+    debug { applicationIdSuffix = ".debug" }
 
     release {
-      manifestPlaceholders["leanbackRequired"] = isTV()
       isMinifyEnabled = true
       isShrinkResources = true
 

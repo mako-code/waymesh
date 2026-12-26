@@ -16,17 +16,17 @@ import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.model.Health
 import com.tailscale.ipn.ui.model.Health.UnhealthyState
 import com.tailscale.ipn.ui.model.Ipn
-import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.util.TSLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
@@ -57,16 +57,13 @@ class HealthNotifier(
           "update-available",
       )
 
-  // These must be initialized before the init block below, which launches a coroutine that can
-  // immediately call dropAllWarnings() (reading currentWarnings) on a background dispatcher. If
-  // the collector observes the initial non-Running ipn state before these property initializers
-  // run, it would read a null StateFlow and crash with an NPE (see startup init-order race).
-  val currentWarnings: StateFlow<Set<UnhealthyState>> = MutableStateFlow(setOf())
-  val currentIcon: StateFlow<Int?> = MutableStateFlow(null)
+  // An immediate dispatcher can read both flows inside the constructor.
+  private val _currentWarnings = MutableStateFlow<Set<UnhealthyState>>(setOf())
+  val currentWarnings = _currentWarnings.asStateFlow()
+  private val _currentIcon = MutableStateFlow<Int?>(null)
+  val currentIcon = _currentIcon.asStateFlow()
 
   init {
-    // This roughly matches the iOS/macOS implementation in terms of debouncing, and ignoring
-    // health warnings in various states.
     scope.launch {
       ipnStateFlow
           .flatMapLatest { ipnState ->
@@ -77,9 +74,8 @@ class HealthNotifier(
                   }
                   .debounce(3000)
             } else {
-              TSLog.d(TAG, "Ignoring and dropping all health messages in state $ipnState")
-              dropAllWarnings()
-              emptyFlow()
+              // Serialize clearing with any warning already queued by the running session.
+              flowOf(null)
             }
           }
           .collect { health ->
@@ -101,30 +97,28 @@ class HealthNotifier(
             }
             .associateBy { it.WarnableCode }
 
-    // Notification IDs are stable by code. Updating a warning and then
-    // cancelling its old text would also cancel its replacement.
+    // Android can retain a higher-severity notification from a previous process.
+    // Cancel every removed code, but never cancel a replacement with the same ID.
     for ((code, old) in before) {
-      if (old.Severity == Health.Severity.high && next[code]?.Severity != Health.Severity.high)
-          notificationManager.cancel(code.hashCode())
+      val current = next[code]
+      if (
+          current == null ||
+              (old.Severity == Health.Severity.high && current.Severity != Health.Severity.high)
+      ) {
+        notificationManager.cancel(code.hashCode())
+      }
     }
     for ((code, warning) in next) {
       if (warning.Severity == Health.Severity.high && warning != before[code])
           sendNotification(warning.Title, warning.Text, code)
     }
-    currentWarnings.set(next.values.toSet())
+    _currentWarnings.value = next.values.toSet()
     updateIcon()
   }
 
-  /**
-   * Sets the icon displayed to represent the overall health state.
-   * - If there are any high severity warnings, or warnings that affect internet connectivity, a
-   *   warning icon is displayed.
-   * - If there are any other kind of warnings, an info icon is displayed.
-   * - If there are no warnings at all, no icon is set.
-   */
   private fun updateIcon() {
     if (currentWarnings.value.isEmpty()) {
-      this.currentIcon.set(null)
+      _currentIcon.value = null
       return
     }
     if (
@@ -132,9 +126,9 @@ class HealthNotifier(
           (it.Severity == Health.Severity.high || it.ImpactsConnectivity == true)
         }
     ) {
-      this.currentIcon.set(R.drawable.warning_rounded)
+      _currentIcon.value = R.drawable.warning_rounded
     } else {
-      this.currentIcon.set(R.drawable.info)
+      _currentIcon.value = R.drawable.info
     }
   }
 
@@ -170,21 +164,5 @@ class HealthNotifier(
       return
     }
     notificationManager.notify(code.hashCode(), notification)
-  }
-
-  /**
-   * Removes all warnings currently displayed, including any system notifications, and updates the
-   * icon (causing it to be set to null since the set of warnings is empty).
-   */
-  private fun dropAllWarnings() {
-    removeNotifications(this.currentWarnings.value)
-    this.currentWarnings.set(emptySet())
-    this.updateIcon()
-  }
-
-  private fun removeNotifications(warnings: Set<UnhealthyState>) {
-    for (warning in warnings) {
-      notificationManager.cancel(warning.WarnableCode.hashCode())
-    }
   }
 }

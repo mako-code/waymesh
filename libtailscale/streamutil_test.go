@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -78,4 +79,27 @@ func TestAdaptInputStreamClosesWhenReaderQuits(t *testing.T) {
 	r := adaptInputStream(in)
 	r.Close()
 	in.waitClosed(t)
+}
+
+type blockingInputStream struct {
+	*fakeInputStream
+	reading chan struct{}
+}
+
+func (s *blockingInputStream) Read() ([]byte, error) {
+	close(s.reading)
+	<-s.closed
+	return nil, io.ErrClosedPipe
+}
+
+func TestAdaptInputStreamCloseInterruptsProviderRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		in := &blockingInputStream{newFakeInputStream(nil), make(chan struct{})}
+		r := adaptInputStream(in)
+		<-in.reading
+		r.Close()
+		r.Close() // Neither a repeated close nor the pump's deferred close may close in twice.
+		in.waitClosed(t)
+		// synctest also waits for the pump to exit.
+	})
 }

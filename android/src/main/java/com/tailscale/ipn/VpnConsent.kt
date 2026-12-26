@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.VpnService
 import android.os.Build
 import com.tailscale.ipn.util.TSLog
 
@@ -46,10 +45,7 @@ internal fun Context.isAnotherVpnActive(): Boolean {
  * set up, or consent not yet granted) opens the app, which handles login and the consent prompt.
  */
 internal fun Context.connectOrOpenApp(app: UninitializedApp = UninitializedApp.get()) {
-  if (app.isAbleToStartVPN() && VpnService.prepare(this) == null) {
-    app.startVPN()
-    return
-  }
+  if (app.isAbleToStartVPN() && app.startVPN()) return
   val intent =
       Intent(this, MainActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
   try {

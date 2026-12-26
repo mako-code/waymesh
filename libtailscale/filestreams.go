@@ -19,21 +19,21 @@ type OutputStream interface {
 
 // ShareFileHelper corresponds to the Kotlin ShareFileHelper class
 type ShareFileHelper interface {
-	// OpenFileWriter creates or truncates a file named fileName at a given offset,
-	// returning an OutputStream for writing. Returns an error if the file cannot be opened.
+	// OpenFileWriter reserves a transfer at offset. Retried transfers may
+	// defer truncation until the first write or a successful empty rename.
 	OpenFileWriter(fileName string, offset int64) (stream OutputStream, err error)
 
-	// GetFileURI returns the SAF URI string for the file named fileName,
-	// or an error if the file cannot be resolved.
+	// GetFileURI returns an opaque handle during a write. Pass it unchanged
+	// to RenameFile after closing the stream. Idle partials use their SAF URI.
 	GetFileURI(fileName string) (uri string, err error)
 
-	// RenameFile renames the file at oldPath (a SAF URI) into the Taildrop directory,
-	// giving it the new targetName. Returns the SAF URI of the renamed file, or an error.
+	// RenameFile finalizes the transfer identified by oldPath and returns
+	// the SAF URI of the received file.
 	RenameFile(oldPath string, targetName string) (newURI string, err error)
 
 	// ListFilesJSON returns a JSON-encoded list of filenames in the Taildrop directory
 	// that end with the specified suffix. If the suffix is empty, it returns all files.
-	// Returns an error if no matching files are found or the directory cannot be accessed.
+	// No matches produce an empty list. A failed provider query returns an error.
 	ListFilesJSON(suffix string) (json string, err error)
 
 	// OpenFileReader opens the file with the given name (typically a .partial file)

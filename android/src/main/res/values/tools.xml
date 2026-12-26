@@ -27,7 +27,6 @@
 <string name="nextdns_id_error">That isn\'t a NextDNS profile ID or address.</string>
 <string name="tools_title">Connection controls</string>
 <string name="tools_open">Open</string>
-<string name="tools_disconnect">Disconnect</string>
 <string name="tools_paused">Paused</string>
 <string name="tools_overdue">Automatic resume is overdue. Tap Connect to try again.</string>
 <string name="tools_until">Paused until %1$s</string>
@@ -99,4 +98,6 @@
 <string name="tools_pick_again">If file access expired, choose the original file again.</string>
 <string name="tools_reselect">Choose original file and retry</string>
 <string name="tools_denied">Pause unavailable. Check always-on VPN and device policy.</string>
+<string name="tools_read_error">Unable to read saved data. Your data has been preserved.</string>
+<string name="vpn_stop_failed">Couldn’t disconnect the VPN. Check your connection.</string>
 </resources>

@@ -5,6 +5,7 @@ package com.tailscale.ipn.ui.dataSource
 
 import com.tailscale.ipn.App
 import com.tailscale.ipn.ui.model.Favorites
+import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.StableNodeID
 import com.tailscale.ipn.ui.notifier.FavoritesManager
@@ -13,6 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 
 interface PeerDetailsDataSource {
   val netmap: StateFlow<Netmap.NetworkMap?>
+  val state: StateFlow<Ipn.State>
+  val vpnActive: StateFlow<Boolean>
   val favorites: StateFlow<Favorites?>
   val isWritingFavorites: StateFlow<Boolean>
 
@@ -23,6 +26,8 @@ class PeerDetailsDataSourceImpl : PeerDetailsDataSource {
   private val favoritesManager: FavoritesManager = App.get().favoritesManager
 
   override val netmap: StateFlow<Netmap.NetworkMap?> = Notifier.netmap
+  override val state = Notifier.state
+  override val vpnActive = App.get().getAppScopedViewModel().vpnActive
   override val favorites: StateFlow<Favorites?> = favoritesManager.favorites
   override val isWritingFavorites: StateFlow<Boolean> = favoritesManager.writing
 

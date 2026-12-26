@@ -3,7 +3,6 @@
 
 package com.tailscale.ipn.ui.view
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,16 +45,14 @@ import com.tailscale.ipn.ui.theme.listItem
 import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.viewModel.CustomLoginNav
 import com.tailscale.ipn.ui.viewModel.LoginWithAuthKeyViewModel
-import com.tailscale.ipn.ui.viewModel.LoginWithAuthKeyViewModelFactory
 import com.tailscale.ipn.ui.viewModel.LoginWithCustomControlURLViewModel
-import com.tailscale.ipn.ui.viewModel.LoginWithCustomControlURLViewModelFactory
 
-data class LoginViewStrings(
-    var title: String,
-    var explanation: String,
-    var inputTitle: String,
-    var placeholder: String,
-    var note: String? = null,
+private data class LoginViewStrings(
+    val title: String,
+    val explanation: String,
+    val inputTitle: String,
+    val placeholder: String,
+    val note: String? = null,
 )
 
 @Composable
@@ -63,42 +60,26 @@ fun LoginWithCustomControlURLView(
     customLoginNav: CustomLoginNav,
     dataSource: CustomControlURLLoginDataSource,
 ) {
-  val factory = remember(dataSource) { LoginWithCustomControlURLViewModelFactory(dataSource) }
-  val loginWithCustomControlURLViewModel: LoginWithCustomControlURLViewModel =
-      viewModel(factory = factory)
-  val error by loginWithCustomControlURLViewModel.errorDialog.collectAsStateWithLifecycle()
-  val submitting by loginWithCustomControlURLViewModel.submitting.collectAsStateWithLifecycle()
-
-  val strings =
-      LoginViewStrings(
-          title = stringResource(id = R.string.custom_control_menu),
-          explanation = stringResource(id = R.string.custom_control_menu_desc),
-          inputTitle = stringResource(id = R.string.custom_control_url_title),
-          placeholder = stringResource(id = R.string.custom_control_placeholder),
-      )
-
-  Scaffold(
-      topBar = {
-        Header(
-            R.string.add_account,
-            onBack = customLoginNav.backToSettings,
-            isTv = AndroidTVUtil.isAndroidTV(),
-        )
-      },
-  ) { innerPadding ->
-    LoginView(
-        innerPadding = innerPadding,
-        strings = strings,
-        submitting = submitting,
-        onSubmitAction = {
-          loginWithCustomControlURLViewModel.setControlURL(it, customLoginNav.onNavigateHome)
-        },
-    )
+  val model: LoginWithCustomControlURLViewModel = viewModel {
+    LoginWithCustomControlURLViewModel(dataSource)
   }
+  val error by model.errorDialog.collectAsStateWithLifecycle()
+  val submitting by model.submitting.collectAsStateWithLifecycle()
 
-  error?.let {
-    ErrorDialog(type = it, action = { loginWithCustomControlURLViewModel.clearErrorDialog() })
-  }
+  AccountCompletionEffect(model.completion, customLoginNav.onNavigateHome)
+  AddAccountForm(
+      nav = customLoginNav,
+      strings =
+          LoginViewStrings(
+              title = stringResource(id = R.string.custom_control_menu),
+              explanation = stringResource(id = R.string.custom_control_menu_desc),
+              inputTitle = stringResource(id = R.string.custom_control_url_title),
+              placeholder = stringResource(id = R.string.custom_control_placeholder),
+          ),
+      submitting = submitting,
+      onSubmit = model::setControlURL,
+  )
+  error?.let { ErrorDialog(type = it, action = model::clearErrorDialog) }
 }
 
 @Composable
@@ -106,30 +87,46 @@ fun LoginWithAuthKeyView(
     customLoginNav: CustomLoginNav,
     dataSource: AuthKeyLoginDataSource,
 ) {
-  val factory = remember(dataSource) { LoginWithAuthKeyViewModelFactory(dataSource) }
-  val loginWithAuthKeyViewModel: LoginWithAuthKeyViewModel = viewModel(factory = factory)
-  val error by loginWithAuthKeyViewModel.errorDialog.collectAsStateWithLifecycle()
-  val submitting by loginWithAuthKeyViewModel.submitting.collectAsStateWithLifecycle()
+  val model: LoginWithAuthKeyViewModel = viewModel { LoginWithAuthKeyViewModel(dataSource) }
+  val error by model.errorDialog.collectAsStateWithLifecycle()
+  val submitting by model.submitting.collectAsStateWithLifecycle()
 
   val state by Notifier.state.collectAsStateWithLifecycle()
   val prefs by Notifier.prefs.collectAsStateWithLifecycle()
   val managedServer by MDMSettings.loginURL.flow.collectAsStateWithLifecycle()
   val host = authKeyHost(state, prefs?.ControlURL, managedServer.value)
 
-  val strings =
-      LoginViewStrings(
-          title = stringResource(id = R.string.auth_key_title),
-          explanation = stringResource(id = R.string.auth_key_explanation),
-          inputTitle = stringResource(id = R.string.auth_key_input_title),
-          placeholder = stringResource(id = R.string.auth_key_placeholder),
-          note = stringResource(id = R.string.auth_key_server, host),
-      )
+  AccountCompletionEffect(model.completion, customLoginNav.onNavigateHome)
+  AddAccountForm(
+      nav = customLoginNav,
+      strings =
+          LoginViewStrings(
+              title = stringResource(id = R.string.auth_key_title),
+              explanation = stringResource(id = R.string.auth_key_explanation),
+              inputTitle = stringResource(id = R.string.auth_key_input_title),
+              placeholder = stringResource(id = R.string.auth_key_placeholder),
+              note = stringResource(id = R.string.auth_key_server, host),
+          ),
+      submitting = submitting,
+      maskInput = true,
+      onSubmit = model::setAuthKey,
+  )
+  error?.let { ErrorDialog(type = it, action = model::clearErrorDialog) }
+}
 
+@Composable
+private fun AddAccountForm(
+    nav: CustomLoginNav,
+    strings: LoginViewStrings,
+    submitting: Boolean,
+    maskInput: Boolean = false,
+    onSubmit: (String) -> Unit,
+) {
   Scaffold(
       topBar = {
         Header(
             R.string.add_account,
-            onBack = customLoginNav.backToSettings,
+            onBack = nav.backToSettings,
             isTv = AndroidTVUtil.isAndroidTV(),
         )
       },
@@ -138,15 +135,10 @@ fun LoginWithAuthKeyView(
         innerPadding = innerPadding,
         strings = strings,
         submitting = submitting,
-        onSubmitAction = {
-          loginWithAuthKeyViewModel.setAuthKey(it, customLoginNav.onNavigateHome)
-        },
-        maskInput = true,
+        maskInput = maskInput,
+        onSubmitAction = onSubmit,
     )
   }
-
-  // Show the error overlay if need be
-  error?.let { ErrorDialog(type = it, action = { loginWithAuthKeyViewModel.clearErrorDialog() }) }
 }
 
 @Composable
@@ -223,14 +215,12 @@ private fun LoginView(
       ListItem(
           colors = MaterialTheme.colorScheme.listItem,
           headlineContent = {
-            Box(modifier = Modifier.fillMaxWidth()) {
-              Button(
-                  modifier = Modifier.fillMaxWidth(),
-                  enabled = textVal.isNotBlank() && !submitting,
-                  onClick = { onSubmitAction(textVal.trim()) },
-                  content = { Text(stringResource(id = R.string.add_account_short)) },
-              )
-            }
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                enabled = textVal.isNotBlank() && !submitting,
+                onClick = { onSubmitAction(textVal.trim()) },
+                content = { Text(stringResource(id = R.string.add_account_short)) },
+            )
           },
       )
     }

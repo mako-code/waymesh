@@ -6,7 +6,6 @@ package com.tailscale.ipn.ui.localapi
 import android.content.Context
 import com.tailscale.ipn.App
 import com.tailscale.ipn.ui.model.BugReportID
-import com.tailscale.ipn.ui.model.Errors
 import com.tailscale.ipn.ui.model.Favorites
 import com.tailscale.ipn.ui.model.FavoritesRequest
 import com.tailscale.ipn.ui.model.Ipn
@@ -21,8 +20,12 @@ import kotlin.reflect.KType
 import kotlin.reflect.typeOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.MissingFieldException
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -49,20 +52,6 @@ private object Endpoint {
   const val FAVORITES = "pins"
 }
 
-typealias StatusResponseHandler = (Result<IpnState.Status>) -> Unit
-
-typealias TailnetLockStatusResponseHandler = (Result<IpnState.NetworkLockStatus>) -> Unit
-
-typealias BugReportIdHandler = (Result<BugReportID>) -> Unit
-
-typealias PrefsHandler = (Result<Ipn.Prefs>) -> Unit
-
-typealias PingResultHandler = (Result<IpnState.PingResult>) -> Unit
-
-/**
- * Client provides a mechanism for calling Go's LocalAPIClient. Every LocalAPI endpoint has a
- * corresponding method on this Client.
- */
 class Client(
     private val scope: CoroutineScope,
     private val appProvider: () -> libtailscale.Application = { App.get().getLibtailscaleApp() },
@@ -80,13 +69,14 @@ class Client(
       responseHandler: (Result<Unit>) -> Unit,
   ) {
     val edit = Json.encodeToString(prefs).toByteArray()
-    patch<JsonObject>(Endpoint.PREFS, edit) { result ->
+    request<JsonObject>("PATCH", Endpoint.PREFS, edit) { result ->
       result
           .onFailure { responseHandler(Result.failure(it)) }
           .onSuccess { current ->
             val running = JsonObject(current + ("WantRunning" to JsonPrimitive(true)))
             val options = Ipn.Options(UpdatePrefs = running, AuthKey = authKey)
-            post(
+            request(
+                "POST",
                 Endpoint.START,
                 Json.encodeToString(options).toByteArray(),
                 responseHandler = responseHandler,
@@ -95,15 +85,11 @@ class Client(
     }
   }
 
-  fun status(responseHandler: StatusResponseHandler) {
-    get(Endpoint.STATUS, responseHandler = responseHandler)
+  internal fun loginStatus(responseHandler: (Result<IpnState.Status>) -> Unit) {
+    request("GET", Endpoint.STATUS + "?peers=false", responseHandler = responseHandler)
   }
 
-  internal fun loginStatus(responseHandler: StatusResponseHandler) {
-    get(Endpoint.STATUS + "?peers=false", responseHandler = responseHandler)
-  }
-
-  fun ping(peer: Tailcfg.Node, responseHandler: PingResultHandler) {
+  fun ping(peer: Tailcfg.Node, responseHandler: (Result<IpnState.PingResult>) -> Unit) {
     val ip = (peer.primaryIPv4Address ?: peer.primaryIPv6Address).orEmpty()
     if (ip.isEmpty()) {
       responseHandler(Result.failure(Exception("No IP address for peer")))
@@ -111,221 +97,148 @@ class Client(
     }
 
     val path = "${Endpoint.PING}?ip=${ip}&type=disco"
-    post(path, timeoutMillis = 2000L, responseHandler = responseHandler)
+    request("POST", path, timeoutMillis = 2000L, responseHandler = responseHandler)
   }
 
-  fun bugReportId(responseHandler: BugReportIdHandler) {
-    post(Endpoint.BUG_REPORT, responseHandler = responseHandler)
+  fun bugReportId(responseHandler: (Result<BugReportID>) -> Unit) {
+    request("POST", Endpoint.BUG_REPORT, responseHandler = responseHandler)
   }
 
-  fun prefs(responseHandler: PrefsHandler) {
-    get(Endpoint.PREFS, responseHandler = responseHandler)
+  fun prefs(responseHandler: (Result<Ipn.Prefs>) -> Unit) {
+    request("GET", Endpoint.PREFS, responseHandler = responseHandler)
   }
 
   fun editPrefs(prefs: Ipn.MaskedPrefs, responseHandler: (Result<Ipn.Prefs>) -> Unit) {
     val body = Json.encodeToString(prefs).toByteArray()
-    return patch(Endpoint.PREFS, body, responseHandler = responseHandler)
+    request("PATCH", Endpoint.PREFS, body, responseHandler = responseHandler)
   }
 
   fun dnsConfig(responseHandler: (Result<Tailcfg.DNSConfig>) -> Unit) {
-    get(Endpoint.DNS_CONFIG, responseHandler = responseHandler)
+    request("GET", Endpoint.DNS_CONFIG, responseHandler = responseHandler)
   }
 
   fun setUseExitNode(use: Boolean, responseHandler: (Result<Ipn.Prefs>) -> Unit) {
     val path = "${Endpoint.ENABLE_EXIT_NODE}?enabled=$use"
-    return post(path, responseHandler = responseHandler)
+    request("POST", path, responseHandler = responseHandler)
   }
 
   fun profiles(responseHandler: (Result<List<IpnLocal.LoginProfile>>) -> Unit) {
-    get(Endpoint.PROFILES, responseHandler = responseHandler)
+    request("GET", Endpoint.PROFILES, responseHandler = responseHandler)
   }
 
   fun currentProfile(responseHandler: (Result<IpnLocal.LoginProfile>) -> Unit) {
-    return get(Endpoint.PROFILES_CURRENT, responseHandler = responseHandler)
+    request("GET", Endpoint.PROFILES_CURRENT, responseHandler = responseHandler)
   }
 
   fun addProfile(responseHandler: (Result<String>) -> Unit = {}) {
-    return put(Endpoint.PROFILES, responseHandler = responseHandler)
+    request("PUT", Endpoint.PROFILES, responseHandler = responseHandler)
   }
 
   fun deleteProfile(
       profile: IpnLocal.LoginProfile,
       responseHandler: (Result<String>) -> Unit = {},
   ) {
-    return delete(Endpoint.PROFILES + profile.ID, responseHandler = responseHandler)
+    request("DELETE", Endpoint.PROFILES + profile.ID, responseHandler = responseHandler)
   }
 
   fun switchProfile(
       profile: IpnLocal.LoginProfile,
       responseHandler: (Result<String>) -> Unit = {},
   ) {
-    return post(Endpoint.PROFILES + profile.ID, responseHandler = responseHandler)
+    request("POST", Endpoint.PROFILES + profile.ID, responseHandler = responseHandler)
   }
 
   fun startLoginInteractive(responseHandler: (Result<Unit>) -> Unit) {
-    return post(Endpoint.LOGIN_INTERACTIVE, responseHandler = responseHandler)
+    request("POST", Endpoint.LOGIN_INTERACTIVE, responseHandler = responseHandler)
   }
 
   fun logout(responseHandler: (Result<String>) -> Unit) {
-    return post(Endpoint.LOGOUT, responseHandler = responseHandler)
+    request("POST", Endpoint.LOGOUT, responseHandler = responseHandler)
   }
 
-  fun tailnetLockStatus(responseHandler: TailnetLockStatusResponseHandler) {
-    get(Endpoint.TKA_STATUS, responseHandler = responseHandler)
+  fun tailnetLockStatus(responseHandler: (Result<IpnState.NetworkLockStatus>) -> Unit) {
+    request("GET", Endpoint.TKA_STATUS, responseHandler = responseHandler)
   }
 
   fun fileTargets(responseHandler: (Result<List<Ipn.FileTarget>>) -> Unit) {
-    get(Endpoint.FILE_TARGETS, responseHandler = responseHandler)
+    request("GET", Endpoint.FILE_TARGETS, responseHandler = responseHandler)
   }
 
   fun putTaildropFiles(
       context: Context,
       peerId: StableNodeID,
       files: Collection<Ipn.OutgoingFile>,
+      isCurrentSender: () -> Boolean,
       responseHandler: (Result<String>) -> Unit,
   ) {
-    val manifest = Json.encodeToString(files.map { it.withEscapedName() })
-    val manifestPart = FilePart()
-    manifestPart.body = InputStreamAdapter(manifest.byteInputStream(Charset.defaultCharset()))
-    manifestPart.filename = "manifest.json"
-    manifestPart.contentType = "application/json"
-    val parts = mutableListOf(manifestPart)
+    val uploads = files.map { file -> file to file.withEscapedName() }
+    val manifest = Json.encodeToString(uploads.map { it.second })
+    val parts = FileParts(isCurrentSender)
+    parts.add(
+        "manifest.json",
+        InputStreamAdapter(manifest.byteInputStream(Charset.defaultCharset())),
+        contentType = "application/json",
+    )
 
     try {
-      files.forEach { file ->
+      for ((file, escaped) in uploads) {
         val stream =
             file.inlineShare?.encoded()?.inputStream()
                 ?: context.contentResolver.openInputStream(file.uri)
                 ?: throw Exception("Error opening file stream")
 
-        val part = FilePart()
-        part.filename = file.withEscapedName().Name
-        part.contentLength = file.DeclaredSize
-        part.body = InputStreamAdapter(stream)
-        parts.add(part)
+        parts.add(
+            escaped.Name,
+            InputStreamAdapter(stream, ::reportCloseFailure),
+            file.DeclaredSize,
+        )
       }
     } catch (e: Exception) {
-      FileParts(parts).close()
-      TSLog.e(TAG, "Error creating file upload body: $e")
-      responseHandler(Result.failure(e))
+      parts.close()
+      val reason = "Error creating file upload body: ${e.javaClass.simpleName}"
+      TSLog.e(TAG, reason)
+      responseHandler(Result.failure(Exception(reason)))
       return
     }
 
-    return postMultipart(
-        "${Endpoint.FILE_PUT}/${peerId}",
-        FileParts(parts),
-        responseHandler,
-    )
+    Request(
+            scope = scope,
+            appProvider = appProvider,
+            method = "POST",
+            path = "${Endpoint.FILE_PUT}/${peerId}",
+            parts = parts,
+            timeoutMillis = 24 * 60 * 60 * 1000L,
+            responseType = typeOf<String>(),
+            responseHandler = responseHandler,
+        )
+        .execute()
+        // Cancellation before dispatch skips the request's finally. The adapters close only once.
+        .invokeOnCompletion { cause -> if (cause != null) parts.close() }
   }
 
-  // Favorites
-
   fun getFavorites(responseHandler: (Result<Favorites>) -> Unit) {
-    get(Endpoint.FAVORITES, responseHandler = responseHandler)
+    request("GET", Endpoint.FAVORITES, responseHandler = responseHandler)
   }
 
   fun setFavorites(favorites: FavoritesRequest, responseHandler: (Result<Favorites>) -> Unit) {
     val body = Json.encodeToString(favorites).toByteArray()
-    return post(Endpoint.FAVORITES, body, responseHandler = responseHandler)
+    request("POST", Endpoint.FAVORITES, body, responseHandler = responseHandler)
   }
 
-  private inline fun <reified T> get(
+  private inline fun <reified T> request(
+      method: String,
       path: String,
       body: ByteArray? = null,
+      timeoutMillis: Long = 30_000L,
       noinline responseHandler: (Result<T>) -> Unit,
   ) {
     Request(
             scope = scope,
             appProvider = appProvider,
-            method = "GET",
-            path = path,
-            body = body,
-            responseType = typeOf<T>(),
-            responseHandler = responseHandler,
-        )
-        .execute()
-  }
-
-  private inline fun <reified T> put(
-      path: String,
-      body: ByteArray? = null,
-      noinline responseHandler: (Result<T>) -> Unit,
-  ) {
-    Request(
-            scope = scope,
-            appProvider = appProvider,
-            method = "PUT",
-            path = path,
-            body = body,
-            responseType = typeOf<T>(),
-            responseHandler = responseHandler,
-        )
-        .execute()
-  }
-
-  private inline fun <reified T> post(
-      path: String,
-      body: ByteArray? = null,
-      timeoutMillis: Long = 30000,
-      noinline responseHandler: (Result<T>) -> Unit,
-  ) {
-    Request(
-            scope = scope,
-            appProvider = appProvider,
-            method = "POST",
+            method = method,
             path = path,
             body = body,
             timeoutMillis = timeoutMillis,
-            responseType = typeOf<T>(),
-            responseHandler = responseHandler,
-        )
-        .execute()
-  }
-
-  private inline fun <reified T> postMultipart(
-      path: String,
-      parts: FileParts,
-      noinline responseHandler: (Result<T>) -> Unit,
-  ) {
-    Request(
-            scope = scope,
-            appProvider = appProvider,
-            method = "POST",
-            path = path,
-            parts = parts,
-            timeoutMillis = 24 * 60 * 60 * 1000, // 24 hours
-            responseType = typeOf<T>(),
-            responseHandler = responseHandler,
-        )
-        .execute()
-  }
-
-  private inline fun <reified T> patch(
-      path: String,
-      body: ByteArray? = null,
-      noinline responseHandler: (Result<T>) -> Unit,
-  ) {
-    Request(
-            scope = scope,
-            appProvider = appProvider,
-            method = "PATCH",
-            path = path,
-            body = body,
-            responseType = typeOf<T>(),
-            responseHandler = responseHandler,
-        )
-        .execute()
-  }
-
-  private inline fun <reified T> delete(
-      path: String,
-      noinline responseHandler: (Result<T>) -> Unit,
-  ) {
-    Request(
-            scope = scope,
-            appProvider = appProvider,
-            method = "DELETE",
-            path = path,
             responseType = typeOf<T>(),
             responseHandler = responseHandler,
         )
@@ -340,11 +253,12 @@ private class Request<T>(
     path: String,
     private val body: ByteArray? = null,
     private val parts: FileParts? = null,
-    private val timeoutMillis: Long = 30000,
+    private val timeoutMillis: Long,
     private val responseType: KType,
     private val responseHandler: (Result<T>) -> Unit,
 ) {
   private val fullPath = "/localapi/v0/$path"
+  private val endpoint = path.substringBefore('?').substringBefore('/')
 
   companion object {
     private const val TAG = "LocalAPIRequest"
@@ -353,83 +267,132 @@ private class Request<T>(
   }
 
   @OptIn(ExperimentalSerializationApi::class)
-  fun execute() {
-    scope.launch(Dispatchers.IO) {
-      var status: Long? = null
-      try {
-        val app = appProvider()
-        val resp =
-            if (parts != null)
-                app.callLocalAPIMultipart(
-                    timeoutMillis,
-                    method,
-                    fullPath,
-                    parts,
-                )
-            else
-                app.callLocalAPI(
-                    timeoutMillis,
-                    method,
-                    fullPath,
-                    body?.let { InputStreamAdapter(it.inputStream()) },
-                )
-        // TODO: use the streaming body for performance
-        // An empty body is a perfectly valid response and indicates success
-        val respData = resp.bodyBytes() ?: ByteArray(0)
-
-        @Suppress("UNCHECKED_CAST")
-        val response: Result<T> =
-            when (responseType) {
-              typeOf<String>() -> Result.success(respData.decodeToString() as T)
-              typeOf<Unit>() -> Result.success(Unit as T)
-              else ->
-                  try {
-                    Result.success(
+  fun execute(): Job {
+    return scope.launch(Dispatchers.IO) {
+      val response: Result<T> =
+          try {
+            val app =
+                try {
+                  appProvider()
+                } catch (e: Exception) {
+                  // Initialization errors belong to the caller. No request has been sent yet.
+                  TSLog.e(TAG, "Local API initialization failed: ${e.javaClass.simpleName}")
+                  scope.launch { responseHandler(Result.failure(e)) }
+                  return@launch
+                }
+            // Opening the provider, dispatching to IO and obtaining the app can all block.
+            if (parts != null) check(parts.isCurrentSender())
+            if (!isActive) return@launch
+            val resp =
+                if (parts != null) {
+                  app.callLocalAPIMultipart(timeoutMillis, method, fullPath, parts)
+                } else
+                    app.callLocalAPI(
+                        timeoutMillis,
+                        method,
+                        fullPath,
+                        body?.let { InputStreamAdapter(it.inputStream()) },
+                    )
+            // Drain the Go pipe even on HTTP failure. Only successful bodies have the requested
+            // schema.
+            val respData = resp.bodyBytes() ?: ByteArray(0)
+            val status = resp.statusCode()
+            if (status >= 400) {
+              Result.failure(Exception("HTTP $status"))
+            } else {
+              val value =
+                  when (responseType) {
+                    typeOf<String>() -> respData.decodeToString()
+                    typeOf<Unit>() -> Unit
+                    else ->
                         jsonDecoder.decodeFromStream(
                             Json.serializersModule.serializer(responseType),
                             respData.inputStream(),
-                        ) as T,
-                    )
-                  } catch (t: Throwable) {
-                    // If we couldn't parse the response body, assume it's an error response
-                    try {
-                      val error =
-                          jsonDecoder.decodeFromStream<Errors.GenericError>(respData.inputStream())
-                      throw Exception(error.error)
-                    } catch (t: Throwable) {
-                      Result.failure(t)
-                    }
+                        )
                   }
+              @Suppress("UNCHECKED_CAST") Result.success(value as T)
             }
-        if (resp.statusCode() >= 400) {
-          status = resp.statusCode()
-          throw Exception(
-              "Request failed with status ${resp.statusCode()}: ${respData.toString(Charset.defaultCharset())}",
-          )
-        }
-        // The response handler will invoked internally by the request parser
-        scope.launch { responseHandler(response) }
-      } catch (e: Exception) {
-        // Query strings can carry peer addresses, so name only the endpoint.
-        val reason = status?.let { "HTTP $it" } ?: e.toString()
-        TSLog.e(TAG, "Local API $method ${fullPath.substringBefore('?')} failed: $reason")
-        scope.launch { responseHandler(Result.failure(e)) }
-      } finally {
-        // Go reads each part to EOF but never closes it.
-        parts?.close()
-      }
+          } catch (e: MissingFieldException) {
+            // Decoder messages can include input excerpts and map keys. Keep only schema field
+            // names.
+            Result.failure(MissingFieldException(e.missingFields, responseType.toString()))
+          } catch (e: SerializationException) {
+            Result.failure(
+                SerializationException("Invalid $responseType: ${e.javaClass.simpleName}"),
+            )
+          } catch (e: Exception) {
+            // The Go timeout message can contain the full request (including the peer address).
+            val message = e.message.orEmpty()
+            val reason =
+                when {
+                  endpoint == Endpoint.LOGOUT && message in logoutTimeouts -> message
+                  message.contains("timeout", ignoreCase = true) -> "timeout"
+                  else -> e.javaClass.simpleName
+                }
+            Result.failure(Exception(reason))
+          } finally {
+            parts?.close()
+          }
+      response.onFailure { TSLog.e(TAG, "Local API $method $endpoint failed: ${it.message}") }
+      scope.launch { responseHandler(response) }
     }
   }
 }
 
-class FileParts(private val parts: List<FilePart>) : libtailscale.FileParts {
+private val logoutTimeouts =
+    setOf(
+            "no control connection observed",
+            "control connection acquired",
+            "control request written",
+            "control response started",
+        )
+        .map { "timeout for /localapi/v0/logout ($it)" }
+
+private fun reportCloseFailure(e: Exception) {
+  TSLog.w("LocalAPIRequest", "Failed to close upload stream: ${e.javaClass.simpleName}")
+}
+
+// Keep ownership of the streams in Kotlin even if the request never reaches Go.
+private class FileParts(val isCurrentSender: () -> Boolean) : libtailscale.FileParts {
+  private class Part(
+      val filename: String,
+      val body: InputStreamAdapter,
+      val contentLength: Long,
+      val contentType: String,
+  )
+
+  private val parts = mutableListOf<Part>()
+
+  fun add(
+      filename: String,
+      body: InputStreamAdapter,
+      contentLength: Long = 0,
+      contentType: String = "",
+  ) {
+    parts.add(Part(filename, body, contentLength, contentType))
+  }
+
   override fun get(i: Int): FilePart {
-    return parts[i]
+    val part = parts[i]
+    return FilePart().apply {
+      filename = part.filename
+      body = part.body
+      contentLength = part.contentLength
+      contentType = part.contentType
+    }
   }
 
   override fun len(): Int {
     return parts.size
   }
 
-  fun close() = parts.forEach { runCatching { it.body.close() } }
+  fun close() {
+    for (part in parts) {
+      try {
+        part.body.close()
+      } catch (e: Exception) {
+        reportCloseFailure(e)
+      }
+    }
+  }
 }

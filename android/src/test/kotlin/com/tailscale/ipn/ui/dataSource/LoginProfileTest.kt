@@ -6,52 +6,67 @@ package com.tailscale.ipn.ui.dataSource
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.IpnLocal.LoginProfile
 import com.tailscale.ipn.ui.model.Tailcfg
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 
 class LoginProfileTest {
-  private val blank = LoginProfile("", "", "", Tailcfg.UserProfile(), LocalUserID = "")
+  private val blank = LoginProfile("", "", Tailcfg.UserProfile())
   private val signedIn = blank.copy(ID = "one")
   private var added = 0
-  private var result: Result<LoginProfile>? = null
 
-  private fun prepare(current: Result<LoginProfile>, add: Result<String> = Result.success("")) =
+  private suspend fun prepare(
+      current: Result<LoginProfile>,
+      add: Result<String> = Result.success(""),
+  ) =
       useBlankProfile(
           { it(current) },
           {
             added++
             it(add)
           },
-      ) {
-        result = it
-      }
+      )
 
   @Test
-  fun signedInAccountIsKeptByAddingAProfileFirst() {
-    prepare(Result.success(signedIn))
+  fun signedInAccountIsKeptByAddingAProfileFirst() = runTest {
+    assertEquals(signedIn, prepare(Result.success(signedIn)).getOrThrow())
     assertEquals(1, added)
-    assertTrue(result!!.isSuccess)
   }
 
   @Test
-  fun blankProfileKeepsItsServer() {
-    prepare(Result.success(blank))
+  fun blankProfileKeepsItsServer() = runTest {
+    val profile = blank.copy(ControlURL = "https://headscale.example")
+    val previous = prepare(Result.success(profile)).getOrThrow()
     assertEquals(0, added)
-    assertTrue(result!!.isSuccess)
+    assertTrue(previous.isEmpty())
+    assertEquals("https://headscale.example", previous.ControlURL)
+    assertNull(authKeyPrefs(previous, Ipn.State.NeedsLogin))
   }
 
   @Test
-  fun authKeyForAnExpiredAccountKeepsItsServer() {
+  fun authKeyForAnExpiredAccountKeepsItsServer() = runTest {
     val expired = signedIn.copy(ControlURL = "https://headscale.example")
-    prepare(Result.success(expired))
-    val previous = result!!.getOrThrow()
+    val previous = prepare(Result.success(expired)).getOrThrow()
     val prefs = authKeyPrefs(previous, Ipn.State.NeedsLogin)!!
     assertEquals("https://headscale.example", prefs.ControlURL)
     assertEquals(true, prefs.ControlURLSet)
     // While signed in, the key adds an account on the default server.
     assertNull(authKeyPrefs(previous, Ipn.State.Running))
-    // A blank profile already holds its server.
-    assertNull(authKeyPrefs(blank, Ipn.State.NeedsLogin))
+  }
+
+  @Test
+  fun accountLabelsOnlyShowCustomServers() {
+    fun hostname(server: String?) = signedIn.copy(ControlURL = server).customControlServerHostname()
+    assertNull(hostname(null))
+    assertNull(hostname(""))
+    for (host in listOf("login.tailscale.com", "controlplane.tailscale.com")) {
+      assertNull(hostname("https://$host"))
+      assertNull(hostname("https://$host/"))
+      assertEquals(host, hostname("https://$host:8443"))
+      assertEquals(host, hostname("https://$host/custom"))
+    }
+    assertEquals("headscale.example", hostname("https://headscale.example:8443/"))
+    assertNull(hostname("invalid"))
   }
 
   @Test
@@ -65,13 +80,15 @@ class LoginProfileTest {
   }
 
   @Test
-  fun failuresNeverContinueToLogin() {
-    val error = IllegalStateException()
-    prepare(Result.failure(error))
+  fun failuresNeverContinueToLogin() = runTest {
+    val readError = IllegalStateException("profile read")
+    assertSame(readError, prepare(Result.failure(readError)).exceptionOrNull())
     assertEquals(0, added)
-    assertSame(error, result!!.exceptionOrNull())
-    prepare(Result.success(signedIn), Result.failure(error))
+    val addError = IllegalStateException("profile add")
+    assertSame(
+        addError,
+        prepare(Result.success(signedIn), Result.failure(addError)).exceptionOrNull(),
+    )
     assertEquals(1, added)
-    assertSame(error, result!!.exceptionOrNull())
   }
 }

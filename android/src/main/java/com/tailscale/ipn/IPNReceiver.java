@@ -15,9 +15,7 @@ import androidx.work.WorkManager;
 
 import java.util.Objects;
 
-/**
- * IPNReceiver allows external applications to start the VPN.
- */
+/** Schedules VPN connection and exit node changes from automation and notification actions. */
 public class IPNReceiver extends BroadcastReceiver {
 
     public static final String INTENT_CONNECT_VPN = BuildConfig.APPLICATION_ID + ".CONNECT_VPN";
@@ -40,19 +38,11 @@ public class IPNReceiver extends BroadcastReceiver {
         final Data origin = new Data.Builder().putBoolean(LOCAL_ACTION, local).build();
         final WorkManager workManager = WorkManager.getInstance(context);
 
-        if (Objects.equals(action, INTENT_CONNECT_VPN)) {
+        final boolean connect = Objects.equals(action, INTENT_CONNECT_VPN);
+        if (connect || Objects.equals(action, INTENT_DISCONNECT_VPN)) {
             OneTimeWorkRequest req =
-                    new OneTimeWorkRequest.Builder(StartVPNWorker.class)
-                            .setInputData(origin)
-                            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                            .addTag(WORK_CONNECTION)
-                            .build();
-
-            workManager.enqueueUniqueWork(WORK_CONNECTION, ExistingWorkPolicy.REPLACE, req);
-
-        } else if (Objects.equals(action, INTENT_DISCONNECT_VPN)) {
-            OneTimeWorkRequest req =
-                    new OneTimeWorkRequest.Builder(StopVPNWorker.class)
+                    new OneTimeWorkRequest.Builder(
+                            connect ? StartVPNWorker.class : StopVPNWorker.class)
                             .setInputData(origin)
                             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                             .addTag(WORK_CONNECTION)

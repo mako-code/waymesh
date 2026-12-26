@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/textproto"
-	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,13 +24,9 @@ import (
 	"tailscale.com/ipn"
 )
 
-// CallLocalAPI is the method for making localapi calls from Kotlin. It calls
-// the given endpoint on the local API using the given HTTP method and
-// optionally sending the given body. It returns a Response representing the
-// result of the call and an error if the call could not be completed or the
-// local API returned a status code in the 400 series or greater.
-// Note - Response includes a response body available from the Body method, it
-// is the caller's responsibility to close this.
+// CallLocalAPI sends a request to the local API and closes any request body.
+// HTTP errors are returned as responses. Callers must drain the response with
+// BodyBytes even when StatusCode indicates failure.
 func (app *App) CallLocalAPI(timeoutMillis int, method, endpoint string, body InputStream) (LocalAPIResponse, error) {
 	return app.callLocalAPI(timeoutMillis, method, endpoint, nil, adaptInputStream(body))
 }
@@ -40,27 +35,23 @@ func (app *App) CallLocalAPI(timeoutMillis int, method, endpoint string, body In
 // generic body, it uploads a multipart/form-encoded body consisting of the
 // supplied parts.
 func (app *App) CallLocalAPIMultipart(timeoutMillis int, method, endpoint string, parts FileParts) (LocalAPIResponse, error) {
-	defer func() {
-		if p := recover(); p != nil {
-			log.Printf("panic in CallLocalAPIMultipart %s: %s", p, debug.Stack())
-			panic(p)
-		}
-	}()
+	defer logAndRepanic("CallLocalAPIMultipart")
 
 	r, w := io.Pipe()
 	mw := multipart.NewWriter(w)
 	header := make(http.Header)
 	header.Set("Content-Type", mw.FormDataContentType())
-	// A write failure reaches the LocalAPI handler as a body read error, and
-	// callLocalAPI closes r when it returns, which stops the writer.
+	// Closing r stops a blocked write. Cancel the active part too, since the
+	// writer may instead be blocked reading from the provider.
+	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
-		w.CloseWithError(writeMultipart(mw, parts))
+		w.CloseWithError(writeMultipart(ctx, mw, parts))
 	}()
-	return app.callLocalAPI(timeoutMillis, method, endpoint, header, r)
+	return app.callLocalAPI(timeoutMillis, method, endpoint, header, &inputStreamReader{r, cancel})
 }
 
 // writeMultipart writes parts to mw and closes every part body.
-func writeMultipart(mw *multipart.Writer, parts FileParts) error {
+func writeMultipart(ctx context.Context, mw *multipart.Writer, parts FileParts) error {
 	var err error
 	for i := int32(0); i < parts.Len(); i++ {
 		part := parts.Get(i)
@@ -68,7 +59,7 @@ func writeMultipart(mw *multipart.Writer, parts FileParts) error {
 			part.Body.Close()
 			continue
 		}
-		err = writePart(mw, part)
+		err = writePart(ctx, mw, part)
 	}
 	if err != nil {
 		return err
@@ -79,23 +70,25 @@ func writeMultipart(mw *multipart.Writer, parts FileParts) error {
 	return nil
 }
 
-func writePart(mw *multipart.Writer, part *FilePart) error {
-	body := adaptInputStream(part.Body)
-	defer body.Close()
+func writePart(ctx context.Context, mw *multipart.Writer, part *FilePart) error {
 	contentType := "application/octet-stream"
 	if part.ContentType != "" {
 		contentType = part.ContentType
 	}
 	header := make(textproto.MIMEHeader, 3)
 	header.Set("Content-Disposition",
-		fmt.Sprintf(`form-data; name="%s"; filename="%s"`,
-			escapeQuotes("file"), escapeQuotes(part.Filename)))
+		fmt.Sprintf(`form-data; name="file"; filename="%s"`, quoteEscaper.Replace(part.Filename)))
 	header.Set("Content-Type", contentType)
 	header.Set("Content-Length", strconv.FormatInt(part.ContentLength, 10))
 	p, err := mw.CreatePart(header)
 	if err != nil {
+		part.Body.Close()
 		return fmt.Errorf("CreatePart: %w", err)
 	}
+	body := adaptInputStream(part.Body)
+	defer body.Close()
+	stop := context.AfterFunc(ctx, func() { body.Close() })
+	defer stop()
 	if _, err := io.Copy(p, body); err != nil {
 		return fmt.Errorf("Copy: %w", err)
 	}
@@ -107,9 +100,13 @@ func (app *App) NotifyPolicyChanged() {
 }
 
 func (app *App) SetClientLoggingEnabled(enabled bool) {
-	if lg := app.logger.Load(); lg != nil {
-		lg.SetEnabled(enabled)
+	app.logMu.Lock()
+	defer app.logMu.Unlock()
+	if app.logger == nil {
+		app.pendingLogging = &enabled
+		return
 	}
+	app.logger.SetEnabled(enabled)
 }
 
 func (app *App) EditPrefs(prefs ipn.MaskedPrefs) (LocalAPIResponse, error) {
@@ -121,24 +118,20 @@ func (app *App) EditPrefs(prefs ipn.MaskedPrefs) (LocalAPIResponse, error) {
 			log.Printf("Error encoding preferences: %v", err)
 		}
 	}()
-	return app.callLocalAPI(30000, "PATCH", "prefs", nil, r)
+	return app.callLocalAPI(30000, "PATCH", "/localapi/v0/prefs", nil, r)
 }
 
 func (app *App) callLocalAPI(timeoutMillis int, method, endpoint string, header http.Header, body io.ReadCloser) (LocalAPIResponse, error) {
-	defer func() {
-		if p := recover(); p != nil {
-			log.Printf("panic in callLocalAPI %s: %s", p, debug.Stack())
-			panic(p)
-		}
-	}()
-
-	app.ready.Wait()
+	defer logAndRepanic("callLocalAPI")
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(uint64(timeoutMillis)*uint64(time.Millisecond)))
 	defer cancel()
 
 	if body != nil {
 		defer body.Close()
+	}
+	if err := app.waitReady(ctx); err != nil {
+		return nil, err
 	}
 
 	// Logout forwards this context to the control-plane registration request.
@@ -157,10 +150,10 @@ func (app *App) callLocalAPI(timeoutMillis int, method, endpoint string, header 
 		})
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
-	maps.Copy(req.Header, header)
 	if err != nil {
 		return nil, fmt.Errorf("error creating new request for %s: %w", endpoint, err)
 	}
+	maps.Copy(req.Header, header)
 	deadline, _ := ctx.Deadline()
 	pipeReader, pipeWriter := net.Pipe()
 	pipeReader.SetDeadline(deadline)
@@ -168,19 +161,14 @@ func (app *App) callLocalAPI(timeoutMillis int, method, endpoint string, header 
 
 	resp := &Response{
 		headers:          http.Header{},
-		status:           http.StatusOK,
 		bodyReader:       pipeReader,
 		bodyWriter:       pipeWriter,
 		startWritingBody: make(chan interface{}),
 	}
 
+	resp.status.Store(http.StatusOK)
 	go func() {
-		defer func() {
-			if p := recover(); p != nil {
-				log.Printf("panic in CallLocalAPI.ServeHTTP %s: %s", p, debug.Stack())
-				panic(p)
-			}
-		}()
+		defer logAndRepanic("CallLocalAPI.ServeHTTP")
 
 		defer pipeWriter.Close()
 		app.localAPIHandler.ServeHTTP(resp, req)
@@ -198,11 +186,11 @@ func (app *App) callLocalAPI(timeoutMillis int, method, endpoint string, header 
 	}
 }
 
-// Response represents the result of processing an localAPI request.
-// On completion, the response body can be read out of the bodyWriter.
+// Response streams the local API handler's output through a pipe.
+// The writer closes when the handler returns.
 type Response struct {
 	headers              http.Header
-	status               int
+	status               atomic.Int64
 	bodyWriter           net.Conn
 	bodyReader           net.Conn
 	startWritingBody     chan interface{}
@@ -213,18 +201,15 @@ func (r *Response) Header() http.Header {
 	return r.headers
 }
 
-// Write writes the data to the response body which an then be
-// read out as a json object.
+// Write blocks until the caller reads the data or the pipe fails.
 func (r *Response) Write(data []byte) (int, error) {
+	r.status.CompareAndSwap(0, http.StatusOK)
 	r.Flush()
-	if r.status == 0 {
-		r.WriteHeader(http.StatusOK)
-	}
 	return r.bodyWriter.Write(data)
 }
 
 func (r *Response) WriteHeader(statusCode int) {
-	r.status = statusCode
+	r.status.Store(int64(statusCode))
 }
 
 func (r *Response) Body() net.Conn {
@@ -240,7 +225,7 @@ func (r *Response) BodyInputStream() InputStream {
 }
 
 func (r *Response) StatusCode() int {
-	return r.status
+	return int(r.status.Load())
 }
 
 func (r *Response) Flush() {
@@ -251,7 +236,3 @@ func (r *Response) Flush() {
 
 // Below taken from Go stdlib
 var quoteEscaper = strings.NewReplacer("\\", "\\\\", `"`, "\\\"")
-
-func escapeQuotes(s string) string {
-	return quoteEscaper.Replace(s)
-}

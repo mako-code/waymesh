@@ -4,8 +4,11 @@
 package androidvmtest
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,8 +19,10 @@ import (
 
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/ipn/store/mem"
+	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 	"tailscale.com/tstest/integration/testcontrol"
+	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
 )
 
@@ -27,7 +32,7 @@ func logInToCustomControlServer(t *testing.T, e *androidEnv) {
 	// Boot completion does not mean Android has a route to the host yet.
 	e.waitForProbeBody(t, e.controlURL+"/waymesh-ready", "ready")
 	addAccountWithCustomServer(t, e)
-	addAccountWithAuthKey(t, e)
+	addAccount(t, e, strAuthKeyMenu, strAuthKeyExplanation, authKey, true)
 	waitForNodeCount(t, e.control, 2)
 	allowNotifications(t, e)
 	waitForConnected(t, e)
@@ -86,11 +91,6 @@ func addAccountWithCustomServer(t *testing.T, e *androidEnv) {
 	}
 }
 
-func addAccountWithAuthKey(t *testing.T, e *androidEnv) {
-	t.Helper()
-	addAccount(t, e, strAuthKeyMenu, strAuthKeyExplanation, authKey, true)
-}
-
 func allowNotifications(t *testing.T, e *androidEnv) {
 	t.Helper()
 	// The action is pinned below a scrollable panel. On a compact display
@@ -111,7 +111,16 @@ func allowNotifications(t *testing.T, e *androidEnv) {
 	})
 	tap(t, e.adb, toggle)
 	tap(t, e.adb, waitForNode(t, e.adb, "the notifications permission dialog", withResourceIDSuffix(":id/permission_allow_button")))
-	tap(t, e.adb, waitForAppNode(t, e, "finish setup", withText(appString(t, strSetupDone))))
+	// Keep notification permission, but turn the optional timer back off.
+	// Its one-second ticks prevent UIAutomator from reading the notification shade.
+	statusSwitch := func(checked bool) uiNode {
+		return waitForAppNode(t, e, fmt.Sprintf("live status checked=%t", checked), func(n uiNode) bool {
+			return n.actionable() && n.Checkable && n.Checked == checked && n.holds(withText(status))
+		})
+	}
+	tap(t, e.adb, statusSwitch(true))
+	statusSwitch(false)
+	tap(t, e.adb, waitForAppNode(t, e, "finish setup", withText(done)))
 }
 
 func checkSettingsShowServer(t *testing.T, e *androidEnv) {
@@ -124,12 +133,61 @@ func checkSettingsShowServer(t *testing.T, e *androidEnv) {
 	waitForAppNode(t, e, "the account row showing "+u.Hostname(), withText(u.Hostname()))
 }
 
+type logoutExpectation struct {
+	phone    key.NodePublic
+	attempts atomic.Int32
+}
+
+// testcontrol.RequireAuthKey requires the enrollment key again on logout.
+// The app opens a fresh connection without that key and can retry once
+// if the first response stalls. Only the selected phone may do this.
+func (e *androidEnv) checkRegistration(r *http.Request) (int, string, string) {
+	if r.URL.Path != "/machine/register" {
+		return 0, "", ""
+	}
+	body, err := io.ReadAll(r.Body)
+	r.Body.Close()
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var req tailcfg.RegisterRequest
+	if err != nil || json.Unmarshal(body, &req) != nil {
+		return http.StatusBadRequest, "", "invalid registration"
+	}
+	if req.Auth != nil && req.Auth.AuthKey == authKey {
+		return 0, "", ""
+	}
+	if req.Auth == nil && !req.Expiry.IsZero() && req.Expiry.Before(time.Now()) {
+		if pending := e.pendingLogout.Load(); pending != nil && pending.phone == req.NodeKey && pending.attempts.Add(1) <= 2 {
+			return 0, "", ""
+		}
+	}
+	return http.StatusForbidden, "", "unexpected registration"
+}
+
 func logOut(t *testing.T, e *androidEnv) {
 	login := e.peerLogin(t)
 	openAccounts(t, e)
 	button := appString(t, strLogOut)
-	tap(t, e.adb, waitForAppNode(t, e, button, withText(button)))
+	action := waitForAppNode(t, e, button, withText(button))
+	var pending logoutExpectation
+	for _, n := range e.control.AllNodes() {
+		if n.Hostinfo.OS() != "android" {
+			continue
+		}
+		if !pending.phone.IsZero() {
+			t.Fatal("multiple phones on the test control server")
+		}
+		pending.phone = n.Key
+	}
+	if pending.phone.IsZero() {
+		t.Fatal("no registered phone to log out")
+	}
+	e.pendingLogout.Store(&pending)
+	tap(t, e.adb, action)
 	waitForMainText(t, e, appString(t, strLoginToJoin))
+	e.pendingLogout.Store(nil)
+	if n := pending.attempts.Load(); n < 1 || n > 2 {
+		t.Fatalf("received %d logout requests for the phone, want one or a single retry", n)
+	}
 	openAccounts(t, e)
 	signIn := appString(t, strLogIn)
 	deleteTailnet := appString(t, strDeleteTailnet)

@@ -122,19 +122,12 @@ func stopUsingExitNode(t *testing.T, e *androidEnv) {
 	e.waitForProbeBody(t, fmt.Sprintf("http://%s/", e.peerIP), wantBody)
 }
 
-func waitForExitNodeRow(t *testing.T, e *androidEnv, texts ...string) {
+func waitForExitNodeRow(t *testing.T, e *androidEnv, text string) {
 	t.Helper()
 	label := appString(t, strExitNode)
-	pollUI(t, e.adb, fmt.Sprintf("the Exit Node row showing %q", texts), func(s uiScreen) bool {
-		if s.pkg() != androidPackage {
-			dismissForeignApp(t, e, s.pkg())
-			return false
-		}
+	pollAppUI(t, e, fmt.Sprintf("the Exit Node row showing %q", text), func(s uiScreen) bool {
 		row, found := s.row(withText(label))
-		for _, text := range texts {
-			found = found && row.holds(withText(text))
-		}
-		return found
+		return found && row.holds(withText(text))
 	})
 }
 

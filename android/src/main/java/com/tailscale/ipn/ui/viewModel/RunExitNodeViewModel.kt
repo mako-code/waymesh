@@ -4,56 +4,54 @@
 package com.tailscale.ipn.ui.viewModel
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.ui.dataSource.RunExitNodeDataSource
+import com.tailscale.ipn.ui.dataSource.advertisedRouteEdits
+import com.tailscale.ipn.ui.dataSource.currentRoutePrefs
+import com.tailscale.ipn.ui.dataSource.routePrefsRequest
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.util.AdvertisedRoutesHelper
-import kotlin.coroutines.resume
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.tailscale.ipn.ui.util.hasBothDefaultRoutes
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-
-class RunExitNodeViewModelFactory(
-    private val dataSource: RunExitNodeDataSource,
-) : ViewModelProvider.Factory {
-  @Suppress("UNCHECKED_CAST")
-  override fun <T : ViewModel> create(modelClass: Class<T>): T {
-    if (modelClass.isAssignableFrom(RunExitNodeViewModel::class.java)) {
-      return RunExitNodeViewModel(dataSource) as T
-    }
-    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-  }
-}
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.sync.withLock
 
 class RunExitNodeViewModel(
     private val dataSource: RunExitNodeDataSource,
 ) : ViewModel() {
-  private val _isRunningExitNode = MutableStateFlow(false)
-  val isRunningExitNode: StateFlow<Boolean> = _isRunningExitNode
+  private val routeState = AdvertisedRouteState(dataSource, viewModelScope)
+  val isRunningExitNode: StateFlow<Boolean> =
+      routeState.routes
+          .map { it.hasBothDefaultRoutes() }
+          .stateIn(
+              viewModelScope,
+              SharingStarted.Eagerly,
+              routeState.routes.value.hasBothDefaultRoutes(),
+          )
 
-  init {
-    viewModelScope.launch {
-      dataSource.prefs.collect { prefs ->
-        prefs?.let { _isRunningExitNode.value = AdvertisedRoutesHelper.exitNodeOnFromPrefs(it) }
+  // Keep the lock with the request even if the calling composable leaves during the PATCH.
+  suspend fun setRunningExitNode(isOn: Boolean): Result<Ipn.Prefs> =
+      viewModelScope.async { advertisedRouteEdits.withLock { updateRoutes(isOn) } }.await()
+
+  private suspend fun updateRoutes(isOn: Boolean): Result<Ipn.Prefs> {
+    val current =
+        dataSource.currentRoutePrefs(viewModelScope).getOrElse {
+          return Result.failure(it)
+        }
+    if (isOn && current.activeExitNodeID != null)
+        return Result.failure(IllegalStateException("An exit node is in use"))
+    val result =
+        if (AdvertisedRoutesHelper.exitNodeOnFromPrefs(current) == isOn) Result.success(current)
+        else routePrefsRequest { dataSource.setRunningExitNode(viewModelScope, current, isOn, it) }
+    return result.mapCatching {
+      routeState.applied(it)
+      check(AdvertisedRoutesHelper.exitNodeOnFromPrefs(it) == isOn) {
+        "Exit node setting was not applied"
       }
-    }
-  }
-
-  suspend fun setRunningExitNode(isOn: Boolean): Result<Ipn.Prefs> {
-    val currentPrefs =
-        dataSource.prefs.value
-            ?: return Result.failure(IllegalStateException("Missing preferences"))
-
-    return suspendCancellableCoroutine { continuation ->
-      dataSource.setRunningExitNode(
-          scope = viewModelScope,
-          currentPrefs = currentPrefs,
-          isOn = isOn,
-      ) { result ->
-        continuation.resume(result)
-      }
+      it
     }
   }
 }

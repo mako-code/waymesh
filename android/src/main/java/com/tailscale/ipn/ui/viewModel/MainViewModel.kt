@@ -8,27 +8,31 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.App
 import com.tailscale.ipn.R
 import com.tailscale.ipn.hasVpnConsent
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.dataSource.LoginActionsDataSourceImpl
+import com.tailscale.ipn.ui.model.CONTROL_HOST
 import com.tailscale.ipn.ui.model.Favorites
+import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.Ipn.State
 import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.notifier.Notifier
+import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.PeerCategorizer
 import com.tailscale.ipn.ui.util.PeerSet
 import com.tailscale.ipn.ui.util.TimeUtil
-import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.ui.util.withPinnedSection
-import com.tailscale.ipn.util.TSLog
 import java.time.Duration
 import java.time.Instant
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -38,6 +42,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -45,6 +50,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
@@ -74,11 +80,61 @@ internal data class HomeDevices(
 
 internal data class SmartMatches(val self: String, val query: String, val nodes: List<Tailcfg.Node>)
 
+// A profile change can reach the UI before the background search index catches up.
+internal data class SearchPeers(private val selfId: String, private val groups: List<PeerSet>) {
+  fun groupsFor(currentId: String?): List<PeerSet> =
+      if (selfId == currentId) groups else emptyList()
+}
+
+// Both selfNode and the index are computed in the background. Recheck the raw
+// snapshot at tap time, even when the displayed rows still agree with selfNode.
+internal fun MainViewModel.peerForAction(renderedSelfId: String?, id: String): Tailcfg.Node? {
+  if (ipnState.value != State.Running) return null
+  val current = netmap.value ?: return null
+  if (current.SelfNode.StableID != renderedSelfId) return null
+  return current.getPeer(id)
+}
+
 // MainActivity keeps Home ready across destinations. A short grace period
 // bridges activity recreation, then the service can run without updating a
 // second device list when the app is in the background. Keep the last list, so
 // Home returns to the same rows and scroll position.
 internal val RetainedDevices = SharingStarted.WhileSubscribed(stopTimeoutMillis = 500)
+
+// A QR login can finish on a different TV screen, including after Accounts has been popped.
+internal class TvAccountLogin(scope: CoroutineScope, private val state: StateFlow<State>) {
+  private class Request(val identity: Any?, val previousRun: Any?)
+
+  private val pending = MutableStateFlow<Request?>(null)
+  // An Add reply may arrive while the notifier still shows the previous account as Running.
+  private val running =
+      state
+          .map { if (it == State.Running) Any() else null }
+          .stateIn(scope, SharingStarted.Eagerly, null)
+
+  fun onAccepted(): (AccountMutations.State) -> Unit {
+    val previousRun = running.value
+    return { account -> pending.value = Request(account.identity, previousRun) }
+  }
+
+  suspend fun attachWhenRunning(lifecycle: Lifecycle, attach: suspend () -> Unit) {
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      merge(pending, AccountMutations.state, running).collect {
+        val request = pending.value ?: return@collect
+        val current = AccountMutations.state.value
+        val session = running.value ?: return@collect
+        if (
+            !current.busy &&
+                current.identity === request.identity &&
+                session !== request.previousRun &&
+                state.value == State.Running &&
+                pending.compareAndSet(request, null)
+        )
+            attach()
+      }
+    }
+  }
+}
 
 private class DeviceIndex(val selfId: String, val categorizer: PeerCategorizer)
 
@@ -94,14 +150,18 @@ class MainViewModelFactory(private val appViewModel: AppViewModel) : ViewModelPr
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
+  val ipnState = Notifier.state
+  internal val tvLogin =
+      if (AndroidTVUtil.isAndroidTV()) TvAccountLogin(viewModelScope, ipnState) else null
   internal val browserLogin =
       BrowserLogin(
           viewModelScope,
           ::diagnoseLogin,
           onAbandoned = { App.get().releaseLoginService() },
           errors = Notifier.errors,
+          tvLogin = tvLogin,
       ) {
-        recoverBrowserNotification()
+        recoverBrowserNotification(tvLogin = tvLogin)
       }
 
   init {
@@ -119,44 +179,28 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
   // An abandoned alternate login leaves its server in the engine's preferences.
   // Change it back only after an explicit selection on an unmanaged device.
   fun signInWithTailscale() {
-    if (!com.tailscale.ipn.mdm.MDMSettings.loginURL.flow.value.value.isNullOrBlank()) return
-    browserLogin.start { completion ->
-      val prefs =
-          com.tailscale.ipn.ui.model.Ipn.MaskedPrefs().apply {
-            ControlURL = "https://$CONTROL_HOST"
-          }
-      loginActionsDataSource.login(this, prefs, completionHandler = completion)
-    }
+    if (!MDMSettings.loginURL.flow.value.value.isNullOrBlank()) return
+    val prefs = Ipn.MaskedPrefs().apply { ControlURL = "https://$CONTROL_HOST" }
+    browserLogin.startFromHome(loginActionsDataSource, prefs)
   }
 
   internal fun trackedLogin(): TrackedLoginDataSource =
       LoginActionsDataSourceImpl().let { TrackedLoginDataSource(browserLogin, it, it) }
 
   fun startBrowserLogin() {
-    browserLogin.start { completion ->
-      loginActionsDataSource.login(this, completionHandler = completion)
-    }
+    browserLogin.startFromHome(loginActionsDataSource)
   }
 
-  // The user readable state of the system
-  val stateRes: StateFlow<Int> = MutableStateFlow(userStringRes(State.NoState, State.NoState, true))
+  private val _stateRes = MutableStateFlow(R.string.placeholder)
+  val stateRes = _stateRes.asStateFlow()
 
-  // The expected state of the VPN toggle
   private val _vpnToggleState = MutableStateFlow(false)
   val vpnToggleState: StateFlow<Boolean> = _vpnToggleState
 
-  // Keeps track of whether a toggle operation is in progress. This ensures that toggleVpn cannot be
-  // invoked until the current operation is complete.
   private val _isToggleInProgress = MutableStateFlow(false)
   val isToggleInProgress: StateFlow<Boolean> = _isToggleInProgress
 
-  // Permission to prepare VPN
   private var vpnPermissionLauncher: ActivityResultLauncher<Intent>? = null
-  private val _requestVpnPermission = MutableStateFlow(false)
-  val requestVpnPermission: StateFlow<Boolean> = _requestVpnPermission
-
-  // The current state of the IPN for determining view visibility
-  val ipnState = Notifier.state
 
   // Kept here because Home leaves the composition while another page is open.
   val startStalled: StateFlow<Boolean> =
@@ -166,9 +210,9 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
   val favorites: StateFlow<Favorites?> = favoritesManager.favorites
   val isWritingFavorites: StateFlow<Boolean> = favoritesManager.writing
 
-  // The active search term for filtering peers
   private val _searchTerm = MutableStateFlow("")
   val searchTerm: StateFlow<String> = _searchTerm
+  private val debouncedSearchTerm = _searchTerm.debounce { if (it.isBlank()) 0L else 120L }
   var autoFocusSearch by mutableStateOf(true)
     private set
 
@@ -197,8 +241,8 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
               false,
           )
 
-  // The peer for which the dropdown menu is currently expanded. Null if no menu is expanded
-  var expandedMenuPeer: StateFlow<Tailcfg.Node?> = MutableStateFlow(null)
+  private val _expandedMenuPeer = MutableStateFlow<Tailcfg.Node?>(null)
+  val expandedMenuPeer = _expandedMenuPeer.asStateFlow()
 
   val pingViewModel: PingViewModel = PingViewModel()
 
@@ -209,27 +253,23 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
 
   val isVpnActive: StateFlow<Boolean> = appViewModel.vpnActive
 
-  // Icon displayed in the button to present the health view
-  val healthIcon: StateFlow<Int?> = MutableStateFlow(null)
+  private val _healthIcon = MutableStateFlow<Int?>(null)
+  val healthIcon = _healthIcon.asStateFlow()
 
   fun updateSearchTerm(term: String) {
     _searchTerm.value = term
   }
 
+  fun showPeerDropdownMenu(peer: Tailcfg.Node) {
+    _expandedMenuPeer.value = peer
+  }
+
   fun hidePeerDropdownMenu() {
-    expandedMenuPeer.set(null)
+    _expandedMenuPeer.value = null
   }
 
   fun togglePin(peer: Tailcfg.Node) {
     favoritesManager.toggleDevice(peer.StableID)
-  }
-
-  fun startPing(peer: Tailcfg.Node) {
-    this.pingViewModel.startPing(peer)
-  }
-
-  fun onPingDismissal() {
-    this.pingViewModel.handleDismissal()
   }
 
   // Returns true if we should skip all of the user-interactive permissions prompts
@@ -264,10 +304,7 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
           .stateIn(viewModelScope, RetainedDevices, HomeDevices(null, emptyList()))
 
   internal val smartMatches =
-      combine(index, _searchTerm.debounce { if (it.isBlank()) 0L else 120L }, isVpnActive) {
-              current,
-              term,
-              connected ->
+      combine(index, debouncedSearchTerm, isVpnActive) { current, term, connected ->
             if (current == null || !connected) null
             else
                 SmartMatches(
@@ -282,16 +319,18 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
           .flowOn(Dispatchers.Default)
           .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), null)
 
-  val searchViewPeers: StateFlow<List<PeerSet>> =
-      combine(index, _searchTerm.debounce { if (it.isBlank()) 0L else 120L }) { current, term ->
-            current?.categorizer?.groupedAndFilteredPeers(term.trim()).orEmpty()
+  internal val searchViewPeers: StateFlow<SearchPeers?> =
+      combine(index, debouncedSearchTerm) { current, term ->
+            current?.let {
+              SearchPeers(it.selfId, it.categorizer.groupedAndFilteredPeers(term.trim()))
+            }
           }
           .flowOn(Dispatchers.Default)
           .stateIn(
               viewModelScope,
               // Reopening search must not show the results of the last query.
               SharingStarted.WhileSubscribed(stopTimeoutMillis = 500, replayExpirationMillis = 0),
-              emptyList(),
+              null,
           )
 
   init {
@@ -299,9 +338,7 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
       var previousState: State? = null
       combine(Notifier.state, isVpnActive) { state, active -> state to active }
           .collect { (currentState, active) ->
-            // Determine the correct state resource string
-            stateRes.set(userStringRes(currentState, previousState, active))
-            // Determine if the VPN toggle should be on
+            _stateRes.value = userStringRes(currentState, active)
             val isOn =
                 when {
                   active && (currentState == State.Running || currentState == State.Starting) ->
@@ -309,9 +346,7 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
                   previousState == State.NoState && currentState == State.Starting -> true
                   else -> false
                 }
-            // Update the VPN toggle state
             _vpnToggleState.value = isOn
-            // Update the previous state
             previousState = currentState
           }
     }
@@ -321,7 +356,7 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
     }
 
     viewModelScope.launch {
-      App.get().healthNotifier?.currentIcon?.collect { icon -> healthIcon.set(icon) }
+      App.get().healthNotifier?.currentIcon?.collect { icon -> _healthIcon.value = icon }
     }
   }
 
@@ -332,20 +367,21 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
     vpnPermissionLauncher = null
   }
 
-  fun maybeRequestVpnPermission() {
-    if (!isToggleInProgress.value) _requestVpnPermission.value = true
-  }
-
-  fun showVPNPermissionLauncherIfUnauthorized() {
+  // Only a dispatched command should hold the toggle while waiting for the engine.
+  fun showVPNPermissionLauncherIfUnauthorized(): Boolean {
     val vpnIntent = VpnService.prepare(App.get())
-    TSLog.d("VpnPermissions", "vpnIntent=$vpnIntent")
     if (vpnIntent != null) {
       vpnPermissionLauncher?.launch(vpnIntent)
-    } else {
-      appViewModel.setVpnPrepared(true)
-      if (Notifier.state.value == State.NeedsLogin) startBrowserLogin() else startVPN()
+      return false
     }
-    _requestVpnPermission.value = false // reset
+    appViewModel.setVpnPrepared(true)
+    if (Notifier.state.value == State.NeedsLogin) {
+      startBrowserLogin()
+      return false
+    }
+    if (startVPN()) return true
+    App.get().notifyVpnFailure(R.string.title_connection_failed)
+    return false
   }
 
   fun toggleVpn(desiredState: Boolean) {
@@ -354,16 +390,18 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
     viewModelScope.launch {
       try {
         val currentState = Notifier.state.value
-        when {
-          desiredState && (currentState != State.Running || !isVpnActive.value) ->
-              showVPNPermissionLauncherIfUnauthorized()
-          !desiredState && currentState.canStopVpn(Notifier.prefs.value?.WantRunning == true) ->
-              stopVPN()
-          else -> return@launch
-        }
+        val dispatched =
+            when {
+              desiredState && (currentState != State.Running || !isVpnActive.value) ->
+                  showVPNPermissionLauncherIfUnauthorized()
+              !desiredState && currentState.canStopVpn(Notifier.prefs.value?.WantRunning == true) ->
+                  stopVPN()
+              else -> return@launch
+            }
         // Launching a service merely schedules the change. Ignore rapid
         // duplicate taps until the service responds, but let a failed start retry.
-        if (isVpnPrepared.value) awaitVpnToggle(desiredState, Notifier.state, isVpnActive)
+        if (dispatched && isVpnPrepared.value)
+            awaitVpnToggle(desiredState, Notifier.state, isVpnActive)
       } finally {
         _isToggleInProgress.value = false
       }
@@ -379,7 +417,6 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
   }
 
   fun setVpnPermissionLauncher(launcher: ActivityResultLauncher<Intent>) {
-    // No intent means we're already authorized
     vpnPermissionLauncher = launcher
   }
 }
@@ -456,17 +493,12 @@ internal fun expiryWarningDelay(expiry: String?, notice: String?, now: Instant):
       .getOrNull()
 }
 
-private fun userStringRes(currentState: State?, previousState: State?, vpnActive: Boolean): Int {
-  return when {
-    previousState == State.NoState && currentState == State.Starting -> R.string.starting
-    currentState == State.NoState -> R.string.placeholder
-    currentState == State.InUseOtherUser -> R.string.placeholder
-    currentState == State.NeedsLogin ->
-        if (vpnActive) R.string.please_login else R.string.connect_to_vpn
-    currentState == State.NeedsMachineAuth -> R.string.needs_machine_auth
-    currentState == State.Stopped -> R.string.stopped
-    currentState == State.Starting -> R.string.starting
-    currentState == State.Running -> if (vpnActive) R.string.connected else R.string.placeholder
-    else -> R.string.placeholder
-  }
-}
+private fun userStringRes(currentState: State?, vpnActive: Boolean): Int =
+    when (currentState) {
+      State.NeedsLogin -> if (vpnActive) R.string.please_login else R.string.connect_to_vpn
+      State.NeedsMachineAuth -> R.string.needs_machine_auth
+      State.Stopped -> R.string.not_connected
+      State.Starting -> R.string.starting
+      State.Running -> if (vpnActive) R.string.connected else R.string.placeholder
+      else -> R.string.placeholder
+    }

@@ -4,14 +4,14 @@
 package com.tailscale.ipn.ui.viewModel
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.tailscale.ipn.awaitSingleCallback
 import com.tailscale.ipn.ui.dataSource.ExitNodePickerDataSource
 import com.tailscale.ipn.ui.model.ExitNode
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.util.AdvertisedRoutesHelper
-import kotlin.coroutines.resume
+import com.tailscale.ipn.ui.view.canOpenAdminConsole
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.suspendCancellableCoroutine
 
 data class ExitNodePickerNav(
     val onNavigateBackHome: () -> Unit,
@@ -30,17 +29,6 @@ data class ExitNodePickerNav(
     val onNavigateToMullvadCountry: (String) -> Unit,
     val onNavigateToRunAsExitNode: () -> Unit,
 )
-
-class ExitNodePickerViewModelFactory(private val dataSource: ExitNodePickerDataSource) :
-    ViewModelProvider.Factory {
-  @Suppress("UNCHECKED_CAST")
-  override fun <T : ViewModel> create(modelClass: Class<T>): T {
-    if (modelClass.isAssignableFrom(ExitNodePickerViewModel::class.java)) {
-      return ExitNodePickerViewModel(dataSource) as T
-    }
-    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-  }
-}
 
 data class ExitNodeChoices(
     val loaded: Boolean = false,
@@ -69,27 +57,47 @@ class ExitNodePickerViewModel(private val dataSource: ExitNodePickerDataSource) 
 
   val isRunningExitNode: StateFlow<Boolean> =
       dataSource.prefs
-          .map { prefs -> prefs?.let { AdvertisedRoutesHelper.exitNodeOnFromPrefs(it) } ?: false }
-          .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+          .map { it.isRunningExitNode() }
+          .stateIn(
+              viewModelScope,
+              SharingStarted.WhileSubscribed(5_000),
+              dataSource.prefs.value.isRunningExitNode(),
+          )
+
+  private fun Ipn.Prefs?.isRunningExitNode() =
+      this != null && AdvertisedRoutesHelper.exitNodeOnFromPrefs(this)
 
   suspend fun setExitNode(node: ExitNode): Result<Ipn.Prefs> {
+    // The tailnet or Mullvad list can still contain an enabled row from an older map.
+    // None must remain selectable even when the active peer is gone.
+    if (node.id != null) {
+      val prefs = dataSource.prefs.value
+      val peer = dataSource.netmap.value?.Peers?.find { it.StableID == node.id }
+      if (
+          prefs == null ||
+              prefs.isRunningExitNode() ||
+              peer?.isExitNode != true ||
+              peer.Online != true
+      )
+          return Result.failure(IllegalStateException("Exit node is no longer available"))
+    }
     val prefsOut = Ipn.MaskedPrefs()
     prefsOut.ExitNodeID = node.id
 
-    return suspendCancellableCoroutine { continuation ->
-      dataSource.editPrefs(viewModelScope, prefsOut) { continuation.resume(it) }
-    }
+    return awaitSingleCallback<Ipn.Prefs> { dataSource.editPrefs(viewModelScope, prefsOut, it) }
   }
 
-  suspend fun toggleAllowLANAccess(): Result<Ipn.Prefs> {
-    val prefs = dataSource.prefs.value ?: return Result.failure(Exception("no prefs"))
+  suspend fun toggleAllowLANAccess(allow: Boolean): Result<Ipn.Prefs> {
+    if (dataSource.prefs.value == null) return Result.failure(Exception("no prefs"))
 
     val prefsOut = Ipn.MaskedPrefs()
-    prefsOut.ExitNodeAllowLANAccess = !prefs.ExitNodeAllowLANAccess
+    prefsOut.ExitNodeAllowLANAccess = allow
 
-    return suspendCancellableCoroutine { continuation ->
-      dataSource.editPrefs(viewModelScope, prefsOut) { result -> continuation.resume(result) }
-    }
+    return awaitSingleCallback<Ipn.Prefs> { dataSource.editPrefs(viewModelScope, prefsOut, it) }
+        .mapCatching {
+          check(it.ExitNodeAllowLANAccess == allow) { "LAN access setting was not applied" }
+          it
+        }
   }
 }
 
@@ -135,7 +143,10 @@ internal fun exitNodeChoices(netmap: Netmap.NetworkMap?, prefs: Ipn.Prefs?): Exi
       tailnetNodes = nodes.filter { !it.mullvad }.sortedBy { it.label },
       mullvadNodesByCountryCode = mullvadByCountry,
       mullvadBestByCountry =
-          mullvadByCountry.mapValues { (_, nodes) -> nodes.maxBy { it.priority } },
+          mullvadNodes
+              .filter { it.online }
+              .groupBy { it.countryCode }
+              .mapValues { (_, nodes) -> nodes.maxBy { it.priority } },
       mullvadCount = mullvadNodes.size,
       anyActive = activeId != null,
       activeUnavailable =
@@ -143,9 +154,7 @@ internal fun exitNodeChoices(netmap: Netmap.NetworkMap?, prefs: Ipn.Prefs?): Exi
       waiting = waiting,
       // Only show the Mullvad info view if the user is an admin and is using a Tailscale
       // control server, as it wouldn't be actionable information otherwise.
-      showMullvadInfo =
-          netmap?.SelfNode?.isAdmin == true &&
-              prefs?.ControlURL?.endsWith(".tailscale.com") == true,
+      showMullvadInfo = netmap?.SelfNode?.isAdmin == true && canOpenAdminConsole(prefs),
   )
 }
 

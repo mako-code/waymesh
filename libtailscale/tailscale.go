@@ -4,16 +4,14 @@
 package libtailscale
 
 import (
+	"context"
 	"log"
 	"net/http"
-	"path/filepath"
-	"runtime/debug"
 	"time"
 
 	"tailscale.com/health"
 	"tailscale.com/logpolicy"
 	"tailscale.com/logtail"
-	"tailscale.com/logtail/filch"
 	"tailscale.com/net/netmon"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
@@ -23,21 +21,16 @@ import (
 	"tailscale.com/util/syspolicy/setting"
 )
 
-const (
-	logPrefKey               = "privatelogid"
-	loginMethodPrefKey       = "loginmethod"
-	customLoginServerPrefKey = "customloginserver"
-)
+const logPrefKey = "privatelogid"
 
 func newApp(dataDir string, hardwareAttestationPref bool, appCtx AppContext) Application {
 	a := &App{
 		dataDir: dataDir,
 		appCtx:  appCtx,
-		fileOps: newAndroidFileOps(nil),
+		store:   &stateStore{appCtx: appCtx},
+		ready:   make(chan struct{}),
 	}
-	a.ready.Add(2)
 
-	a.store = newStateStore(a.appCtx)
 	a.policyStore = &syspolicyStore{a: a}
 	netmon.RegisterInterfaceGetter(a.getInterfaces)
 	rsop.RegisterStore("DeviceHandler", setting.DeviceScope, a.policyStore)
@@ -51,18 +44,16 @@ func newApp(dataDir string, hardwareAttestationPref bool, appCtx AppContext) App
 	} else {
 		log.Printf("HardwareAttestationKey is not supported on this device")
 	}
-	go a.watchFileOpsChanges()
-
 	go func() {
-		defer func() {
-			if p := recover(); p != nil {
-				log.Printf("panic in runBackend %s: %s", p, debug.Stack())
-				panic(p)
-			}
-		}()
+		defer logAndRepanic("runBackend")
 
 		if err := a.runBackend(hwAttestEnabled); err != nil {
 			fatalErr(err)
+			if a.logger != nil {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel() // Don't wait for uploads after the network monitor has stopped.
+				a.logger.Shutdown(ctx)
+			}
 		}
 	}()
 
@@ -74,8 +65,7 @@ func fatalErr(err error) {
 	log.Printf("fatal error: %v", err)
 }
 
-// osVersion returns android.os.Build.VERSION.RELEASE. " [nogoogle]" is appended
-// if Google Play services are not compiled in.
+// osVersion returns android.os.Build.VERSION.RELEASE.
 func (a *App) osVersion() string {
 	version, err := a.appCtx.GetOSVersion()
 	if err != nil {
@@ -111,7 +101,7 @@ func (a *App) isClientLoggingEnabled() bool {
 }
 
 // SetupLogs sets up remote logging.
-func (b *backend) setupLogs(logDir string, logID logid.PrivateID, logf logger.Logf, health *health.Tracker, enableUpload bool) {
+func (b *backend) setupLogs(app *App, logDir string, logID logid.PrivateID, logf logger.Logf, health *health.Tracker, enableUpload bool) {
 	if b.netMon == nil {
 		panic("netMon must be created prior to SetupLogs")
 	}
@@ -133,18 +123,13 @@ func (b *backend) setupLogs(logDir string, logID logid.PrivateID, logf logger.Lo
 	}
 	logcfg.FlushDelayFn = func() time.Duration { return 2 * time.Minute }
 
-	filchOpts := filch.Options{
-		ReplaceStderr: true,
-	}
-
 	var filchErr error
 	if logDir != "" {
-		logPath := filepath.Join(logDir, "ipn.log.")
-		logcfg.Buffer, filchErr = filch.New(logPath, filchOpts)
+		logcfg.Buffer, filchErr = openLogBuffer(logDir)
 	}
 
-	b.logger = logtail.NewLogger(logcfg, logf)
-	if !enableUpload {
+	b.logger = app.newLogger(&logcfg, logf)
+	if logcfg.Disabled {
 		log.Printf("remote log upload disabled by user preference")
 	}
 
@@ -165,6 +150,8 @@ func (b *backend) setupLogs(logDir string, logID logid.PrivateID, logf logger.Lo
 			select {
 			case logstr := <-onLog:
 				b.logger.Logf("%s", logstr)
+			case <-backendFailed:
+				return
 			}
 		}
 	}()

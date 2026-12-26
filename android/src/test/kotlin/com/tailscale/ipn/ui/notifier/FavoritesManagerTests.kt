@@ -39,12 +39,13 @@ class FavoritesManagerTest {
   private lateinit var clientConstruction: MockedConstruction<Client>
   private val loads = ArrayDeque<(Result<Favorites>) -> Unit>()
   private val writes = ArrayDeque<PendingWrite>()
+  private var profileReads = 0
+  private var failProfileReads = false
   private val networkMap =
       Netmap.NetworkMap(
           SelfNode = Tailcfg.Node(StableID = "self"),
           Domain = "example.ts.net",
           UserProfiles = emptyMap(),
-          TKAEnabled = false,
       )
   private val netmap = MutableStateFlow<Netmap.NetworkMap?>(networkMap)
   private lateinit var originalLogWrapper: TSLog.LibtailscaleWrapper
@@ -67,14 +68,15 @@ class FavoritesManagerTest {
         IpnLocal.LoginProfile(
             ID = "profile-1",
             Name = "test",
-            Key = "key",
             UserProfile = Tailcfg.UserProfile(),
-            LocalUserID = "user-1",
         )
     clientConstruction =
         mockConstruction(Client::class.java) { client, _ ->
           doAnswer {
-                it.getArgument<(Result<IpnLocal.LoginProfile>) -> Unit>(0)(Result.success(profile))
+                profileReads++
+                val reply = it.getArgument<(Result<IpnLocal.LoginProfile>) -> Unit>(0)
+                if (failProfileReads) reply(Result.failure(Exception("profile not ready")))
+                else reply(Result.success(profile))
                 null
               }
               .whenever(client)
@@ -102,16 +104,20 @@ class FavoritesManagerTest {
 
   private fun favorites(vararg ids: String) = Favorites(devices = ids.map { FavoriteItem(id = it) })
 
+  private fun TestScope.startManager(
+      state: MutableStateFlow<Ipn.State> = MutableStateFlow(Ipn.State.Running),
+  ) =
+      FavoritesManager(
+          ipnStateFlow = state,
+          netmapFlow = netmap,
+          scope = backgroundScope,
+          dispatcher = StandardTestDispatcher(testScheduler),
+          writeDebounce = 350.milliseconds,
+          retryDelay = 2000.milliseconds,
+      )
+
   private fun TestScope.createManager(initial: Favorites = favorites()): FavoritesManager {
-    val manager =
-        FavoritesManager(
-            ipnStateFlow = MutableStateFlow(Ipn.State.Running),
-            netmapFlow = netmap,
-            scope = backgroundScope,
-            dispatcher = StandardTestDispatcher(testScheduler),
-            writeDebounce = 350.milliseconds,
-            retryDelay = 2000.milliseconds,
-        )
+    val manager = startManager()
     runCurrent()
     assertEquals(1, loads.size)
     loads.removeFirst()(Result.success(initial))
@@ -126,10 +132,7 @@ class FavoritesManagerTest {
     runCurrent()
   }
 
-  @Test
-  fun consecutiveFailuresRollBackToLoadedFavorites() = runTest {
-    val initial = favorites("existing")
-    val manager = createManager(initial)
+  private fun TestScope.startWriteAndDebounceNext(manager: FavoritesManager): PendingWrite {
     manager.toggleDevice("A")
     finishDebounce()
     val first = writes.removeFirst()
@@ -137,6 +140,14 @@ class FavoritesManagerTest {
 
     manager.toggleDevice("B")
     runCurrent()
+    return first
+  }
+
+  @Test
+  fun consecutiveFailuresRollBackToLoadedFavorites() = runTest {
+    val initial = favorites("existing")
+    val manager = createManager(initial)
+    val first = startWriteAndDebounceNext(manager)
     first.fail()
     runCurrent()
     assertEquals(favorites("existing", "A", "B"), manager.favorites.value)
@@ -151,12 +162,7 @@ class FavoritesManagerTest {
   @Test
   fun failureAfterSuccessRollsBackToConfirmedWrite() = runTest {
     val manager = createManager()
-    manager.toggleDevice("A")
-    finishDebounce()
-    val first = writes.removeFirst()
-
-    manager.toggleDevice("B")
-    runCurrent()
+    val first = startWriteAndDebounceNext(manager)
     first.succeed()
     runCurrent()
     assertEquals(favorites("A", "B"), manager.favorites.value)
@@ -171,12 +177,7 @@ class FavoritesManagerTest {
   @Test
   fun successAfterFailureKeepsLatestFavorites() = runTest {
     val manager = createManager()
-    manager.toggleDevice("A")
-    finishDebounce()
-    val first = writes.removeFirst()
-
-    manager.toggleDevice("B")
-    runCurrent()
+    val first = startWriteAndDebounceNext(manager)
     first.fail()
     runCurrent()
     finishDebounce()
@@ -191,12 +192,7 @@ class FavoritesManagerTest {
   @Test
   fun successfulWritesPreserveLatestOptimisticFavorites() = runTest {
     val manager = createManager()
-    manager.toggleDevice("A")
-    finishDebounce()
-    val first = writes.removeFirst()
-
-    manager.toggleDevice("B")
-    runCurrent()
+    val first = startWriteAndDebounceNext(manager)
     first.succeed()
     runCurrent()
     assertEquals(favorites("A", "B"), manager.favorites.value)
@@ -302,16 +298,59 @@ class FavoritesManagerTest {
   }
 
   @Test
+  fun profileReadBacksOffAndRecoversWithoutAnotherNotification() = runTest {
+    failProfileReads = true
+    val manager = startManager()
+    runCurrent()
+    assertNull(manager.favorites.value)
+    advanceTimeBy(2000.milliseconds)
+    assertEquals(1, profileReads)
+    runCurrent()
+    assertEquals(2, profileReads)
+    assertTrue(loads.isEmpty())
+
+    failProfileReads = false
+    advanceTimeBy(4000.milliseconds)
+    assertEquals(2, profileReads)
+    runCurrent()
+    assertEquals(3, profileReads)
+    loads.removeFirst()(Result.success(favorites("existing")))
+    runCurrent()
+    manager.toggleDevice("A")
+    finishDebounce()
+    val write = writes.removeFirst()
+    assertEquals(favorites("existing", "A"), write.request.pins)
+    write.succeed()
+    runCurrent()
+    assertFalse(manager.writing.value)
+  }
+
+  @Test
+  fun changingNodeOrStoppingInvalidatesPendingProfileRetries() = runTest {
+    failProfileReads = true
+    val state = MutableStateFlow(Ipn.State.Running)
+    startManager(state)
+    runCurrent()
+    advanceTimeBy(1000.milliseconds)
+    netmap.value = networkMap.copy(SelfNode = Tailcfg.Node(StableID = "other"))
+    runCurrent()
+    assertEquals(2, profileReads)
+    advanceTimeBy(1000.milliseconds)
+    runCurrent()
+    assertEquals(2, profileReads)
+
+    state.value = Ipn.State.Stopped
+    runCurrent()
+    advanceTimeBy(60_000.milliseconds)
+    runCurrent()
+    assertEquals(2, profileReads)
+    assertTrue(loads.isEmpty())
+  }
+
+  @Test
   fun loadKeepsRetryingWhileConnected() = runTest {
     val state = MutableStateFlow(Ipn.State.Running)
-    val manager =
-        FavoritesManager(
-            ipnStateFlow = state,
-            netmapFlow = netmap,
-            scope = backgroundScope,
-            dispatcher = StandardTestDispatcher(testScheduler),
-            retryDelay = 2000.milliseconds,
-        )
+    val manager = startManager(state)
     runCurrent()
     repeat(4) {
       loads.removeFirst()(Result.failure(Exception("backend not ready")))

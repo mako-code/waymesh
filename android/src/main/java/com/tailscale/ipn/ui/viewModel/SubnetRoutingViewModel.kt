@@ -4,65 +4,78 @@
 package com.tailscale.ipn.ui.viewModel
 
 import android.util.Log
-import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.dataSource.SubnetRoutingDataSource
+import com.tailscale.ipn.ui.dataSource.advertisedRouteEdits
+import com.tailscale.ipn.ui.dataSource.currentRoutePrefs
+import com.tailscale.ipn.ui.dataSource.routePrefsRequest
 import com.tailscale.ipn.ui.model.Ipn
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 
-class SubnetRoutingViewModelFactory(
-    private val dataSource: SubnetRoutingDataSource,
-) : ViewModelProvider.Factory {
-  @Suppress("UNCHECKED_CAST")
-  override fun <T : ViewModel> create(modelClass: Class<T>): T {
-    if (modelClass.isAssignableFrom(SubnetRoutingViewModel::class.java)) {
-      return SubnetRoutingViewModel(dataSource) as T
+/** The subnet list and the local exit switch both display AdvertiseRoutes. */
+internal class AdvertisedRouteState(
+    private val source: SubnetRoutingDataSource,
+    private val scope: CoroutineScope,
+) {
+  private val _routes = MutableStateFlow(source.prefs.value?.AdvertiseRoutes.orEmpty())
+  val routes = _routes.asStateFlow()
+  private var saves = 0L
+
+  init {
+    scope.launch {
+      // The bus has no revision. After a save, a different list could be an older
+      // notification or a newer external edit. Check the backend to distinguish them.
+      source.prefs
+          .map { prefs -> prefs?.let { it.AdvertiseRoutes.orEmpty() } }
+          .distinctUntilChanged()
+          .collectLatest { observed ->
+            val before = saves
+            if (observed == null || before == 0L) _routes.value = observed.orEmpty()
+            else if (observed != _routes.value) {
+              val current = read().getOrDefault(observed)
+              // A newer PATCH can finish while this notification is being checked.
+              if (saves == before) _routes.value = current
+            }
+          }
     }
-    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
+  }
+
+  suspend fun read() = source.currentRoutePrefs(scope).map { it.AdvertiseRoutes.orEmpty() }
+
+  fun applied(prefs: Ipn.Prefs) {
+    saves++
+    if (source.prefs.value != null) _routes.value = prefs.AdvertiseRoutes.orEmpty()
   }
 }
 
-/**
- * SubnetRoutingViewModel is responsible for managing the content of the subnet router management
- * view. This class watches the backend preferences and updates the UI accordingly whenever the
- * advertised routes change. It also handles the state of the editing dialog, and updates the
- * preferences stored in the backend when the routes are edited in the UI.
- */
 class SubnetRoutingViewModel(
     private val dataSource: SubnetRoutingDataSource,
 ) : ViewModel() {
   private val TAG = "SubnetRoutingViewModel"
 
-  /** Matches the value of the "RouteAll" backend preference. */
   private val _routeAll = MutableStateFlow(dataSource.prefs.value?.RouteAll == true)
   val routeAll: StateFlow<Boolean> = _routeAll.asStateFlow()
 
-  /**
-   * The advertised routes displayed at any point in time in the UI. The class observes this value
-   * for changes, and updates the backend preferences accordingly.
-   */
-  private val _advertisedRoutes = MutableStateFlow<List<String>>(emptyList())
-  val advertisedRoutes: StateFlow<List<String>> = _advertisedRoutes.asStateFlow()
+  private val routeState = AdvertisedRouteState(dataSource, viewModelScope)
+  val advertisedRoutes = routeState.routes
 
-  /** Whether we are presenting the add/edit dialog to set/change the value of a route. */
   private val _isPresentingDialog = MutableStateFlow(false)
   val isPresentingDialog: StateFlow<Boolean> = _isPresentingDialog.asStateFlow()
 
-  /**
-   * When editing a route, this stores the initial value. It is used to determine which of the
-   * previously existing routes needs to be updated. This starts as empty, and dismissing the edit
-   * dialog should reset it to empty as well. If the user is adding a new route, this will be empty
-   * despite isPresentingDialog being true.
-   */
-  private val _editingRoute = MutableStateFlow("")
+  // The original route, or empty when adding a new one.
+  private var editingRoute = ""
 
-  /** The value currently entered in the add/edit dialog text field. */
   private val _dialogTextFieldValue = MutableStateFlow("")
   val dialogTextFieldValue: StateFlow<String> = _dialogTextFieldValue.asStateFlow()
 
@@ -87,26 +100,15 @@ class SubnetRoutingViewModel(
 
   init {
     viewModelScope.launch {
-      // Any time the value entered by the user in the add/edit dialog changes, we determine
-      // whether it is valid or invalid, and set isTextFieldValueValid accordingly.
       dialogTextFieldValue.collect { newValue ->
-        if (newValue.isEmpty()) {
-          _isTextFieldValueValid.value = true
-          return@collect
-        }
-        val isValid = isValidCIDR(newValue)
-        _isTextFieldValueValid.value = isValid
-        return@collect
+        _isTextFieldValueValid.value = newValue.isEmpty() || isValidCIDR(newValue)
       }
     }
 
     // Observing a preference must never write it back. The initial local
     // RouteAll default could override a saved off setting when opening this page.
     viewModelScope.launch {
-      dataSource.prefs.collect { prefs ->
-        _routeAll.value = prefs?.RouteAll == true
-        _advertisedRoutes.value = prefs?.AdvertiseRoutes.orEmpty()
-      }
+      dataSource.prefs.collect { prefs -> _routeAll.value = prefs?.RouteAll == true }
     }
   }
 
@@ -116,7 +118,7 @@ class SubnetRoutingViewModel(
   fun toggleUseSubnets(enabled: Boolean) {
     val prefs = dataSource.prefs.value ?: return
     if (prefs.RouteAll == enabled) return
-    save(Ipn.MaskedPrefs().apply { RouteAll = enabled })
+    save { Ipn.MaskedPrefs().apply { RouteAll = enabled } }
   }
 
   fun updateDialogTextFieldValue(value: String) {
@@ -132,22 +134,12 @@ class SubnetRoutingViewModel(
    *   does not exist in the list, no changes are made.
    */
   fun deleteRoute(route: String) {
-    val currentRoutes = dataSource.prefs.value?.AdvertiseRoutes.orEmpty().toMutableList()
-    if (!currentRoutes.contains(route)) {
-      Log.e(TAG, "Attempted to delete route, but it does not exist: $route")
-      return
-    }
-    currentRoutes.remove(route)
-    save(Ipn.MaskedPrefs().apply { AdvertiseRoutes = currentRoutes })
+    editRoute(route, null)
   }
 
-  /**
-   * Starts editing the given subnet route. Called when the user taps the 'pencil' button on a route
-   * in the list.
-   */
   fun startEditingRoute(route: String) {
     Log.d(TAG, "startEditingRoute: $route")
-    _editingRoute.value = route
+    editingRoute = route
     _dialogTextFieldValue.value = route
     _isPresentingDialog.value = true
   }
@@ -155,43 +147,82 @@ class SubnetRoutingViewModel(
   /** Commits the changes made so far in the editing dialog, or keeps it open with an error. */
   fun doneEditingRoute(newValue: String) {
     Log.d(TAG, "doneEditingRoute: $newValue")
-    val error = editRoute(_editingRoute.value, newValue)
-    if (error == null) stopEditingRoute() else _dialogError.value = error
+    editRoute(editingRoute, newValue)
   }
 
-  /** Cancels any current editing session and closes the dialog. */
   fun stopEditingRoute() {
     Log.d(TAG, "stopEditingRoute")
     _isPresentingDialog.value = false
     _dialogTextFieldValue.value = ""
-    _editingRoute.value = ""
+    editingRoute = ""
     _dialogError.value = null
   }
 
-  /**
-   * This makes the actual changes whenever adding or editing a route. If adding a new route,
-   * oldRoute will be empty. This function validates the input before making any changes, and
-   * returns the message to show when it does not apply them.
-   */
-  @StringRes
-  private fun editRoute(oldRoute: String, newRoute: String): Int? {
-    val currentRoutes = dataSource.prefs.value?.AdvertiseRoutes.orEmpty().toMutableList()
-    if (oldRoute == newRoute) return null
-    if (currentRoutes.contains(newRoute)) return R.string.route_already_exists
-    if (!isValidCIDR(newRoute)) return R.string.enter_valid_route
-    val index = currentRoutes.indexOf(oldRoute)
-    if (index == -1) currentRoutes.add(newRoute) else currentRoutes[index] = newRoute
-    return if (save(Ipn.MaskedPrefs().apply { AdvertiseRoutes = currentRoutes })) null
-    else R.string.route_not_saved
+  // PATCH replaces the entire list, including any exit routes. Apply just the requested
+  // change to a fresh read even when the previous PATCH has not reached the notification bus.
+  private fun editRoute(oldRoute: String, newRoute: String?) {
+    val prefix = newRoute?.let { parsePrefix(it) }
+    if (newRoute != null && prefix == null) {
+      _dialogError.value = R.string.enter_valid_route
+      return
+    }
+    val started = save {
+      val routes =
+          routeState
+              .read()
+              .getOrElse {
+                if (newRoute != null) _dialogError.value = R.string.route_not_saved
+                else _currentError.value = it.localizedMessage ?: it.toString()
+                return@save null
+              }
+              .toMutableList()
+      val index = routes.indexOf(oldRoute)
+      if ((oldRoute.isNotEmpty() || newRoute == null) && index == -1) {
+        if (newRoute != null) _dialogError.value = R.string.route_no_longer_advertised
+        return@save null
+      }
+      if (newRoute == null) {
+        routes.removeAt(index)
+      } else {
+        if (prefix == parsePrefix(oldRoute)) {
+          stopEditingRoute()
+          return@save null
+        }
+        if (routes.any { parsePrefix(it) == prefix }) {
+          _dialogError.value = R.string.route_already_exists
+          return@save null
+        }
+        if (oldRoute.isEmpty()) routes.add(newRoute) else routes[index] = newRoute
+        stopEditingRoute()
+      }
+      Ipn.MaskedPrefs().apply { AdvertiseRoutes = routes }
+    }
+    if (!started && newRoute != null) _dialogError.value = R.string.route_not_saved
   }
 
-  /** Returns false without writing when preferences are unknown or another write is running. */
-  private fun save(prefs: Ipn.MaskedPrefs): Boolean {
+  /** Serialize the read and the write. A completed write need not wait for a bus notification. */
+  private fun save(prepare: suspend () -> Ipn.MaskedPrefs?): Boolean {
     if (dataSource.prefs.value == null || !_saving.compareAndSet(false, true)) return false
-    dataSource.editPrefs(viewModelScope, prefs) { result ->
-      _saving.value = false
-      _currentError.value = result.exceptionOrNull()?.let { it.localizedMessage ?: it.toString() }
-      // The preference flow is authoritative, even on rejected or delayed writes.
+    // Begin the request in the tap handler, including RouteAll changes that need no read.
+    viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+      try {
+        advertisedRouteEdits.withLock {
+          val prefs = prepare() ?: return@launch
+          val result = routePrefsRequest { dataSource.editPrefs(viewModelScope, prefs, it) }
+          _currentError.value =
+              result.fold(
+                  onSuccess = {
+                    if (prefs.AdvertiseRoutesSet == true) routeState.applied(it)
+                    if (prefs.RouteAllSet == true && prefs.RouteAll != it.RouteAll)
+                        "The subnet routing setting was not applied."
+                    else null
+                  },
+                  onFailure = { it.localizedMessage ?: it.toString() },
+              )
+        }
+      } finally {
+        _saving.value = false
+      }
     }
     return true
   }
@@ -201,20 +232,63 @@ class SubnetRoutingViewModel(
   }
 
   companion object RouteValidation {
-    /** Returns true if the given String is a valid IPv4 or IPv6 CIDR range, false otherwise. */
-    private val cidrPattern =
-        Regex(
-            "(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])/(\\d+)",
-        ) // IPv4 CIDR
-    private val ipv6CidrPattern =
-        Regex(
-            "(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))/(\\d+)",
-        ) // IPv6 CIDR
+    // Words keep IPv4 (two) distinct from IPv6 (eight), including IPv4-mapped IPv6.
+    private data class Prefix(val words: List<Int>, val bits: Int)
 
-    fun isValidCIDR(newRoute: String): Boolean {
-      val prefix = newRoute.substringAfterLast('/', "").toIntOrNull() ?: return false
-      return if (':' in newRoute) prefix in 0..128 && ipv6CidrPattern.matches(newRoute)
-      else prefix in 0..32 && cidrPattern.matches(newRoute)
+    fun isValidCIDR(newRoute: String): Boolean = parsePrefix(newRoute) != null
+
+    /** Match Go's netip.ParsePrefix and the backend's checkAdvertiseRoutes without DNS lookups. */
+    private fun parsePrefix(route: String): Prefix? {
+      if (route.length > 49) return null // Six IPv6 words, dotted IPv4 and /128.
+      val length = route.substringAfter('/', "")
+      val bits = length.toIntOrNull() ?: return null
+      if (length != bits.toString()) return null // No signs, leading zeroes or non-ASCII digits.
+      val address = route.substringBefore('/')
+      val words = (if (':' in address) ipv6Words(address) else ipv4Words(address)) ?: return null
+      if (bits !in 0..words.size * 16) return null
+
+      // Advertised routes must have all host bits clear.
+      for ((index, word) in words.withIndex()) {
+        val networkBits = (bits - 16 * index).coerceIn(0, 16)
+        if ((word and (0xffff ushr networkBits)) != 0) return null
+      }
+      return Prefix(words, bits)
+    }
+
+    private fun ipv4Words(address: String): List<Int>? {
+      val parts = address.split('.')
+      if (parts.size != 4) return null
+      val octets = parts.map {
+        val value = it.toIntOrNull() ?: return null
+        if (value !in 0..255 || it != value.toString()) return null
+        value
+      }
+      return listOf((octets[0] shl 8) or octets[1], (octets[2] shl 8) or octets[3])
+    }
+
+    private val hexWord = Regex("[0-9a-fA-F]{1,4}")
+
+    private fun ipv6Words(address: String): List<Int>? {
+      // Only the last two words can be written as dotted IPv4.
+      if ('.' in address.substringBeforeLast(':')) return null
+      fun words(part: String): List<Int>? {
+        if (part.isEmpty()) return emptyList()
+        return part.split(':').flatMap {
+          when {
+            hexWord.matches(it) -> listOf(it.toInt(16))
+            '.' in it -> ipv4Words(it) ?: return null
+            else -> return null
+          }
+        }
+      }
+
+      val halves = address.split("::", limit = 2)
+      val left = words(halves[0]) ?: return null
+      if (halves.size == 1) return left.takeIf { it.size == 8 }
+      val right = words(halves[1]) ?: return null
+      val zeros = 8 - left.size - right.size
+      if (zeros < 1) return null
+      return left + List(zeros) { 0 } + right
     }
   }
 }

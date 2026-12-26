@@ -161,7 +161,7 @@ class ShareActivity : ComponentActivity() {
         uris
             ?.filterNotNull()
             ?.mapNotNull { uri ->
-              contentResolver?.query(uri, null, null, null, null)?.use { cursor ->
+              contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                 val nameCol = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 val sizeCol = cursor.getColumnIndex(OpenableColumns.SIZE)
 
@@ -230,19 +230,22 @@ class ShareActivity : ComponentActivity() {
     return InlineShare.Kind.TEXT
   }
 
-  // Chromium highlighted-text shares come through as `"<snippet>"\n <url>#:~:text=…`.
-  // Receivers paste the blob verbatim; drop the URL tail and outer quotes.
-  private fun stripChromeHighlightedTextShare(text: String): String {
-    val urlLine = Regex("""(?m)^[ \t]*https?://\S*#:~:text=\S*[ \t]*$""").find(text) ?: return text
-    val before = text.substring(0, urlLine.range.first).trimEnd()
-    val unquoted = before.removeSurrounding("\"")
-    return if (unquoted.isNotEmpty()) unquoted else text
-  }
-
   private fun generateFallbackName(uri: Uri): String {
     val randomId = Random.nextLong()
-    val mimeType = contentResolver?.getType(uri)
+    val mimeType = contentResolver.getType(uri)
     val extension = mimeType?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
     return if (extension != null) "$randomId.$extension" else randomId.toString()
   }
+}
+
+// Chromium appends a text-fragment link on its own line after a quoted selection.
+internal fun stripChromeHighlightedTextShare(text: String): String {
+  if (!text.startsWith('"')) return text
+  val split = text.lastIndexOf('\n')
+  if (split < 0) return text
+  val quoted = text.substring(0, split).trimEnd(' ', '\t', '\r')
+  if (quoted.length <= 2 || !quoted.endsWith('"')) return text
+  val link = text.substring(split + 1).trim()
+  if (!Regex("""https?://\S+#:~:text=\S+""").matches(link)) return text
+  return quoted.substring(1, quoted.lastIndex)
 }

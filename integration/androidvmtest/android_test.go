@@ -19,8 +19,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -52,21 +54,25 @@ var loginPageActivityKotlin []byte
 var (
 	adbPath       = flag.String("android.adb", "adb", "path to adb")
 	apkPath       = flag.String("android.apk", os.Getenv("TAILSCALE_ANDROID_APK"), "path to Tailscale Android APK")
-	adbSerial     = flag.String("android.serial", os.Getenv("ANDROID_SERIAL"), "adb device serial")
+	adbSerial     = flag.String("android.serial", os.Getenv("ANDROID_SERIAL"), "required adb serial of a disposable emulator")
 	androidGOARCH = flag.String("android.goarch", envDefault("TAILSCALE_ANDROID_GOARCH", runtime.GOARCH), "GOARCH for adb-pushed Android test binaries")
 	emulatorHost  = flag.String("android.emulator-host", "10.0.2.2", "host address reachable from the Android emulator")
 	derpHost      = flag.String("android.derp-host", os.Getenv("TAILSCALE_ANDROID_DERP_HOST"), "DERP/STUN host reachable from both Android and the in-test tsnet peer")
 	waitTimeout   = flag.Duration("android.wait", 2*time.Minute, "time to wait for Android to register with testcontrol")
 )
 
-// Only the isolated, minified smoke job runs with the production ID.
-// Default to the development app because these tests clear application data.
+const (
+	releasePackage = "app.waymesh.android"
+	debugPackage   = releasePackage + ".debug"
+)
+
+// Clearing the production package requires both an explicit opt-in and a matching APK.
 var (
 	androidPackage = func() string {
 		if os.Getenv("WAYMESH_SMOKE_RELEASE") == "1" {
-			return "app.waymesh.android"
+			return releasePackage
 		}
-		return "app.waymesh.android.debug"
+		return debugPackage
 	}()
 	mainActivity = androidPackage + "/com.tailscale.ipn.MainActivity"
 )
@@ -82,7 +88,7 @@ const (
 )
 
 func TestAndroidAuthKeyLogin(t *testing.T) {
-	e := newAndroidEnv(t, directControl)
+	e := newAndroidEnv(t, authKeySuite)
 	e.loginWithDebugBroadcast(t)
 	e.checkPeerTraffic(t)
 }
@@ -91,21 +97,62 @@ type androidEnv struct {
 	// Optional one-shot handler scoped to a specific navigation flow.
 	dismissDialog func(uiScreen) (uiNode, bool)
 	adb           adbRunner
+	loginMarker   string
 	control       *testcontrol.Server
+	pendingLogout *atomic.Pointer[logoutExpectation]
 	controlURL    string
 	peer          *tsnet.Server
 	peerIP        netip.Addr
 	derpMap       *tailcfg.DERPMap
 }
 
-type controlRoute int
+type androidSuite int
 
 const (
-	directControl controlRoute = iota
-	loopbackControl
+	authKeySuite androidSuite = iota
+	smokeSuite
 )
 
-func newAndroidEnv(t *testing.T, route controlRoute) *androidEnv {
+func (suite androidSuite) checkTarget(serial, apkPackage, expectedPackage string) error {
+	if strings.TrimSpace(serial) == "" {
+		return fmt.Errorf("set -android.serial or ANDROID_SERIAL to a disposable emulator; the tests clear app data")
+	}
+	if apkPackage != expectedPackage {
+		return fmt.Errorf("APK package %q does not match %q selected by WAYMESH_SMOKE_RELEASE", apkPackage, expectedPackage)
+	}
+	if suite == authKeySuite && apkPackage != debugPackage {
+		return fmt.Errorf("TestAndroidAuthKeyLogin requires a debug APK (%s)", debugPackage)
+	}
+	return nil
+}
+
+var (
+	legacyOwner   = regexp.MustCompile(`^Users:\s+UserInfo\{0:.*:[0-9a-f]+\} running$`)
+	verboseOwner  = regexp.MustCompile(`^0: id=0, name=.*, flags=[^,]+$`)
+	systemProfile = regexp.MustCompile(`^[1-9]\d*: id=[1-9]\d*, name=.*, type=profile\.(COMMUNAL|SUPERVISING), flags=[^,]+$`)
+)
+
+// Android 8 ignores -v. Newer releases identify system profiles by type.
+// Check the count too, so a truncated list can't hide another user.
+func singleUserEmulator(list string) bool {
+	list = strings.ReplaceAll(strings.TrimSpace(list), "\r\n", "\n")
+	if legacyOwner.MatchString(list) {
+		return true
+	}
+	header, body, ok := strings.Cut(list, "\n\n")
+	users := strings.Split(body, "\n")
+	if !ok || header != fmt.Sprintf("%d users:", len(users)) || !verboseOwner.MatchString(users[0]) {
+		return false
+	}
+	for _, row := range users[1:] {
+		if !systemProfile.MatchString(row) {
+			return false
+		}
+	}
+	return true
+}
+
+func newAndroidEnv(t *testing.T, suite androidSuite) *androidEnv {
 	t.Helper()
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("Android integration tests run on Linux and macOS")
@@ -114,7 +161,48 @@ func newAndroidEnv(t *testing.T, route controlRoute) *androidEnv {
 		t.Skip("set --android.apk or TAILSCALE_ANDROID_APK to run")
 	}
 	if _, err := exec.LookPath(*adbPath); err != nil {
-		t.Skipf("adb not found: %v", err)
+		t.Fatalf("adb not found for requested Android test: %v", err)
+	}
+
+	// Verify the exact file we install, even if a concurrent build replaces the original.
+	apk := filepath.Join(t.TempDir(), "app.apk")
+	if err := copyFile(apk, *apkPath, 0600); err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := exec.CommandContext(t.Context(), androidBuildTool(t, "aapt2"), "dump", "packagename", apk).Output()
+	if err != nil {
+		t.Fatalf("reading package from %s: %v", *apkPath, err)
+	}
+	adb := adbRunner{path: *adbPath, serial: *adbSerial}
+	if err := suite.checkTarget(adb.serial, strings.TrimSpace(string(pkg)), androidPackage); err != nil {
+		t.Fatal(err)
+	}
+	if suite == smokeSuite {
+		requireNoDebugPolicies(t, apk)
+	}
+	adb.run(t, "wait-for-device")
+	if !isTestEmulator(t, adb) {
+		t.Fatalf("refusing to install or clear apps on %q: not an emulator", adb.serial)
+	}
+	// Direct go test runs bypass the launcher's readiness checks. pm clear
+	// and am start may target different users outside the owner profile.
+	if strings.TrimSpace(adb.shellOutput(t, "getprop", "sys.boot_completed")) != "1" ||
+		!strings.HasPrefix(adb.shellOutput(t, "pm", "path", "android"), "package:/") {
+		t.Fatalf("emulator %q is still booting", adb.serial)
+	}
+	if user := strings.TrimSpace(adb.shellOutput(t, "cmd", "activity", "get-current-user")); user != "0" {
+		t.Fatalf("refusing to install or clear apps on %q: expected user 0, got %q", adb.serial, user)
+	}
+	if state := strings.TrimSpace(adb.shellOutput(t, "cmd", "activity", "get-started-user-state", "0")); state != "RUNNING_UNLOCKED" {
+		t.Fatalf("emulator %q user 0 is not unlocked (state %q)", adb.serial, state)
+	}
+	// Even a user-scoped replacement updates the APK shared by other users.
+	if !singleUserEmulator(adb.shellOutput(t, "cmd", "user", "list", "-v")) {
+		t.Fatalf("refusing to install or clear apps on %q: use a disposable single-user emulator (check cmd user list -v)", adb.serial)
+	}
+	if suite == smokeSuite {
+		// A system dialog can recur several UI waits after startup.
+		adb.recovery = &anrRecovery{serial: adb.serial}
 	}
 
 	advertisedDERPHost := *derpHost
@@ -124,13 +212,19 @@ func newAndroidEnv(t *testing.T, route controlRoute) *androidEnv {
 	t.Logf("test DERP/STUN host: %s", advertisedDERPHost)
 	derpMap := runDERPAndSTUN(t, advertisedDERPHost)
 	control := &testcontrol.Server{
-		Logf:           logger.WithPrefix(t.Logf, "testcontrol: "),
-		DERPMap:        derpMap,
-		RequireAuthKey: authKey,
-		AllOnline:      true,
+		Logf:      logger.WithPrefix(t.Logf, "testcontrol: "),
+		DERPMap:   derpMap,
+		AllOnline: true,
 		// Taildrop only sends between a user's own devices, so every node gets the same user.
 		AllNodesSameUser: true,
 		MagicDNSDomain:   magicDNSDomain,
+	}
+	e := &androidEnv{adb: adb, control: control, derpMap: derpMap}
+	if suite == smokeSuite {
+		e.pendingLogout = new(atomic.Pointer[logoutExpectation])
+		control.MaybeRejectRequest = e.checkRegistration
+	} else {
+		control.RequireAuthKey = authKey
 	}
 	// Exercise the emulator-to-host route independently of VPN registration.
 	mux := http.NewServeMux()
@@ -141,10 +235,8 @@ func newAndroidEnv(t *testing.T, route controlRoute) *androidEnv {
 	controlServer := httptest.NewServer(mux)
 	t.Cleanup(controlServer.Close)
 
-	adb := adbRunner{path: *adbPath, serial: *adbSerial}
-	adb.run(t, "wait-for-device")
 	controlURL := rewriteHost(t, controlServer.URL, *emulatorHost)
-	if route == loopbackControl {
+	if suite == smokeSuite {
 		// The smoke test deliberately cuts off the emulator's LAN (10.0.2.2).
 		// Keep the long-lived control connection outside that fault domain.
 		// Only forward this server. LAN probes and peer traffic stay on Android.
@@ -188,24 +280,62 @@ func newAndroidEnv(t *testing.T, route controlRoute) *androidEnv {
 		fmt.Fprint(w, wantBody)
 	}))
 
-	adb.run(t, "install", "-r", "-t", *apkPath)
 	probePath := buildAndroidProbe(t)
 	probeAPKPath := buildProbeAPK(t, probePath)
-	adb.run(t, "install", "-r", "-t", probeAPKPath)
-	t.Cleanup(func() { adb.runAllowError(t, "uninstall", probePackage) })
-	t.Cleanup(func() { adb.runAllowError(t, "shell", "am", "force-stop", androidPackage) })
-	return &androidEnv{adb: adb, control: control, controlURL: controlURL, peer: peer, peerIP: peerIP, derpMap: derpMap}
+	adb.installTestApps(t, apk, probeAPKPath)
+	e.controlURL, e.peer, e.peerIP = controlURL, peer, peerIP
+	return e
+}
+
+func (adb adbRunner) installTestApps(t *testing.T, apk, probeAPKPath string) {
+	t.Helper()
+	adb.run(t, "install", "--user", "0", "-r", "-t", apk)
+	adb.run(t, "install", "--user", "0", "-r", "-t", probeAPKPath)
+	t.Cleanup(func() { adb.runAllowError(t, "uninstall", "--user", "0", probePackage) })
+	t.Cleanup(func() { adb.runAllowError(t, "shell", "am", "force-stop", "--user", "0", androidPackage) })
+}
+
+func (adb adbRunner) clearApp(t *testing.T) {
+	t.Helper()
+	adb.shell(t, "am", "force-stop", "--user", "0", androidPackage)
+	adb.shell(t, "pm", "clear", "--user", "0", androidPackage)
+}
+
+// startAuthenticatedPeer starts an additional peer on the primary peer's control server.
+func (e *androidEnv) startAuthenticatedPeer(t *testing.T, hostname, label string) *tsnet.Server {
+	t.Helper()
+	s := &tsnet.Server{
+		Dir:        t.TempDir(),
+		ControlURL: e.peer.ControlURL,
+		AuthKey:    authKey,
+		Hostname:   hostname,
+		Ephemeral:  true,
+		Logf:       logger.WithPrefix(t.Logf, strings.ToLower(label)+" tsnet: "),
+		Store:      new(mem.Store),
+	}
+	t.Cleanup(func() { s.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := s.Up(ctx); err != nil {
+		t.Fatalf("%s tsnet peer Up: %v", label, err)
+	}
+	return s
 }
 
 func (e *androidEnv) loginWithDebugBroadcast(t *testing.T) {
 	t.Helper()
-	e.adb.shell(t, "am", "force-stop", androidPackage)
-	e.adb.shell(t, "pm", "clear", androidPackage)
+	e.adb.clearApp(t)
 	// Clear data before granting VPN access. Boot completion alone does not
 	// guarantee that the emulator can reach the test server.
 	e.adb.shell(t, "appops", "set", androidPackage, "ACTIVATE_VPN", "allow")
 	e.waitForProbeBody(t, e.controlURL+"/waymesh-ready", "ready")
 
+	// A reused emulator can still contain a previous login's VPN events.
+	e.loginMarker = fmt.Sprintf("login-%d", time.Now().UnixNano())
+	if _, err := e.adb.outputWithin(5*time.Second, "shell", "log", "-t", "WaymeshLogin", e.loginMarker); err != nil {
+		e.loginMarker = ""
+	}
 	out := e.adb.shellOutput(t,
 		"am", "broadcast",
 		"-a", loginAction,
@@ -224,8 +354,7 @@ func (e *androidEnv) loginWithDebugBroadcast(t *testing.T) {
 func (e *androidEnv) resetApp(t *testing.T) {
 	t.Helper()
 	e.adb.shell(t, "appops", "set", androidPackage, "ACTIVATE_VPN", "default")
-	e.adb.shell(t, "am", "force-stop", androidPackage)
-	e.adb.shell(t, "pm", "clear", androidPackage)
+	e.adb.clearApp(t)
 	if out, err := e.adb.runOutputAllowError("shell", "pm", "revoke", androidPackage, "android.permission.POST_NOTIFICATIONS"); err != nil {
 		t.Logf("pm revoke POST_NOTIFICATIONS: %v\n%s", err, out)
 	}
@@ -249,16 +378,41 @@ func (e *androidEnv) checkPeerTraffic(t *testing.T) {
 	}
 }
 
+func vpnConnected(dump string) bool {
+	// Android 8 prints the detailed NetworkInfo state instead of the short form.
+	return strings.Contains(dump, "{VPN CONNECTED ") ||
+		strings.Contains(dump, "ni{[type: VPN[], state: CONNECTED/CONNECTED,")
+}
+
 // waitForVPN waits until Android has connected the app's tunnel. The app registers with the
 // control server first, and connecting the tunnel closes the sockets that other apps have open.
 func (e *androidEnv) waitForVPN(t *testing.T) {
 	t.Helper()
+	var reads, failures int
+	var lastErr error
 	for deadline := time.Now().Add(*waitTimeout); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
-		if out, err := e.adb.runOutputAllowError("shell", "dumpsys", "connectivity"); err == nil && strings.Contains(out, "{VPN CONNECTED ") {
+		// A stuck dumpsys must not consume the whole connection deadline.
+		out, err := e.adb.outputWithin(min(5*time.Second, time.Until(deadline)), "shell", "dumpsys", "connectivity")
+		if err != nil {
+			failures++
+			lastErr = err
+			continue
+		}
+		reads++
+		if vpnConnected(out) {
 			return
 		}
 	}
-	t.Fatalf("Android did not connect the VPN within %v", *waitTimeout)
+	if e.loginMarker != "" {
+		// Report only fixed markers. Logcat can contain account and server details.
+		out, err := e.adb.outputWithin(5*time.Second, "logcat", "-d", "-s", "WaymeshLogin:I", "IntegrationLoginWorker:E", "Vpn:I")
+		if _, log, ok := strings.Cut(out, e.loginMarker); err == nil && ok {
+			t.Logf("Android login events: login error=%t, start rejected=%t, VPN established=%t",
+				strings.Contains(log, "Login failed:"), strings.Contains(log, "VPN start rejected"),
+				strings.Contains(log, "Established by "+androidPackage+" on "))
+		}
+	}
+	t.Fatalf("Android did not report a connected VPN within %v (%d connectivity reads, %d errors, last error: %v)", *waitTimeout, reads, failures, lastErr)
 }
 
 func (e *androidEnv) probe(t *testing.T, rawURL string) string {
@@ -267,7 +421,7 @@ func (e *androidEnv) probe(t *testing.T, rawURL string) string {
 	e.adb.shell(t, "run-as", probePackage, "mkdir", "-p", "files")
 
 	t.Logf("running Android netprobe against %s", rawURL)
-	e.adb.runAllowError(t, "shell", "run-as", probePackage, "rm", "-f", probeResultPath)
+	e.adb.shell(t, "run-as", probePackage, "rm", "-f", probeResultPath)
 	// The device shell would treat an IPv6 URL's brackets as a glob.
 	e.adb.shell(t,
 		"am", "broadcast",
@@ -364,17 +518,10 @@ func buildProbeAPK(t *testing.T, probePath string) string {
 	classesDir := filepath.Join(dir, "classes")
 	dexDir := filepath.Join(dir, "dex")
 	libDir := filepath.Join(dir, "apkroot", "lib", androidABI(t, *androidGOARCH))
-	if err := os.MkdirAll(kotlinSrcDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(classesDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(dexDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(libDir, 0755); err != nil {
-		t.Fatal(err)
+	for _, path := range []string{kotlinSrcDir, classesDir, dexDir, libDir} {
+		if err := os.MkdirAll(path, 0755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := copyFile(filepath.Join(libDir, "libnetprobe.so"), probePath, 0755); err != nil {
 		t.Fatal(err)
@@ -464,7 +611,8 @@ func waitForProbeResult(t *testing.T, adb adbRunner, resultPath string) string {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	t.Fatalf("timed out after %v waiting for Android probe result", *waitTimeout)
+	log, _ := adb.runOutputAllowError("logcat", "-d", "-s", "NetprobeReceiver:E")
+	t.Fatalf("timed out after %v waiting for Android probe result\n%s", *waitTimeout, log)
 	return ""
 }
 
@@ -535,7 +683,7 @@ func repoRoot(t *testing.T) string {
 			}
 		}
 		parent := dir[:strings.LastIndex(dir, "/")]
-		if parent == "" || parent == dir {
+		if parent == "" {
 			t.Fatal("could not find repo root containing tool/go and go.mod")
 		}
 		dir = parent
@@ -670,14 +818,12 @@ func waitForNodeCount(t *testing.T, control *testcontrol.Server, want int) {
 }
 
 type adbRunner struct {
-	path   string
-	serial string
+	path     string
+	serial   string
+	recovery *anrRecovery
 }
 
 func (a adbRunner) args(args ...string) []string {
-	if a.serial == "" {
-		return args
-	}
 	return append([]string{"-s", a.serial}, args...)
 }
 
@@ -713,17 +859,22 @@ func (a adbRunner) startActivity(t *testing.T, component string, args ...string)
 }
 
 func (a adbRunner) runOutputAllowError(args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	return a.outputWithin(2*time.Minute, args...)
+}
+
+func (a adbRunner) outputWithin(limit time.Duration, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, a.path, a.args(args...)...).CombinedOutput()
+	if err != nil && ctx.Err() != nil {
+		return string(out), ctx.Err()
+	}
 	return string(out), err
 }
 
 func (a adbRunner) runAllowError(t *testing.T, args ...string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, a.path, a.args(args...)...).CombinedOutput()
+	out, err := a.outputWithin(30*time.Second, args...)
 	if err != nil {
 		t.Logf("adb %v failed during cleanup: %v\n%s", args, err, out)
 	}

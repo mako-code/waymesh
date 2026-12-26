@@ -9,8 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 data class SettingState<T>(val value: T, val isSet: Boolean)
 
-abstract class MDMSetting<T>(defaultValue: T, val key: String, val localizedTitle: String) {
-  val defaultValue = defaultValue
+abstract class MDMSetting<T>(val defaultValue: T, val key: String, val localizedTitle: String) {
   val flow = MutableStateFlow(SettingState(defaultValue, false))
 
   fun setFrom(bundle: Bundle?, prefs: Lazy<SharedPreferences>): Boolean {
@@ -49,22 +48,8 @@ class StringMDMSetting(key: String, localizedTitle: String) :
 
 class StringArrayListMDMSetting(key: String, localizedTitle: String) :
     MDMSetting<List<String>?>(null, key, localizedTitle) {
-  override fun getFromBundle(bundle: Bundle): List<String>? {
-    // Try to retrieve the value as a String[] first
-    val stringArray = bundle.getStringArray(key)
-    if (stringArray != null) {
-      return stringArray.toList()
-    }
-
-    // Optionally, handle other types if necessary
-    val stringArrayList = bundle.getStringArrayList(key)
-    if (stringArrayList != null) {
-      return stringArrayList
-    }
-
-    // If neither String[] nor ArrayList<String> is found, return null
-    return null
-  }
+  override fun getFromBundle(bundle: Bundle): List<String>? =
+      bundle.getStringArray(key)?.toList() ?: bundle.getStringArrayList(key)
 
   override fun getFromPrefs(prefs: SharedPreferences): List<String>? {
     return prefs.getStringSet(key, HashSet<String>())?.toList()

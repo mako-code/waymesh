@@ -4,7 +4,6 @@
 package androidvmtest
 
 import (
-	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -15,11 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
-	"tailscale.com/ipn/store/mem"
 	"tailscale.com/tailcfg"
-	"tailscale.com/tsnet"
 	"tailscale.com/types/dnstype"
-	"tailscale.com/types/logger"
 )
 
 const (
@@ -37,10 +33,6 @@ func magicDNSCanAddMultipleDevices(t *testing.T, e *androidEnv) {
 	e.waitForProbeBody(t, "http://"+peerHostname+"."+magicDNSDomain+"/", wantBody)
 	e.waitForProbeBody(t, "http://"+dnsPeerHostname+"."+magicDNSDomain+"/", dnsPeerBody)
 	waitForDNSSettings(t, e, "the MagicDNS search domain", withText(magicDNSDomain))
-}
-
-func magicDNSDeviceReachableViaHostname(t *testing.T, e *androidEnv) {
-	e.waitForProbeBody(t, "http://"+dnsPeerHostname+"/", dnsPeerBody)
 }
 
 func splitDNSCanBeConfigured(t *testing.T, e *androidEnv, dnsIP netip.Addr, dnsQueries *sync.Map) {
@@ -75,22 +67,7 @@ func magicDNSConfig() *tailcfg.DNSConfig {
 
 func (e *androidEnv) startDNSPeer(t *testing.T) (netip.Addr, *sync.Map) {
 	t.Helper()
-	s := &tsnet.Server{
-		Dir:        t.TempDir(),
-		ControlURL: e.peer.ControlURL,
-		AuthKey:    authKey,
-		Hostname:   dnsPeerHostname,
-		Ephemeral:  true,
-		Logf:       logger.WithPrefix(t.Logf, "dns tsnet: "),
-		Store:      new(mem.Store),
-	}
-	t.Cleanup(func() { s.Close() })
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if _, err := s.Up(ctx); err != nil {
-		t.Fatalf("DNS tsnet peer Up: %v", err)
-	}
+	s := e.startAuthenticatedPeer(t, dnsPeerHostname, "DNS")
 	ip, _ := s.TailscaleIPs()
 	if !ip.IsValid() {
 		t.Fatal("DNS tsnet peer has no IPv4 address")
@@ -175,7 +152,7 @@ func waitForDNSSettings(t *testing.T, e *androidEnv, what string, matches ...fun
 	// The switch and resolver can be several viewports apart. Verify the
 	// labelled switch before scrolling it out of the accessibility tree.
 	useTSDNS := appString(t, strUseTSDNS)
-	waitForAppNode(t, e, "Use Tailscale DNS on", checkedDNSRow(useTSDNS))
+	waitForAppNode(t, e, "Use Tailscale DNS on", checkedSwitch(withText(useTSDNS)))
 	title := withText(appString(t, strDNSSettings))
 	pollUI(t, e.adb, "DNS settings showing "+what, func(s uiScreen) bool {
 		if s.pkg() != androidPackage || !s.has(title) {
@@ -189,20 +166,4 @@ func waitForDNSSettings(t *testing.T, e *androidEnv, what string, matches ...fun
 		}
 		return true
 	})
-}
-
-func checkedDNSRow(label string) func(uiNode) bool {
-	return func(n uiNode) bool { return isCheckedSwitch(n) && n.holds(withText(label)) }
-}
-
-func TestCheckedDNSRow(t *testing.T) {
-	match := checkedDNSRow("Use Tailscale DNS")
-	row := uiNode{Checkable: true, Checked: true, Children: []uiNode{{Text: "Use Tailscale DNS"}}}
-	if !match(row) || match(uiNode{Checkable: true, Checked: true, Text: "Other"}) {
-		t.Fatal("only the labelled DNS switch should match")
-	}
-	row.Checked = false
-	if match(row) {
-		t.Fatal("accepted a disabled DNS setting")
-	}
 }

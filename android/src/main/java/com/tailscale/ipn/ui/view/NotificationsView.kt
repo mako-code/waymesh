@@ -5,6 +5,8 @@ package com.tailscale.ipn.ui.view
 
 import android.Manifest
 import android.app.NotificationManager
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
@@ -32,6 +34,25 @@ import com.tailscale.ipn.ui.util.AndroidTVUtil
 private val supportsChip
   get() = Build.VERSION.SDK_INT >= 36 && !AndroidTVUtil.isAndroidTV()
 
+internal fun Context.openNotificationSettings(
+    action: String = Settings.ACTION_APP_NOTIFICATION_SETTINGS,
+): Boolean {
+  for (target in setOf(action, Settings.ACTION_APP_NOTIFICATION_SETTINGS)) {
+    val intent = Intent(target).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+    if (target == Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+        intent.putExtra(Settings.EXTRA_CHANNEL_ID, UninitializedApp.LIVE_CHANNEL_ID)
+    try {
+      startActivity(intent)
+      return true
+    } catch (_: ActivityNotFoundException) {
+      // Some devices only expose the per-app page.
+    } catch (_: SecurityException) {
+      // An OEM or device policy can restrict the more specific page.
+    }
+  }
+  return false
+}
+
 @Composable
 internal fun SetupStatusSwitch() {
   LiveStatusSwitch(if (supportsChip) StatusOption.Chip else StatusOption.Timer, setup = true)
@@ -56,22 +77,6 @@ private fun LiveStatusSwitch(option: StatusOption, setup: Boolean = false) {
     blocked = channelBlocked || !notifications.areNotificationsEnabled()
     promotionBlocked =
         chip && Build.VERSION.SDK_INT >= 36 && !notifications.canPostPromotedNotifications()
-  }
-  fun openNotificationSettings(action: String): Boolean {
-    for (target in setOf(action, Settings.ACTION_APP_NOTIFICATION_SETTINGS)) {
-      val intent = Intent(target).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-      if (target == Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-          intent.putExtra(Settings.EXTRA_CHANNEL_ID, UninitializedApp.LIVE_CHANNEL_ID)
-      try {
-        context.startActivity(intent)
-        return true
-      } catch (_: android.content.ActivityNotFoundException) {
-        // Some devices only expose the per-app page.
-      } catch (_: SecurityException) {
-        // An OEM or device policy can restrict the more specific page.
-      }
-    }
-    return false
   }
   var pendingEnable by rememberSaveable { mutableStateOf(false) }
   LifecycleResumeEffect(context) {
@@ -108,7 +113,7 @@ private fun LiveStatusSwitch(option: StatusOption, setup: Boolean = false) {
               permission.launch(Manifest.permission.POST_NOTIFICATIONS)
           else -> {
             pendingEnable =
-                openNotificationSettings(
+                context.openNotificationSettings(
                     if (channelBlocked) Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
                     else Settings.ACTION_APP_NOTIFICATION_SETTINGS,
                 )
@@ -118,17 +123,25 @@ private fun LiveStatusSwitch(option: StatusOption, setup: Boolean = false) {
       },
   )
   if (Build.VERSION.SDK_INT >= 36 && promotionBlocked && enabled && !blocked) {
+    val launchFailed = rememberLaunchFailure()
     WaymeshLink(
         R.drawable.baseline_notifications_none_24,
         R.string.wm_chip_settings,
-        { openNotificationSettings(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS) },
+        {
+          if (
+              !context.openNotificationSettings(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+          )
+              launchFailed()
+        },
     )
   }
 }
 
 @Composable
-fun NotificationsView(backToPermissionsView: () -> Unit, openApplicationSettings: () -> Unit) {
+fun NotificationsView(backToPermissionsView: () -> Unit) {
   val tv = AndroidTVUtil.isAndroidTV()
+  val context = LocalContext.current
+  val launchFailed = rememberLaunchFailure()
   SettingsPage(R.string.permission_post_notifications, backToPermissionsView, isTv = tv) {
     val scene = sceneClock(760)
     Column(
@@ -157,7 +170,7 @@ fun NotificationsView(backToPermissionsView: () -> Unit, openApplicationSettings
         WaymeshLink(
             R.drawable.wm_filter,
             R.string.open_notification_settings,
-            openApplicationSettings,
+            { if (!context.openNotificationSettings()) launchFailed() },
         )
       }
     }

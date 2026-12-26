@@ -60,11 +60,7 @@ func waitForThemeColors(t *testing.T, e *androidEnv, what string, onBackground, 
 	t.Helper()
 	var logged string
 	label := fmt.Sprintf("%s on %s and %s", what, hexColor(want.background), hexColor(want.surface))
-	pollUI(t, e.adb, label, func(s uiScreen) bool {
-		if s.pkg() != androidPackage {
-			dismissForeignApp(t, e, s.pkg())
-			return false
-		}
+	pollAppUI(t, e, label, func(s uiScreen) bool {
 		bg, okBG := s.find(onBackground)
 		sf, okSF := s.find(onSurface)
 		if !okBG || !okSF {

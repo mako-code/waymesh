@@ -13,12 +13,10 @@ import (
 	"time"
 
 	"tailscale.com/ipn"
-	"tailscale.com/ipn/store/mem"
 	"tailscale.com/net/tsaddr"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 	"tailscale.com/types/key"
-	"tailscale.com/types/logger"
 	"tailscale.com/types/views"
 )
 
@@ -36,13 +34,7 @@ func fourViaSix(t *testing.T, e *androidEnv, sp *tsnet.Server) {
 	addr, want := e.advertiseVia(t, sp)
 	openSubnetRouting(t, e)
 	useSubnets := appString(t, strUseTailscaleSubnets)
-	pollUI(t, e.adb, "the Use Tailscale subnets switch on", func(s uiScreen) bool {
-		if s.pkg() != androidPackage {
-			dismissForeignApp(t, e, s.pkg())
-			return false
-		}
-		return s.has(withText(useSubnets)) && s.has(isCheckedSwitch)
-	})
+	waitForAppNode(t, e, "the Use Tailscale subnets switch on", checkedSwitch(withText(useSubnets)))
 	e.waitForProbeBody(t, "http://["+addr.String()+"]/", want)
 }
 
@@ -80,27 +72,6 @@ func runningAsSubnetRouter(t *testing.T, e *androidEnv, sp *tsnet.Server) {
 		t.Fatalf("want GET %s to fail after deleting %v, got error %v and %d LAN requests", lanURL, route, err, hits.Load()-before)
 	}
 	e.control.SetSubnetRoutes(phone, nil)
-}
-
-// startSubnetPeer adds a peer apart from e.peer, whose exit node handler resets other flows.
-func (e *androidEnv) startSubnetPeer(t *testing.T) *tsnet.Server {
-	t.Helper()
-	s := &tsnet.Server{
-		Dir:        t.TempDir(),
-		ControlURL: e.peer.ControlURL,
-		AuthKey:    authKey,
-		Hostname:   subnetPeerHostname,
-		Ephemeral:  true,
-		Logf:       logger.WithPrefix(t.Logf, "subnet tsnet: "),
-		Store:      new(mem.Store),
-	}
-	t.Cleanup(func() { s.Close() })
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if _, err := s.Up(ctx); err != nil {
-		t.Fatalf("subnet tsnet peer Up: %v", err)
-	}
-	return s
 }
 
 func (e *androidEnv) advertiseVia(t *testing.T, sp *tsnet.Server) (addr netip.Addr, want string) {
@@ -148,11 +119,7 @@ func openSubnetRouting(t *testing.T, e *androidEnv) {
 func waitForSubnetRoutes(t *testing.T, e *androidEnv, what string, match func(uiScreen) bool) {
 	t.Helper()
 	add, failed := appString(t, strAddNewRoute), appString(t, strFailedToSave)
-	pollUI(t, e.adb, what, func(s uiScreen) bool {
-		if s.pkg() != androidPackage {
-			dismissForeignApp(t, e, s.pkg())
-			return false
-		}
+	pollAppUI(t, e, what, func(s uiScreen) bool {
 		if s.has(withText(failed)) {
 			t.Fatalf("the app failed to save the routes while waiting for %s", what)
 		}

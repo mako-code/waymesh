@@ -22,49 +22,96 @@ internal fun RoutePreset.matches(p: Ipn.Prefs) =
 
 internal fun currentRoute(name: String, prefs: Ipn.Prefs): RoutePreset {
   val app = App.get()
+  val rules = app.selectedAppRules()
   return RoutePreset(
       name,
       prefs.activeExitNodeID.orEmpty(),
       prefs.CorpDNS,
-      app.allowSelectedPackages(),
-      app.selectedPackageNames().toSet() - app.builtInDisallowedPackageNames.toSet(),
+      rules.include,
+      rules.packages - app.builtInDisallowedPackageNames.toSet(),
   )
 }
 
 // Writes the exit node and DNS, then the app selection, and restores the previous
 // settings when a step fails. Never restores over a different account. Returns a
-// tools_* message; on tools_applied the caller restarts the VPN if packages changed.
+// tools_* message. Check the installed rules after either a save or a rollback.
 internal suspend fun applyRoute(
     old: RoutePreset,
     next: RoutePreset,
     prefs: Ipn.Prefs,
     ready: () -> Boolean,
     sameAccount: suspend () -> Boolean,
-    write: suspend (RoutePreset) -> Boolean,
+    write: suspend (Ipn.MaskedPrefs) -> Ipn.Prefs?,
     read: suspend () -> Ipn.Prefs?,
     savePackages: ((RoutePreset) -> Boolean)?,
+    refreshPackages: (() -> Boolean)?,
 ): Int {
   val fail = R.string.tools_route_failed
-  if (!next.matches(prefs) && !write(next)) {
-    // Re-read after an ambiguous response.
-    if (ready() && sameAccount()) {
+  val changeExit = next.exit != prefs.activeExitNodeID.orEmpty()
+  val changeDns = next.dns != prefs.CorpDNS
+
+  // An explicit exit edit disables automatic selection. An empty ID also forgets the paused peer.
+  fun mask(route: RoutePreset, automatic: String? = null) =
+      Ipn.MaskedPrefs().apply {
+        if (changeExit) {
+          ExitNodeID = route.exit
+          if (!automatic.isNullOrEmpty()) AutoExitNode = automatic
+        }
+        if (changeDns) CorpDNS = route.dns
+      }
+
+  // LocalAPI cannot set InternalExitNodePrior directly. Check it before promising a full rollback.
+  fun restored(observed: Ipn.Prefs) =
+      old.matches(observed) &&
+          observed.selectedExitNodeID == prefs.selectedExitNodeID &&
+          observed.AutoExitNode.orEmpty() == prefs.AutoExitNode.orEmpty()
+
+  suspend fun restorePrefs() = write(mask(old, prefs.AutoExitNode))?.let(::restored) == true
+
+  // Looking up the active account can itself suspend while the tunnel changes.
+  suspend fun canContinue() = ready() && sameAccount() && ready()
+
+  if (!canContinue()) return fail
+  val changePrefs = changeExit || changeDns
+  if (changePrefs) {
+    val applied = write(mask(next))
+    if (!canContinue()) return R.string.tools_review
+    if (applied == null || !next.matches(applied)) {
+      // Both the read and any rollback target whichever account is current at that point.
       val observed = read() ?: return R.string.tools_review
-      if (!old.matches(observed) && (!next.matches(observed) || !write(old)))
+      if (!canContinue()) return R.string.tools_review
+      if (!restored(observed) && (!next.matches(observed) || !restorePrefs()))
           return R.string.tools_review
+      return fail
     }
-    return fail
   }
-  if (!ready() || !sameAccount()) return R.string.tools_review
   if (savePackages != null && !runCatching { savePackages(next) }.getOrDefault(false)) {
-    return if (savePackages(old) && sameAccount() && write(old)) fail else R.string.tools_review
+    val appsRestored = runCatching { savePackages(old) }.getOrDefault(false)
+    // A reconnect may have read the in-memory edit before commit() failed.
+    val refreshed = refreshPackages?.invoke() != false
+    return if (appsRestored && canContinue() && (!changePrefs || restorePrefs()) && refreshed) fail
+    else R.string.tools_review
   }
+  if (refreshPackages?.invoke() == false) return R.string.tools_review
   return R.string.tools_applied
 }
 
 internal object RoutingProfiles {
 
+  // Each operation has its own identity, even when two messages have the same resource ID.
+  class Result(val message: Int)
+
   val busy = MutableStateFlow(false)
-  val result = MutableStateFlow<Int?>(null)
+  val result = MutableStateFlow<Result?>(null)
+
+  internal fun showResult(scope: CoroutineScope, message: Int) {
+    val shown = Result(message)
+    result.value = shown
+    scope.launch {
+      delay(5000)
+      result.compareAndSet(shown, null)
+    }
+  }
 
   fun apply(owner: String, profile: RoutePreset? = null, exit: String = "") {
     if (!LoadingIndicator.tryStart()) return
@@ -72,19 +119,17 @@ internal object RoutingProfiles {
     result.value = null
     App.get().applicationScope.launch {
       try {
-        result.value =
+        val message =
             withTimeoutOrNull(20000) { applyChecked(owner, profile, exit) } ?: R.string.tools_review
+        showResult(this, message)
       } catch (e: CancellationException) {
         throw e
       } catch (_: Exception) {
-        result.value = R.string.tools_route_failed
+        showResult(this, R.string.tools_route_failed)
       } finally {
         busy.value = false
         LoadingIndicator.stop()
       }
-      val shown = result.value ?: return@launch
-      delay(5000)
-      result.compareAndSet(shown, null)
     }
   }
 
@@ -111,9 +156,7 @@ internal object RoutingProfiles {
         if (
             !routeAllowed(next, available) ||
                 next.packages.any { it in app.builtInDisallowedPackageNames } ||
-                AdvertisedRoutesHelper.exitNodeOnFromPrefs(prefs) ||
-                !ready() ||
-                activeAccount() != owner
+                AdvertisedRoutesHelper.exitNodeOnFromPrefs(prefs)
         )
             return@coroutineScope fail
         if (
@@ -123,16 +166,6 @@ internal object RoutingProfiles {
                 }
         )
             return@coroutineScope fail
-        suspend fun write(p: RoutePreset): Boolean {
-          val mask =
-              Ipn.MaskedPrefs().apply {
-                ExitNodeID = p.exit
-                if (profile != null) CorpDNS = p.dns
-              }
-          return awaitSingleCallback<Ipn.Prefs> { client.editPrefs(mask, it) }
-              .getOrNull()
-              ?.let { p.matches(it) } == true
-        }
         val packages =
             profile != null && (old.packages != next.packages || old.include != next.include)
         val result =
@@ -142,14 +175,14 @@ internal object RoutingProfiles {
                 prefs,
                 ::ready,
                 { activeAccount() == owner },
-                ::write,
+                { mask ->
+                  awaitSingleCallback<Ipn.Prefs> { client.editPrefs(mask, it) }.getOrNull()
+                },
                 { awaitSingleCallback(client::prefs).getOrNull() },
                 if (packages) { p -> app.saveProfilePackages(p.packages, p.include) } else null,
+                if (profile != null) app::refreshAppRulesIfNeeded else null,
             )
-        if (result == R.string.tools_applied) {
-          if (packages) app.restartVPN()
-          Everyday.log(Event.ROUTE)
-        }
+        if (result == R.string.tools_applied) Everyday.log(Event.ROUTE)
         result
       }
 }

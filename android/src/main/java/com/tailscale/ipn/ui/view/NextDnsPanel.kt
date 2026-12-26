@@ -23,31 +23,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.tailscale.ipn.NetworkChangeCallback
 import com.tailscale.ipn.NextDns
 import com.tailscale.ipn.NextDnsStatus
 import com.tailscale.ipn.R
 import com.tailscale.ipn.nextDnsProfileId
-import com.tailscale.ipn.nextDnsStatus
-import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.util.Lists
+import com.tailscale.ipn.ui.viewModel.DNSSettingsUiState
 
 @Composable
-internal fun NextDnsPanel(running: Boolean, tailscaleDns: Boolean, tailnetServers: Boolean) {
+internal fun NextDnsPanel(
+    state: DNSSettingsUiState,
+    editing: Boolean,
+    onEditingChange: (Boolean) -> Unit,
+) {
   val context = LocalContext.current
   val profile by NextDns.profile.collectAsStateWithLifecycle()
-  val privateDns by NetworkChangeCallback.namedPrivateDns.collectAsStateWithLifecycle()
-  val prefs by Notifier.prefs.collectAsStateWithLifecycle()
-  var editing by rememberSaveable { mutableStateOf(false) }
-  val status =
-      nextDnsStatus(
-          profile = profile,
-          running = running,
-          privateDns = privateDns,
-          tailscaleDns = tailscaleDns,
-          exitNode = prefs?.activeExitNodeID != null,
-          tailnetServers = tailnetServers,
-      )
+  val status = state.nextDnsStatus(profile)
   SettingsGroup {
     ListItem(
         headlineContent = {
@@ -59,18 +50,22 @@ internal fun NextDnsPanel(running: Boolean, tailscaleDns: Boolean, tailnetServer
         supportingContent = { Text(stringResource(status.detail)) },
     )
     if (status == NextDnsStatus.PRIVATE_DNS) {
+      val launchFailed = rememberLaunchFailure()
       Lists.ItemDivider()
       WaymeshLink(
           R.drawable.globe,
           R.string.nextdns_network_settings,
-          { runCatching { context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) } },
+          {
+            runCatching { context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) }
+                .onFailure { launchFailed() }
+          },
       )
     }
     Lists.ItemDivider()
     WaymeshLink(
         R.drawable.wm_shield,
         if (profile == null) R.string.nextdns_add else R.string.nextdns_change,
-        { editing = true },
+        { onEditingChange(true) },
         profile,
     )
   }
@@ -78,7 +73,7 @@ internal fun NextDnsPanel(running: Boolean, tailscaleDns: Boolean, tailnetServer
     var text by rememberSaveable { mutableStateOf(profile.orEmpty()) }
     val id = nextDnsProfileId(text)
     AlertDialog(
-        onDismissRequest = { editing = false },
+        onDismissRequest = { onEditingChange(false) },
         title = { Text(stringResource(R.string.nextdns_title)) },
         text = {
           Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -101,7 +96,7 @@ internal fun NextDnsPanel(running: Boolean, tailscaleDns: Boolean, tailnetServer
                 TextButton(
                     onClick = {
                       NextDns.set(context, null)
-                      editing = false
+                      onEditingChange(false)
                     },
                 ) {
                   Text(stringResource(R.string.nextdns_remove))
@@ -113,14 +108,14 @@ internal fun NextDnsPanel(running: Boolean, tailscaleDns: Boolean, tailnetServer
               enabled = id != null,
               onClick = {
                 NextDns.set(context, id)
-                editing = false
+                onEditingChange(false)
               },
           ) {
             Text(stringResource(R.string.save))
           }
         },
         dismissButton = {
-          TextButton(onClick = { editing = false }) { Text(stringResource(R.string.cancel)) }
+          TextButton(onClick = { onEditingChange(false) }) { Text(stringResource(R.string.cancel)) }
         },
     )
   }

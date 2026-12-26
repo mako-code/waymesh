@@ -4,26 +4,165 @@
 package com.tailscale.ipn
 
 import android.net.Network
+import android.net.VpnService
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.view.RecoveryStep
 import com.tailscale.ipn.ui.view.recoveryStep
+import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import com.tailscale.ipn.ui.viewModel.LoginStatus
 import com.tailscale.ipn.ui.viewModel.transferRows
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import kotlinx.serialization.descriptors.elementNames
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.times
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoMoreInteractions
+import org.mockito.kotlin.whenever
 
 class EverydayTest {
+  private val prefs = MemoryPreferences()
+  private val tools = EverydayTools { prefs }
+
+  @Test
+  fun unreadableToolsValuesSurviveWritesAndCanBeReadAgain() {
+    val unsupported = """[{"time":4,"event":"UNKNOWN_FUTURE_EVENT"}]"""
+    prefs
+        .edit()
+        .putString("config:a", "{")
+        .putBoolean("history", true)
+        .putString("events", unsupported)
+        .apply()
+    assertNull(tools.config("a"))
+    assertNull(tools.history())
+    tools.edit("a") { error("Cannot edit an unreadable config") }
+    tools.log(Event.CONNECTED)
+    assertEquals("{", prefs.getString("config:a", null))
+    assertEquals(unsupported, prefs.getString("events", null))
+    assertFalse(prefs.contains("rules:a"))
+    tools.edit("b") { it.copy(wifi = true) }
+    assertTrue(prefs.getBoolean("rules:b", false))
+    assertEquals(ToolsConfig(wifi = true), tools.config("b"))
+
+    prefs.edit().putString("config:a", """{"cellular":true}""").remove("events").apply()
+    assertEquals(ToolsConfig(cellular = true), tools.config("a"))
+    tools.log(Event.DISCONNECTED)
+    assertEquals(Event.DISCONNECTED, EverydayTools { prefs }.history()?.single()?.event)
+  }
+
+  @Test
+  fun automaticDispatchPreservesTheTimedResumeForARetry() {
+    prefs.edit().putLong("resume", 55).putString("owner", "account").apply()
+    tools.onTunnelRequested(automatic = true)
+    assertTrue(canResume(55, tools.deadline(), "account", tools.pauseOwner(), Ipn.State.Stopped))
+    assertFalse(canResume(55, tools.deadline(), "other", tools.pauseOwner(), Ipn.State.Stopped))
+    tools.clearPause(expected = 11, cancelWork = false)
+    assertEquals(55L, tools.deadline())
+  }
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  @Test
+  fun timedResumeNeedsAnEstablishedTunnelEvenOnWorkerReentry() = runTest {
+    val active = MutableStateFlow(false)
+    var dispatches = 0
+    assertFalse(
+        awaitTimedResume(Ipn.State.Stopped, active, requested = false) {
+          dispatches++
+          true
+        },
+    )
+    assertEquals(12_000L, testScheduler.currentTime)
+    assertFalse(
+        awaitTimedResume(Ipn.State.Starting, active, requested = true) {
+          error("Already starting")
+        },
+    )
+    assertEquals(24_000L, testScheduler.currentTime)
+    val resumed = async {
+      awaitTimedResume(Ipn.State.Running, active, requested = true) { error("Already running") }
+    }
+    yield()
+    assertFalse(resumed.isCompleted)
+    active.value = true
+    assertTrue(resumed.await())
+    assertEquals(1, dispatches)
+    assertFalse(awaitTimedResume(Ipn.State.Stopped, active, requested = false) { false })
+  }
+
+  @Test
+  fun timedResumeReattachesALostServiceEvenIfTheEngineStillWantsToRun() = runTest {
+    for (state in listOf(Ipn.State.Starting, Ipn.State.Running)) {
+      val active = MutableStateFlow(false)
+      assertTrue(canResume(55, 55, "work", "work", state))
+      assertTrue(
+          awaitTimedResume(state, active, requested = false) {
+            active.value = true
+            true
+          },
+      )
+      assertTrue(awaitTimedResume(state, active, requested = false) { error("Already up") })
+    }
+  }
+
+  @Test
+  fun onlyAnExplicitRequestClearsAnEarlierManualStop() {
+    tools.holdAutomation(true)
+    tools.onTunnelRequested(automatic = true)
+    assertTrue(tools.held())
+    tools.onTunnelRequested(automatic = false)
+    assertFalse(tools.held())
+  }
+
+  @Test
+  fun stayDisconnectedCancelsOnlyTheMatchingInFlightResumeAndCanRetry() {
+    prefs.edit().putLong("resume", 55).apply()
+    val app = mock<App>()
+    whenever(app.tunnelRequested).thenReturn(MutableStateFlow(true))
+    whenever(app.stopVPN()).thenReturn(false, true)
+
+    assertTrue(tools.stayDisconnected(app, 11))
+    verify(app, never()).stopVPN()
+    assertFalse(tools.stayDisconnected(app, 55))
+    assertEquals(55L, tools.deadline())
+    assertTrue(tools.stayDisconnected(app, 55))
+    verify(app, times(2)).stopVPN()
+  }
+
   @Test
   fun onlyNamedPrivateDnsOnUnmanagedSplitVpnInheritsResolver() {
-    assertTrue(inheritPrivateDns(true, false, false, false))
-    assertFalse(inheritPrivateDns(false, false, false, false))
-    assertFalse(inheritPrivateDns(true, true, false, false))
-    assertFalse(inheritPrivateDns(true, false, true, false))
-    assertFalse(inheritPrivateDns(true, false, false, true))
+    fun checkDns(
+        named: Boolean,
+        managed: Boolean,
+        exit: Boolean,
+        defaultRoute: Boolean,
+        expected: Int,
+    ) {
+      val builder = mock<VpnService.Builder>()
+      val policy = builderPolicy(null, null, named, managed, exit = exit)
+      val vpn = VPNServiceBuilder(builder, policy.inheritNamedDns)
+      vpn.addDNSServer("100.100.100.100")
+      vpn.addSearchDomain("test.ts.net")
+      if (defaultRoute) vpn.addRoute("0.0.0.0", 0)
+      vpn.establish()
+      verify(builder, times(expected)).addDnsServer("100.100.100.100")
+      verify(builder, times(expected)).addSearchDomain("test.ts.net")
+      if (defaultRoute) verify(builder).addRoute("0.0.0.0", 0)
+      verify(builder).establish()
+      verifyNoMoreInteractions(builder)
+    }
+    checkDns(named = true, managed = false, exit = false, defaultRoute = false, expected = 0)
+    checkDns(named = false, managed = false, exit = false, defaultRoute = false, expected = 1)
+    checkDns(named = true, managed = true, exit = false, defaultRoute = false, expected = 1)
+    checkDns(named = true, managed = false, exit = true, defaultRoute = false, expected = 1)
+    checkDns(named = true, managed = false, exit = false, defaultRoute = true, expected = 1)
   }
 
   @Test
@@ -53,9 +192,13 @@ class EverydayTest {
     assertFalse(canResume(55, 56, "work", "work", Ipn.State.Stopped))
     assertFalse(canResume(55, 0, "work", "work", Ipn.State.Stopped))
     assertFalse(canResume(55, 55, "home", "work", Ipn.State.Stopped))
-    for (state in Ipn.State.entries.filter { it != Ipn.State.Stopped }) assertFalse(
-        canResume(55, 55, "work", "work", state),
-    )
+    for (state in Ipn.State.entries) {
+      assertFalse(canResume(55, 55, "home", "work", state))
+      assertEquals(
+          state in listOf(Ipn.State.Stopped, Ipn.State.Starting, Ipn.State.Running),
+          canResume(55, 55, "work", "work", state),
+      )
+    }
   }
 
   private val rules = ToolsConfig(cellular = true, wifi = true, exceptWifi = "House")
@@ -120,14 +263,15 @@ class EverydayTest {
   fun networksPresentAtLaunchAreNotASwitch() {
     val cellular = mock<Network>()
     val wifi = mock<Network>()
-    Everyday.networkChanged(cellular)
-    Everyday.networkChanged(wifi)
-    assertNull(Everyday.changes.value)
+    tools.networkChanged(cellular)
+    tools.networkChanged(wifi)
+    assertNull(tools.changes.value)
     // Nothing is reported while offline, so the first later network is a change.
-    Everyday.baselineSettled()
-    Everyday.networkChanged(cellular)
-    assertSame(cellular, Everyday.changes.value)
-    Everyday.cancelPendingConnection()
+    tools.baselineSettled()
+    tools.networkChanged(cellular)
+    assertSame(cellular, tools.changes.value)
+    tools.cancelPendingConnection()
+    assertNull(tools.changes.value)
   }
 
   @Test
@@ -176,22 +320,33 @@ class EverydayTest {
 
   @Test
   fun approvalTakesPrecedenceOverNetworkAndExitIssues() {
+    val prefs = Ipn.Prefs(ExitNodeID = "server")
     assertEquals(
         RecoveryStep.APPROVE,
-        recoveryStep(Ipn.State.NeedsMachineAuth, false, LoginStatus.Offline, true, true),
+        recoveryStep(
+            Ipn.State.NeedsMachineAuth,
+            false,
+            LoginStatus.Offline,
+            true,
+            prefs,
+            NodeState.OFFLINE_ENABLED,
+        ),
     )
     assertEquals(
         RecoveryStep.DNS,
-        recoveryStep(Ipn.State.NeedsLogin, false, LoginStatus.ControlDns, false, false),
+        recoveryStep(Ipn.State.NeedsLogin, false, LoginStatus.ControlDns, false),
     )
-    assertEquals(RecoveryStep.EXIT, recoveryStep(Ipn.State.Running, true, null, true, true))
+    assertEquals(
+        RecoveryStep.EXIT,
+        recoveryStep(Ipn.State.Running, true, null, true, prefs, NodeState.OFFLINE_ENABLED),
+    )
   }
 
   @Test
   fun stoppedOrStartingNeverReportsHealthy() {
-    assertEquals(RecoveryStep.CONNECT, recoveryStep(Ipn.State.Stopped, false, null, false, false))
-    assertEquals(RecoveryStep.CONNECT, recoveryStep(Ipn.State.Running, false, null, false, false))
-    assertEquals(RecoveryStep.WAIT, recoveryStep(Ipn.State.Starting, true, null, false, false))
+    assertEquals(RecoveryStep.CONNECT, recoveryStep(Ipn.State.Stopped, false, null, false))
+    assertEquals(RecoveryStep.CONNECT, recoveryStep(Ipn.State.Running, false, null, false))
+    assertEquals(RecoveryStep.WAIT, recoveryStep(Ipn.State.Starting, true, null, false))
   }
 
   @Test

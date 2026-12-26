@@ -33,15 +33,15 @@ import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.theme.defaultTextColor
 import com.tailscale.ipn.ui.theme.link
 import com.tailscale.ipn.ui.util.AndroidTVUtil
-import com.tailscale.ipn.ui.util.AppVersion
 import com.tailscale.ipn.ui.util.ClipboardValueView
 import com.tailscale.ipn.ui.util.Lists
-import com.tailscale.ipn.ui.util.set
+import com.tailscale.ipn.ui.util.shortAppVersion
 import com.tailscale.ipn.ui.viewModel.BugReportViewModel
 
 @Composable
 fun BugReportView(backToSettings: () -> Unit, model: BugReportViewModel = viewModel()) {
   val bugReportID by model.bugReportID.collectAsStateWithLifecycle()
+  val logsUploaded by model.logsUploaded.collectAsStateWithLifecycle(initialValue = false)
 
   Scaffold(
       topBar = {
@@ -67,7 +67,7 @@ fun BugReportView(backToSettings: () -> Unit, model: BugReportViewModel = viewMo
       if (!isTv) com.tailscale.ipn.ui.components.NetworkHero(R.drawable.wm_pulse)
       Panel(Modifier.padding(16.dp)) {
         Text(
-            "Waymesh " + AppVersion.Short() + "  ·  Android " + android.os.Build.VERSION.RELEASE,
+            "Waymesh " + shortAppVersion + "  ·  Android " + android.os.Build.VERSION.RELEASE,
             Modifier.padding(16.dp),
             style = MaterialTheme.typography.titleMedium,
         )
@@ -89,7 +89,7 @@ fun BugReportView(backToSettings: () -> Unit, model: BugReportViewModel = viewMo
         OpenURLButton(stringResource(R.string.wm_project_help), Links.WAYMESH_ISSUES)
         Lists.InfoItem(stringResource(R.string.wm_diagnostic_note))
         when {
-          !model.logsUploaded -> Lists.InfoItem(stringResource(R.string.bug_report_logging_off))
+          !logsUploaded -> Lists.InfoItem(stringResource(R.string.bug_report_logging_off))
           loading -> androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
           bugReportID.isBlank() ->
               androidx.compose.material3.Button(
@@ -101,7 +101,7 @@ fun BugReportView(backToSettings: () -> Unit, model: BugReportViewModel = viewMo
           else -> ClipboardValueView(bugReportID, title = stringResource(R.string.bug_report_id))
         }
 
-        if (bugReportID.isNotBlank()) {
+        if (logsUploaded && bugReportID.isNotBlank()) {
           Lists.InfoItem(stringResource(id = R.string.bug_report_id_desc))
           Lists.MultilineDescription {
             Text(text = contactText(), style = MaterialTheme.typography.bodyMedium)

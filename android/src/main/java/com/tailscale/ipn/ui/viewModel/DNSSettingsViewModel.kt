@@ -11,6 +11,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.R
+import com.tailscale.ipn.awaitSingleCallback
+import com.tailscale.ipn.mdm.MDMSettings
+import com.tailscale.ipn.nextDnsStatus
 import com.tailscale.ipn.ui.dataSource.DNSSettingsDataSource
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.StableNodeID
@@ -18,7 +21,6 @@ import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.theme.off
 import com.tailscale.ipn.ui.theme.success
 import com.tailscale.ipn.util.TSLog
-import kotlin.coroutines.resume
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -27,7 +29,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.suspendCancellableCoroutine
 
 class DNSSettingsViewModelFactory(
     private val dataSource: DNSSettingsDataSource,
@@ -46,18 +47,44 @@ data class DNSSettingsUiState(
     val dnsConfig: Tailcfg.DNSConfig? = null,
     val useCorpDNS: Boolean = false,
     val mdmHiddenFromUser: Boolean = false,
-)
+    val showNextDns: Boolean = false,
+    val privateDns: Boolean = false,
+    val exitNode: Boolean = false,
+) {
+  internal fun nextDnsStatus(profile: String?) =
+      nextDnsStatus(
+          profile = profile,
+          running = enablementState != DNSEnablementState.NOT_RUNNING,
+          privateDns = privateDns,
+          tailscaleDns = useCorpDNS,
+          exitNode = exitNode,
+          // A successful lookup may omit Resolvers when there are none. A missing config
+          // means we don't know yet whether the tailnet overrides the profile.
+          tailnetServers =
+              if (enablementState == DNSEnablementState.ENABLED && dnsConfig != null)
+                  !dnsConfig.Resolvers.isNullOrEmpty()
+              else null,
+      )
+}
 
 class DNSSettingsViewModel(
     private val dataSource: DNSSettingsDataSource,
 ) : ViewModel() {
   private val TAG = "DNSSettingsViewModel"
-  private var lastNodeID: StableNodeID? = null
+
+  // Keep the last list for the same node, but don't treat it as confirmation after a failed read.
+  private data class DnsLookup(
+      val nodeID: StableNodeID,
+      val config: Tailcfg.DNSConfig,
+      val current: Boolean = true,
+  )
+
+  private var lastLookup: DnsLookup? = null
   private var fetchFailed = false
   private val retries = MutableStateFlow(0)
 
   @OptIn(ExperimentalCoroutinesApi::class)
-  private val dnsConfig: StateFlow<Tailcfg.DNSConfig?> =
+  private val dnsConfig: StateFlow<DnsLookup?> =
       combine(dataSource.state, dataSource.selfNodeUpdate, retries) { state, update, _ ->
             state to update
           }
@@ -65,21 +92,26 @@ class DNSSettingsViewModel(
             val nodeID = update?.stableID
             flow {
               if (state != Ipn.State.Running || nodeID.isNullOrEmpty()) {
-                lastNodeID = null
+                lastLookup = null
                 emit(null)
                 return@flow
               }
-              if (nodeID != lastNodeID) {
-                lastNodeID = nodeID
+              if (nodeID != lastLookup?.nodeID) {
+                lastLookup = null
                 emit(null)
               }
               fetchFailed = false
-              fetchDNSConfig()
-                  .onSuccess { emit(it) }
-                  .onFailure {
-                    fetchFailed = true
-                    TSLog.w(TAG, "Failed to fetch DNS configuration: $it")
-                  }
+              lastLookup =
+                  fetchDNSConfig()
+                      .fold(
+                          onSuccess = { DnsLookup(nodeID, it) },
+                          onFailure = {
+                            fetchFailed = true
+                            TSLog.w(TAG, "Failed to fetch DNS configuration: $it")
+                            lastLookup?.copy(current = false)
+                          },
+                      )
+              emit(lastLookup)
             }
           }
           .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -91,10 +123,9 @@ class DNSSettingsViewModel(
     retries.value++
   }
 
-  private suspend fun fetchDNSConfig(): Result<Tailcfg.DNSConfig> =
-      suspendCancellableCoroutine { cont ->
-        dataSource.dnsConfig(viewModelScope) { cont.resume(it) }
-      }
+  private suspend fun fetchDNSConfig(): Result<Tailcfg.DNSConfig> = awaitSingleCallback {
+    dataSource.dnsConfig(viewModelScope, it)
+  }
 
   private val privateDns = com.tailscale.ipn.NetworkChangeCallback.namedPrivateDns
 
@@ -102,20 +133,17 @@ class DNSSettingsViewModel(
       combine(
               combine(dataSource.prefs, privateDns) { prefs, named -> prefs to named },
               dnsConfig,
-              dataSource.dnsSettingsPolicy,
+              combine(dataSource.dnsSettingsPolicy, MDMSettings.isMDMConfiguredFlow) {
+                  policy,
+                  managed ->
+                policy.value.hiddenFromUser to managed
+              },
               combine(dataSource.state, dataSource.vpnActive) { state, active ->
                 state == Ipn.State.Running && active
               },
               dataSource.dnsWarning,
-          ) { source, config, policy, connected, warning ->
-            displayState(
-                source.first,
-                config,
-                policy.value.hiddenFromUser,
-                connected,
-                warning,
-                source.second,
-            )
+          ) { (prefs, named), config, (hidden, managed), connected, warning ->
+            displayState(prefs, config, hidden, connected, warning, named, managed)
           }
           .stateIn(
               viewModelScope,
@@ -132,37 +160,41 @@ class DNSSettingsViewModel(
 
   private fun displayState(
       prefs: Ipn.Prefs?,
-      config: Tailcfg.DNSConfig?,
+      lookup: DnsLookup?,
       hidden: Boolean,
       connected: Boolean,
       warning: Boolean,
       named: Boolean = privateDns.value,
+      managed: Boolean = MDMSettings.isMDMConfigured,
   ) =
       DNSSettingsUiState(
           enablementState =
               when {
                 !connected -> DNSEnablementState.NOT_RUNNING
-                named &&
-                    prefs != null &&
-                    prefs.activeExitNodeID == null &&
-                    !com.tailscale.ipn.mdm.MDMSettings.isMDMConfigured -> DNSEnablementState.PRIVATE
+                named && prefs != null && prefs.activeExitNodeID == null && !managed ->
+                    DNSEnablementState.PRIVATE
                 prefs?.CorpDNS == false -> DNSEnablementState.DISABLED
                 warning -> DNSEnablementState.DEGRADED
-                prefs == null || config == null -> DNSEnablementState.UNKNOWN
+                prefs == null || lookup?.current != true -> DNSEnablementState.UNKNOWN
                 else -> DNSEnablementState.ENABLED
               },
-          dnsConfig = config.takeIf { connected },
+          dnsConfig = lookup?.config?.takeIf { connected },
           useCorpDNS = prefs?.CorpDNS == true,
           mdmHiddenFromUser = hidden,
+          showNextDns = !hidden && !managed,
+          privateDns = named,
+          exitNode = prefs?.activeExitNodeID != null,
       )
 
   suspend fun setCorpDNS(enabled: Boolean): Result<Ipn.Prefs> {
     if (dataSource.prefs.value == null || dataSource.dnsSettingsPolicy.value.value.hiddenFromUser)
         return Result.failure(IllegalStateException("DNS settings unavailable"))
     val prefsOut = Ipn.MaskedPrefs().apply { CorpDNS = enabled }
-    return com.tailscale.ipn.awaitSingleCallback {
-      dataSource.editPrefs(viewModelScope, prefsOut, it)
-    }
+    return awaitSingleCallback<Ipn.Prefs> { dataSource.editPrefs(viewModelScope, prefsOut, it) }
+        .mapCatching {
+          check(it.CorpDNS == enabled) { "DNS setting was not applied" }
+          it
+        }
   }
 }
 

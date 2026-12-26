@@ -14,22 +14,13 @@ import com.tailscale.ipn.ui.util.ComposableStringFormatter
 import com.tailscale.ipn.ui.util.DisplayAddress
 import com.tailscale.ipn.ui.util.TimeUtil
 import com.tailscale.ipn.ui.util.flag
+import com.tailscale.ipn.ui.util.hasBothDefaultRoutes
 import com.tailscale.ipn.ui.viewModel.PeerSettingInfo
 import java.util.Date
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
 class Tailcfg {
-  @Serializable
-  data class ClientVersion(
-      var RunningLatest: Boolean? = null,
-      var LatestVersion: String? = null,
-      var UrgentSecurityUpdate: Boolean? = null,
-      var Notify: Boolean? = null,
-      var NotifyURL: String? = null,
-      var NotifyText: String? = null,
-  )
-
   @Serializable
   data class UserProfile(
       val ID: Long = 0,
@@ -44,25 +35,9 @@ class Tailcfg {
 
   @Serializable
   data class Hostinfo(
-      var IPNVersion: String? = null,
-      var FrontendLogID: String? = null,
-      var BackendLogID: String? = null,
       var OS: String? = null,
-      var OSVersion: String? = null,
-      var Env: String? = null,
-      var Distro: String? = null,
-      var DistroVersion: String? = null,
-      var DistroCodeName: String? = null,
-      var Desktop: Boolean? = null,
-      var Package: String? = null,
-      var DeviceModel: String? = null,
       var ShareeNode: Boolean? = null,
       var Hostname: String? = null,
-      var ShieldsUp: Boolean? = null,
-      var NoLogsNoSupport: Boolean? = null,
-      var Machine: String? = null,
-      var RoutableIPs: List<Prefix>? = null,
-      var Services: List<Service>? = null,
       var Location: Location? = null,
   )
 
@@ -91,7 +66,6 @@ class Tailcfg {
           Capabilities?.contains("https://tailscale.com/cap/is-admin") == true ||
               CapMap?.contains("https://tailscale.com/cap/is-admin") == true
 
-    // Derives the url to directly administer a node
     val nodeAdminUrl: String
       get() = primaryIPv4Address?.let { "${Links.ADMIN_URL}/machines/${it}" } ?: Links.ADMIN_URL
 
@@ -105,8 +79,7 @@ class Tailcfg {
       get() = displayAddresses.firstOrNull { it.type == DisplayAddress.addrType.MagicDNS }?.address
 
     // isExitNode reproduces the Go logic in local.go peerStatusFromNode
-    val isExitNode: Boolean =
-        (AllowedIPs?.contains("0.0.0.0/0") ?: false) && (AllowedIPs?.contains("::/0") ?: false)
+    val isExitNode: Boolean = AllowedIPs.hasBothDefaultRoutes()
 
     // mullvad nodes are exit nodes with a mullvad.ts.net domain *or* Location Info.
     // These checks are intentionally redundant to avoid false negatives.
@@ -121,19 +94,18 @@ class Tailcfg {
 
     val exitNodeName: String
       get() {
-        if (
-            isMullvadNode &&
-                Hostinfo.Location?.Country != null &&
-                Hostinfo.Location?.City != null &&
-                Hostinfo.Location?.CountryCode != null
-        ) {
-          return "${Hostinfo.Location!!.CountryCode!!.flag()} ${Hostinfo.Location!!.Country!!}: ${Hostinfo.Location!!.City!!}"
-        }
-        return displayName
+        val location = Hostinfo.Location ?: return displayName
+        val country = location.Country ?: return displayName
+        val city = location.City ?: return displayName
+        val code = location.CountryCode ?: return displayName
+        return "${code.flag()} $country: $city"
       }
 
+    private val keyExpiryTimestamp: String?
+      get() = KeyExpiry?.takeUnless { it.isEmpty() || it == GoZeroTimeString }
+
     val keyDoesNotExpire: Boolean
-      get() = KeyExpiry == "0001-01-01T00:00:00Z" || KeyExpiry == null || KeyExpiry == ""
+      get() = keyExpiryTimestamp == null
 
     fun isSelfNode(netmap: Netmap.NetworkMap): Boolean = StableID == netmap.SelfNode.StableID
 
@@ -161,8 +133,8 @@ class Tailcfg {
           )
         }
         val settingValue =
-            if (keyDoesNotExpire) ComposableStringFormatter(R.string.deviceKeyNeverExpires)
-            else TimeUtil.keyExpiryFromGoTime(KeyExpiry)
+            keyExpiryTimestamp?.let(TimeUtil::keyExpiryFromGoTime)
+                ?: ComposableStringFormatter(R.string.deviceKeyNeverExpires)
 
         result.add(PeerSettingInfo(R.string.key_expiry, settingValue))
 
@@ -171,29 +143,16 @@ class Tailcfg {
 
     @Composable
     fun expiryLabel(): String {
-      KeyExpiry?.let {
-        if (it == GoZeroTimeString || it == "") {
-          return stringResource(R.string.deviceKeyNeverExpires)
-        }
-
-        val expDate = TimeUtil.dateFromGoString(it)
-        val template =
-            if (expDate > Date()) R.string.deviceKeyExpires else R.string.deviceKeyExpired
-        return stringResource(template, TimeUtil.keyExpiryFromGoTime(it).getString())
-      } ?: return stringResource(R.string.deviceKeyNeverExpires)
+      val expiry = keyExpiryTimestamp ?: return stringResource(R.string.deviceKeyNeverExpires)
+      val template =
+          if (TimeUtil.dateFromGoString(expiry) > Date()) R.string.deviceKeyExpires
+          else R.string.deviceKeyExpired
+      return stringResource(template, TimeUtil.keyExpiryFromGoTime(expiry).getString())
     }
   }
 
   @Serializable
-  data class Service(
-      var Proto: String,
-      var Port: Int,
-      var Description: String? = null,
-  )
-
-  @Serializable
   data class NetworkProfile(
-      var MagicDNSName: String? = null,
       var DomainName: String? = null,
       var DisplayName: String? = null,
   ) {
@@ -207,7 +166,6 @@ class Tailcfg {
       var Country: String? = null,
       var CountryCode: String? = null,
       var City: String? = null,
-      var CityCode: String? = null,
       var Priority: Int? = null,
   )
 
@@ -215,8 +173,6 @@ class Tailcfg {
   data class DNSConfig(
       var Resolvers: List<DnsType.Resolver>? = null,
       var Routes: Map<String, List<DnsType.Resolver>?>? = null,
-      var FallbackResolvers: List<DnsType.Resolver>? = null,
       var Domains: List<String>? = null,
-      var Nameservers: List<Addr>? = null,
   )
 }

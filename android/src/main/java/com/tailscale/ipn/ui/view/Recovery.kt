@@ -18,9 +18,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailscale.ipn.R
+import com.tailscale.ipn.ui.model.CONTROL_HOST
 import com.tailscale.ipn.ui.model.Ipn
+import com.tailscale.ipn.ui.model.LOGIN_HOST
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.viewModel.*
+import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import kotlinx.coroutines.launch
 
 // The result is the point of the page, so it reads as a status and not as a footnote.
@@ -63,6 +66,7 @@ internal enum class RecoveryStep {
   NETWORK,
   DNS,
   EXIT,
+  WAIT_FOR_EXIT,
   LOGIN,
   CONNECT,
   WAIT,
@@ -74,8 +78,9 @@ internal fun recoveryStep(
     state: Ipn.State,
     active: Boolean,
     issue: LoginStatus?,
-    missingExit: Boolean,
     warnings: Boolean,
+    prefs: Ipn.Prefs? = null,
+    exitState: NodeState = NodeState.NONE,
 ): RecoveryStep =
     when {
       state == Ipn.State.NeedsMachineAuth -> RecoveryStep.APPROVE
@@ -86,7 +91,11 @@ internal fun recoveryStep(
       // Another VPN keeps the tunnel down until the user connects.
       state == Ipn.State.Running && !active -> RecoveryStep.CONNECT
       state != Ipn.State.Running -> RecoveryStep.WAIT
-      missingExit -> RecoveryStep.EXIT
+      // Preferences can arrive before the first map or a refreshed exit status.
+      prefs?.waitingForExitNode == true -> RecoveryStep.WAIT_FOR_EXIT
+      prefs?.activeExitNodeID != null &&
+          (exitState == NodeState.OFFLINE_ENABLED || exitState == NodeState.OFFLINE_MDM) ->
+          RecoveryStep.EXIT
       warnings -> RecoveryStep.REVIEW
       else -> RecoveryStep.CLEAR
     }
@@ -102,17 +111,12 @@ internal fun ConnectionCheck(
   val scope = rememberCoroutineScope()
   val state by Notifier.state.collectAsStateWithLifecycle()
   val vpn by vm.isVpnActive.collectAsStateWithLifecycle()
-  val map by Notifier.netmap.collectAsStateWithLifecycle()
+  val exitState by vm.nodeState.collectAsStateWithLifecycle()
   val prefs by Notifier.prefs.collectAsStateWithLifecycle()
-  val id = prefs?.activeExitNodeID
-  val missing =
-      id != null &&
-          map != null &&
-          map?.Peers.orEmpty().none { it.StableID == id && it.isExitNode && it.Online != false }
   var issue by remember(prefs?.ControlURL, state) { mutableStateOf<LoginStatus?>(null) }
   var busy by remember { mutableStateOf(false) }
   var tested by remember(state, prefs?.ControlURL) { mutableStateOf(false) }
-  val step = recoveryStep(state, vpn, issue, missing, warnings)
+  val step = recoveryStep(state, vpn, issue, warnings, prefs, exitState)
   val failure = rememberLaunchFailure()
   Panel(Modifier.padding(horizontal = 16.dp)) {
     if (step == RecoveryStep.CONNECT) PauseNotice()
@@ -126,6 +130,7 @@ internal fun ConnectionCheck(
                   stringResource(R.string.login_dns_issue, CONTROL_HOST)
               else stringResource(R.string.login_dns_issue, LOGIN_HOST)
           RecoveryStep.EXIT -> stringResource(R.string.tools_exit_problem)
+          RecoveryStep.WAIT_FOR_EXIT -> stringResource(R.string.wm_exit_waiting)
           RecoveryStep.LOGIN -> stringResource(R.string.please_login)
           RecoveryStep.CONNECT -> stringResource(R.string.connect_to_vpn)
           RecoveryStep.WAIT -> stringResource(R.string.tools_wait)

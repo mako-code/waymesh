@@ -50,11 +50,17 @@ def pinned_engine():
     raise ValueError(f"Missing Go checksum for tailscale.com {version}")
 
 
-def verify_engine(data, path, version, digest):
+def verify_engine(data, path, version, digest, revision=None):
     # Go embeds tab-delimited dependency records. A local replace has no module digest.
     records = set(re.findall(rb"\ndep\ttailscale\.com\t([^\n]+)", data))
     if records != {f"{version}\t{digest}".encode()}:
         raise ValueError(f"{path} does not contain the pinned tailscale.com {version} and checksum")
+    if revision:
+        # mkversion stamps both repos. Only -g identifies the Android commit.
+        stamp = revision.encode()
+        long_version = re.escape(version[1:].encode()) + rb"-t[0-9a-f]{9}-g" + stamp[:9] + b"\0"
+        if not re.search(long_version, data) or b"\0" + stamp + b"\0" not in data:
+            raise ValueError(f"{path} was not built from clean revision {revision}")
 
 
 def verify(apk, revision=None, public=False):
@@ -96,11 +102,7 @@ def verify(apk, revision=None, public=False):
                 data = archive.read(path)
                 verify_library(data, abi, path)
                 if path == engine:
-                    verify_engine(data, path, version, digest)
-                    if revision:
-                        stamp = revision.encode()
-                        if stamp not in data or stamp + b"-dirty" in data:
-                            raise ValueError(f"{path} was not built from clean revision {revision}")
+                    verify_engine(data, path, version, digest, revision)
             print(f"{abi}: Tailscale {version} verified, {len(paths)} ELF libraries verified (16 KB)")
 
 

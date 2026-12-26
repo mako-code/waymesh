@@ -3,6 +3,7 @@
 
 package com.tailscale.ipn.places
 
+import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -12,12 +13,25 @@ class PlaceRulesTest {
   private val office = home.copy(id = "office", name = "Office", arrival = PlaceAction.CONNECT)
 
   @Test
+  fun placeActionsOnlyRunAtNewCrossings() {
+    val rules = listOf(home)
+    val ids = setOf(home.id)
+    assertEquals(PlaceAction.CONNECT, rules.crossing(ids, false)?.action)
+    assertEquals(PlaceAction.DISCONNECT, rules.crossing(ids, true)?.action)
+    val paused = listOf(home.copy(enabled = false))
+    for (entered in listOf(true, false)) {
+      assertNull(listOf(home.copy(inside = entered)).crossing(ids, entered))
+      assertNull(paused.crossing(ids, entered))
+    }
+  }
+
+  @Test
   fun duplicateFirstIdDoesNotHideAnotherTransition() {
     val rules = listOf(home.copy(inside = true), office)
     val ids = setOf(home.id, office.id)
     val result = rules.crossing(ids, true)!!
     assertEquals(PlaceAction.CONNECT, result.action)
-    assertTrue(result.rules.all { it.inside == true })
+    assertEquals(rules.map { it.copy(inside = true) }, result.rules)
     assertNull(result.rules.crossing(ids, true))
   }
 
@@ -27,7 +41,7 @@ class PlaceRulesTest {
     for (batch in listOf(rules, rules.reversed())) {
       val result = batch.crossing(setOf(home.id, office.id), true)!!
       assertEquals(PlaceAction.CONNECT, result.action)
-      assertTrue(result.rules.all { it.inside == true })
+      assertEquals(batch.map { it.copy(inside = true) }, result.rules)
     }
   }
 
@@ -43,6 +57,7 @@ class PlaceRulesTest {
     val rules = listOf(home.copy(arrival = PlaceAction.KEEP, inside = false))
     val arrival = rules.crossing(setOf(home.id), true)!!
     assertEquals(PlaceAction.KEEP, arrival.action)
+    assertEquals(rules.single().copy(inside = true), arrival.rules.single())
     assertEquals(PlaceAction.CONNECT, arrival.rules.crossing(setOf(home.id), false)?.action)
   }
 
@@ -56,11 +71,23 @@ class PlaceRulesTest {
   }
 
   @Test
-  fun duplicateAndOverLimitCallbacksAreRejected() {
+  fun duplicateIdOrNameIsRejectedEvenWhenAreasAreSeparate() {
+    val candidate = office.copy(lat = 0.01)
+    val rules = listOf(home)
     assertTrue(emptyList<Place>().canEnable(home))
-    assertFalse(listOf(home).canEnable(home))
-    assertFalse(listOf(home).canEnable(home.copy(id = "new", name = "HOME")))
-    assertFalse(List(MAX_PLACES) { office.copy(id = it.toString()) }.canEnable(home))
+    assertTrue(rules.canEnable(candidate))
+    assertFalse(rules.canEnable(candidate.copy(id = home.id)))
+    assertFalse(rules.canEnable(candidate.copy(name = "HOME")))
+  }
+
+  @Test
+  fun newPlaceIsRejectedOnlyAtTheLimit() {
+    val rules =
+        List(MAX_PLACES) { i ->
+          office.copy(id = "office$i", name = "Office $i", lat = (i + 1) * 0.01)
+        }
+    assertTrue(rules.dropLast(1).canEnable(home))
+    assertFalse(rules.canEnable(home))
   }
 
   @Test
@@ -91,7 +118,9 @@ class PlaceRulesTest {
 
   @Test
   fun unreadableRulesAreNotMistakenForAnEmptyList() {
-    assertNull(decodePlaces("""[{"id":"home","arrival":"SNOOZE"}]"""))
+    val stored = Json.encodeToString(listOf(home))
+    assertEquals(listOf(home), decodePlaces(stored))
+    assertNull(decodePlaces(stored.replace("DISCONNECT", "SNOOZE")))
     assertNull(decodePlaces("not json"))
   }
 }

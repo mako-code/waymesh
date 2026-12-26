@@ -12,7 +12,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.LocationManager
-import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -25,9 +24,13 @@ import com.google.android.gms.location.Geofence
 import com.google.android.gms.location.GeofencingEvent
 import com.google.android.gms.location.GeofencingRequest
 import com.google.android.gms.location.LocationServices
+import com.tailscale.ipn.Event
+import com.tailscale.ipn.Everyday
 import com.tailscale.ipn.IPNService
 import com.tailscale.ipn.UninitializedApp
 import com.tailscale.ipn.isAnotherVpnActive
+import com.tailscale.ipn.toolsPrefs
+import com.tailscale.ipn.update.UpdateReconnect
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.pow
@@ -56,13 +59,6 @@ internal data class Place(
     val enabled: Boolean = true,
     val inside: Boolean? = null,
 ) {
-  fun actionFor(entered: Boolean): PlaceAction =
-      when {
-        !enabled || inside == entered -> PlaceAction.KEEP
-        entered -> arrival
-        else -> departure
-      }
-
   fun overlaps(other: Place) =
       metresBetween(lat, lon, other.lat, other.lon) <= radius + other.radius
 }
@@ -99,7 +95,7 @@ internal fun List<Place>.crossing(ids: Set<String>, entered: Boolean): Crossing?
   val updated = map { rule ->
     if (!rule.enabled || rule.id !in ids || rule.inside == entered) return@map rule
     changed = true
-    val next = rule.actionFor(entered)
+    val next = if (entered) rule.arrival else rule.departure
     if (action == PlaceAction.KEEP || next == PlaceAction.CONNECT) action = next
     rule.copy(inside = entered)
   }
@@ -118,11 +114,12 @@ internal fun Context.hasPreciseLocation() =
     checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
         PackageManager.PERMISSION_GRANTED
 
-internal fun Context.hasPlacePermissions() =
-    hasPreciseLocation() &&
-        (Build.VERSION.SDK_INT < 29 ||
-            checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
-                PackageManager.PERMISSION_GRANTED)
+internal fun Context.hasBackgroundLocation() =
+    Build.VERSION.SDK_INT < 29 ||
+        checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+internal fun Context.hasPlacePermissions() = hasPreciseLocation() && hasBackgroundLocation()
 
 // Only the centre, rule and most recent side of the boundary are retained.
 // No samples, location history, analytics or periodic background jobs.
@@ -309,38 +306,42 @@ internal class Places(private val context: Context) {
     // start the Go engine, register network monitors or start a service.
     val shouldConnect = action == PlaceAction.CONNECT
     if (app.hasActiveVpn() == shouldConnect) return
-    if (com.tailscale.ipn.Everyday.paused() || (shouldConnect && com.tailscale.ipn.Everyday.held()))
-        return
+    if (Everyday.paused() || (shouldConnect && Everyday.held())) return
     // prepare() would disconnect the other VPN. Only the user may do that.
     if (shouldConnect && context.isAnotherVpnActive()) return
-    if (!app.isAbleToStartVPN() || (shouldConnect && VpnService.prepare(context) != null)) {
-      com.tailscale.ipn.Everyday.blocked()
+    if (!app.isAbleToStartVPN()) {
+      Everyday.blocked()
       return
     }
-    com.tailscale.ipn.Everyday.log(
-        if (shouldConnect) com.tailscale.ipn.Event.PLACE_CONNECT
-        else com.tailscale.ipn.Event.PLACE_STOP,
-    )
-    if (shouldConnect) app.startAutomaticVPN()
-    else if (Build.VERSION.SDK_INT >= 29) {
-      try {
-        context.startService(
-            Intent(context, IPNService::class.java).setAction(IPNService.ACTION_STOP_AT_PLACE),
-        )
-      } catch (_: IllegalStateException) {
-        markFailure()
-      } catch (_: SecurityException) {
-        markFailure()
-      }
+    val dispatched =
+        when {
+          shouldConnect -> app.startAutomaticVPN()
+          Build.VERSION.SDK_INT < 29 -> false
+          else ->
+              try {
+                context.startService(
+                    Intent(context, IPNService::class.java)
+                        .setAction(IPNService.ACTION_STOP_AT_PLACE),
+                ) != null
+              } catch (_: IllegalStateException) {
+                false
+              } catch (_: SecurityException) {
+                false
+              }
+        }
+    if (dispatched) Everyday.log(if (shouldConnect) Event.PLACE_CONNECT else Event.PLACE_STOP)
+    else {
+      if (!shouldConnect) markFailure()
+      Everyday.blocked()
     }
   }
 
   companion object {
     const val EVENT = "app.waymesh.android.PLACE_EVENT"
 
-    // Play services drops fences on force stop, on a data clear and while location
-    // is off (GEOFENCE_NOT_AVAILABLE). None of these reach a manifest receiver, so
-    // re-register when the process starts and when location returns while it runs.
+    // Play services can drop fences after a force stop or when location is off
+    // (GEOFENCE_NOT_AVAILABLE). Restore them when the backend starts and retry
+    // failed registrations when location returns.
     // Rule edits happen on the main thread.
     fun monitor(context: Context) {
       val app = context.applicationContext
@@ -373,8 +374,18 @@ class PlaceReceiver : BroadcastReceiver() {
     val app = UninitializedApp.get()
     when (intent.action) {
       // A reboot ends the session that an update would restore. Always-on may already be back.
-      Intent.ACTION_BOOT_COMPLETED -> if (!app.hasActiveVpn()) app.tunnelWasActive = false
-      Intent.ACTION_MY_PACKAGE_REPLACED -> com.tailscale.ipn.Everyday.reconnectAfterUpdate(app)
+      Intent.ACTION_BOOT_COMPLETED -> {
+        if (!app.hasActiveVpn()) app.tunnelWasActive = false
+        UpdateReconnect.clear(app.toolsPrefs())
+      }
+      Intent.ACTION_MY_PACKAGE_REPLACED ->
+          UpdateReconnect.afterReplacement(
+              app.toolsPrefs(),
+              app.hasActiveVpn(),
+              app.tunnelWasActive,
+          ) {
+            Everyday.reconnectAfterUpdate(app, wasActive = true)
+          }
     }
     when (intent.action) {
       Intent.ACTION_BOOT_COMPLETED,

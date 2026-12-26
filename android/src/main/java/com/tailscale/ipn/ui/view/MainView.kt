@@ -8,7 +8,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +49,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -57,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,8 +82,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.withResumed
 import com.tailscale.ipn.App
+import com.tailscale.ipn.Everyday
+import com.tailscale.ipn.EverydayTools
 import com.tailscale.ipn.R
+import com.tailscale.ipn.allowAutomaticStart
 import com.tailscale.ipn.isAnotherVpnActive
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.mdm.ShowHide
@@ -94,6 +99,7 @@ import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.Permissions
 import com.tailscale.ipn.ui.model.Tailcfg
+import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.theme.customErrorContainer
 import com.tailscale.ipn.ui.theme.disabled
 import com.tailscale.ipn.ui.theme.errorButton
@@ -115,14 +121,14 @@ import com.tailscale.ipn.ui.util.PeerSet
 import com.tailscale.ipn.ui.util.PeerSet.Companion.FAVORITES_ID
 import com.tailscale.ipn.ui.util.copyText
 import com.tailscale.ipn.ui.util.itemsWithDividers
-import com.tailscale.ipn.ui.util.set
+import com.tailscale.ipn.ui.viewModel.ExitStatus
 import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import com.tailscale.ipn.ui.viewModel.LoginStatus
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 import com.tailscale.ipn.ui.viewModel.isConnecting
-import com.tailscale.ipn.util.FeatureFlags
+import com.tailscale.ipn.ui.viewModel.peerForAction
+import kotlinx.coroutines.flow.Flow
 
-// Navigation actions for the MainView
 data class MainViewNavigation(
     val onControls: () -> Unit = {},
     val onSetup: (() -> Unit)? = null,
@@ -141,6 +147,7 @@ fun MainView(
     navigation: MainViewNavigation,
     viewModel: MainViewModel,
 ) {
+  val television = isAndroidTV()
   val currentPingDevice by viewModel.pingViewModel.peer.collectAsStateWithLifecycle()
   val healthIcon by viewModel.healthIcon.collectAsStateWithLifecycle()
   val context = LocalContext.current
@@ -162,8 +169,8 @@ fun MainView(
         val isToggleInProgress by viewModel.isToggleInProgress.collectAsStateWithLifecycle()
         val showKeyExpiry by viewModel.showExpiry.collectAsStateWithLifecycle()
 
-        val hideHeader = (isAndroidTV() && state == Ipn.State.NeedsLogin)
-        if (!isAndroidTV()) {
+        val hideHeader = state == Ipn.State.NeedsLogin
+        if (!television) {
           WaymeshHeader(user, navigation, healthIcon)
         } else
             ListItem(
@@ -171,11 +178,9 @@ fun MainView(
                 leadingContent = {
                   if (!hideHeader) {
                     val isOn by viewModel.vpnToggleState.collectAsStateWithLifecycle()
-                    TintedSwitch(
+                    Switch(
                         checked = isOn,
-                        enabled =
-                            !disableToggle.value &&
-                                !isToggleInProgress, // Disable switch if toggle is in progress
+                        enabled = !disableToggle.value && !isToggleInProgress,
                         onCheckedChange = { desiredState -> viewModel.toggleVpn(desiredState) },
                     )
                   }
@@ -186,7 +191,6 @@ fun MainView(
                         text = domain,
                         style = MaterialTheme.typography.titleMedium.short,
                         minFontSize = MaterialTheme.typography.minTextSize,
-                        overflow = TextOverflow.Ellipsis,
                     )
                   }
                 },
@@ -219,9 +223,8 @@ fun MainView(
                         Avatar(
                             profile = user,
                             size = 36,
-                            isTv = isAndroidTV(),
-                            { navigation.onNavigateToSettings() },
-                            isFocusable = true,
+                            isTv = television,
+                            action = navigation.onNavigateToSettings,
                         )
                       }
                     }
@@ -230,24 +233,16 @@ fun MainView(
             )
         when (state) {
           Ipn.State.Running -> {
-            // Request once on entry, never from a recomposition or after a denial.
-            LaunchedEffect(state) {
-              if (!viewModel.isVpnActive.value && viewModel.isVpnPrepared.value) {
-                if (!context.isAnotherVpnActive()) viewModel.maybeRequestVpnPermission()
-                // Sign-in is done but no tunnel start will replace its foreground service.
-                else App.get().awaitingBrowser.value = false
-              }
-            }
-            LaunchVpnPermissionIfNeeded(viewModel)
+            val lifecycle = LocalLifecycleOwner.current.lifecycle
+            LaunchedEffect(lifecycle, viewModel) { lifecycle.attachRunningVpn(viewModel) }
             // Phone notification consent is requested in context via Live connection status.
-            if (isAndroidTV() || android.os.Build.VERSION.SDK_INT < 30)
-                PromptForMissingPermissions(viewModel)
+            if (television) PromptForMissingPermissions(viewModel)
 
             if (showKeyExpiry) {
               val netmap by viewModel.netmap.collectAsStateWithLifecycle()
-              netmap?.let { ExpiryNotification(netmap = it, action = { viewModel.login() }) }
+              netmap?.let { ExpiryNotification(netmap = it, action = viewModel::startBrowserLogin) }
             }
-            if (isAndroidTV() && showExitNodePicker.value == ShowHide.Show) {
+            if (television && showExitNodePicker.value == ShowHide.Show) {
               ExitNodeStatus(
                   navAction = navigation.onNavigateToExitNodes,
                   viewModel = viewModel,
@@ -257,7 +252,7 @@ fun MainView(
             if (pending.isNotEmpty()) {
               TaildropBannerView(viewModel = viewModel.pendingTaildrop)
             }
-            if (!isAndroidTV())
+            if (!television)
                 WaymeshHome(
                     viewModel,
                     navigation,
@@ -290,19 +285,33 @@ fun MainView(
           else -> {
             val isPrepared by viewModel.isVpnPrepared.collectAsStateWithLifecycle()
             val self by viewModel.selfNode.collectAsStateWithLifecycle()
+            val current = viewModel.currentProfile.collectAsStateWithLifecycle().value
+            if (current == null || current.state != state) {
+              Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                WaymeshProgress(Modifier.size(58.dp))
+              }
+              return@Column
+            }
             ConnectView(
                 state,
                 isPrepared,
                 // If Tailscale is stopping, don't automatically restart; wait for user to take
                 // action (eg, if the user connected to another VPN).
-                isAndroidTV() && state != Ipn.State.Stopping,
-                user,
-                { viewModel.toggleVpn(desiredState = true) },
-                { if (isAndroidTV()) viewModel.login() else viewModel.startBrowserLogin() },
+                television && state != Ipn.State.Stopping,
+                current.user,
+                current.needsLogin,
+                { if (viewModel.isCurrent(current)) viewModel.toggleVpn(desiredState = true) },
+                { if (viewModel.isCurrent(current)) viewModel.startBrowserLogin() },
                 loginAtUrl,
                 self,
                 {
-                  if (!context.isAnotherVpnActive())
+                  if (
+                      current.matches(
+                          viewModel.ipnState.value,
+                          viewModel.selfNode.value,
+                          viewModel.prefs.value?.ControlURL,
+                      ) && !context.isAnotherVpnActive()
+                  )
                       viewModel.showVPNPermissionLauncherIfUnauthorized()
                 },
                 loginStatus = viewModel.browserLogin.state.collectAsStateWithLifecycle().value,
@@ -313,7 +322,7 @@ fun MainView(
       }
       currentPingDevice?.let { _ ->
         ModalBottomSheet(
-            onDismissRequest = { viewModel.onPingDismissal() },
+            onDismissRequest = { viewModel.pingViewModel.handleDismissal() },
             sheetState =
                 rememberModalBottomSheetState(
                     skipPartiallyExpanded = true,
@@ -360,32 +369,69 @@ private fun TaildropDirectoryPickerPromptPreview() {
   TaildropDirectoryPickerPrompt()
 }
 
-@Composable
-private fun LaunchVpnPermissionIfNeeded(viewModel: MainViewModel) {
-  val lifecycleOwner = LocalLifecycleOwner.current
-  val shouldRequest by viewModel.requestVpnPermission.collectAsStateWithLifecycle()
-  LaunchedEffect(shouldRequest) {
-    if (!shouldRequest) return@LaunchedEffect
-    // Defer showing permission launcher until activity is resumed to avoid silent RESULT_CANCELED
-    lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-      viewModel.showVPNPermissionLauncherIfUnauthorized()
+// Check once on resume. A stop can detach the tunnel before the engine leaves Running.
+// Return false when setup should offer an explicit Connect instead.
+internal suspend fun Lifecycle.attachRunningVpn(
+    viewModel: MainViewModel,
+    app: App = App.get(),
+    tools: EverydayTools = Everyday,
+): Boolean = withResumed {
+  if (viewModel.ipnState.value != Ipn.State.Running) return@withResumed false
+  if (
+      viewModel.isVpnActive.value || viewModel.isToggleInProgress.value || app.tunnelRequested.value
+  )
+      return@withResumed true
+  if (
+      viewModel.isVpnPrepared.value &&
+          allowAutomaticStart(tools.held(), tools.deadline(), 0) &&
+          !app.isAnotherVpnActive()
+  ) {
+    // The service rechecks the hold and pause on delivery.
+    if (app.startAutomaticVPN()) return@withResumed true
+    app.notifyVpnFailure(R.string.title_connection_failed)
+  }
+  // Sign-in is done but no tunnel start will replace its foreground service.
+  app.awaitingBrowser.value = false
+  false
+}
+
+internal fun showExitNodeAction(state: NodeState?, forcedExitNodeId: String?): Boolean =
+    when (state) {
+      null,
+      NodeState.NONE,
+      NodeState.OFFLINE_DISABLED,
+      NodeState.OFFLINE_MDM -> false
+      // Stopping this device from advertising is independent of the forced remote exit.
+      NodeState.RUNNING_AS_EXIT_NODE -> true
+      else -> forcedExitNodeId == null
+    }
+
+// An account switch can finish while TV Home is stopped. Drop the label and action together.
+internal suspend fun Lifecycle.observeTvExit(
+    updates: Flow<ExitStatus?>,
+    show: (ExitStatus?) -> Unit,
+) {
+  repeatOnLifecycle(Lifecycle.State.STARTED) {
+    try {
+      updates.collect { show(it) }
+    } finally {
+      show(null)
     }
   }
 }
 
 @Composable
 private fun ExitNodeStatus(navAction: () -> Unit, viewModel: MainViewModel) {
-  val nodeState by viewModel.nodeState.collectAsStateWithLifecycle()
-  val maybePrefs by viewModel.prefs.collectAsStateWithLifecycle()
-  val netmap by viewModel.netmap.collectAsStateWithLifecycle()
+  if (viewModel.prefs.collectAsStateWithLifecycle().value == null) return
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  val exit by
+      produceState<ExitStatus?>(null, lifecycle, viewModel) {
+        lifecycle.observeTvExit(viewModel.exitStatusUpdates) { value = it }
+      }
+  val status = exit
+  val nodeState = status?.state
+  val forcedExitNodeId by MDMSettings.exitNodeID.flow.collectAsStateWithLifecycle()
   val managedByOrganization by viewModel.managedByOrganization.collectAsStateWithLifecycle()
-  // There's nothing to render if we haven't loaded the prefs yet
-  val prefs = maybePrefs ?: return
-  // The activeExitNode is the source of truth.  The selectedExitNode is only relevant if we
-  // don't have an active node.
-  val chosenExitNodeId = prefs.activeExitNodeID ?: prefs.selectedExitNodeID
-  val exitNodePeer = chosenExitNodeId?.let { id -> netmap?.Peers?.find { it.StableID == id } }
-  val name = exitNodePeer?.exitNodeName
 
   Box(
       modifier =
@@ -450,11 +496,12 @@ private fun ExitNodeStatus(navAction: () -> Unit, viewModel: MainViewModel) {
               Text(
                   text =
                       when (nodeState) {
+                        null -> stringResource(R.string.choose_exit_node)
                         NodeState.NONE -> stringResource(id = R.string.none)
                         NodeState.WAITING -> stringResource(R.string.wm_exit_waiting)
                         NodeState.RUNNING_AS_EXIT_NODE ->
                             stringResource(id = R.string.running_exit_node)
-                        else -> name ?: stringResource(R.string.wm_exit_unavailable)
+                        else -> status.displayName ?: stringResource(R.string.wm_exit_unavailable)
                       },
                   style = MaterialTheme.typography.bodyMedium,
                   maxLines = 1,
@@ -471,27 +518,20 @@ private fun ExitNodeStatus(navAction: () -> Unit, viewModel: MainViewModel) {
             }
           },
           trailingContent = {
-            if (nodeState != NodeState.NONE) {
+            if (showExitNodeAction(nodeState, forcedExitNodeId.value)) {
               Button(
                   colors =
                       when (nodeState) {
                         NodeState.OFFLINE_ENABLED -> MaterialTheme.colorScheme.errorButton
-                        NodeState.OFFLINE_DISABLED -> MaterialTheme.colorScheme.errorButton
-                        NodeState.OFFLINE_MDM -> MaterialTheme.colorScheme.errorButton
                         NodeState.RUNNING_AS_EXIT_NODE -> MaterialTheme.colorScheme.warningButton
                         NodeState.ACTIVE_NOT_RUNNING ->
                             MaterialTheme.colorScheme.exitNodeToggleButton
                         else -> MaterialTheme.colorScheme.secondaryButton
                       },
-                  onClick = {
-                    if (nodeState == NodeState.RUNNING_AS_EXIT_NODE)
-                        viewModel.setRunningExitNode(false)
-                    else viewModel.toggleExitNode()
-                  },
+                  onClick = { viewModel.toggleExitNode(status) },
               ) {
                 Text(
                     when (nodeState) {
-                      NodeState.OFFLINE_DISABLED -> stringResource(id = R.string.enable)
                       NodeState.ACTIVE_NOT_RUNNING -> stringResource(id = R.string.enable)
                       NodeState.RUNNING_AS_EXIT_NODE -> stringResource(id = R.string.stop)
                       else -> stringResource(id = R.string.disable)
@@ -567,6 +607,7 @@ fun ConnectView(
     isPrepared: Boolean,
     shouldStartAutomatically: Boolean,
     user: IpnLocal.LoginProfile?,
+    needsLogin: Boolean,
     connectAction: () -> Unit,
     loginAction: () -> Unit,
     loginAtUrlAction: (String) -> Unit,
@@ -575,14 +616,15 @@ fun ConnectView(
     loginStatus: LoginStatus = LoginStatus.Idle,
     onSetup: (() -> Unit)? = null,
 ) {
-  if (!isAndroidTV() && state == Ipn.State.NeedsMachineAuth) {
+  val television = isAndroidTV()
+  if (!television && state == Ipn.State.NeedsMachineAuth) {
     ApprovalLanding(selfNode, loginAtUrlAction)
     return
   }
-  if (!isAndroidTV()) {
+  if (!television) {
     ConnectionLanding(
         isPrepared,
-        state == Ipn.State.NeedsLogin || user == null || user.isEmpty(),
+        needsLogin,
         loginStatus,
         connectAction,
         loginAction,
@@ -596,88 +638,75 @@ fun ConnectView(
     }
   }
 
-  Row(
-      horizontalArrangement = Arrangement.Center,
+  Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
       modifier = Modifier.fillMaxWidth(),
   ) {
     Column(
+        modifier = Modifier.padding(8.dp).fillMaxWidth(0.7f).fillMaxHeight(),
+        verticalArrangement =
+            Arrangement.spacedBy(
+                8.dp,
+                alignment = Alignment.CenterVertically,
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.fillMaxWidth(),
     ) {
-      Column(
-          modifier = Modifier.padding(8.dp).fillMaxWidth(0.7f).fillMaxHeight(),
-          verticalArrangement =
-              Arrangement.spacedBy(
-                  8.dp,
-                  alignment = Alignment.CenterVertically,
-              ),
-          horizontalAlignment = Alignment.CenterHorizontally,
-      ) {
-        if (!isPrepared) {
-          WaymeshLogo(Modifier.size(50.dp))
-          Spacer(modifier = Modifier.size(1.dp))
+      if (!isPrepared) {
+        TvWelcome(R.string.give_permissions)
+        PrimaryActionButton(onClick = connectAction) {
           Text(
-              text = stringResource(id = R.string.welcome_to_tailscale),
-              style = MaterialTheme.typography.titleMedium,
-              textAlign = TextAlign.Center,
+              text = stringResource(id = R.string.connect),
+              fontSize = MaterialTheme.typography.titleMedium.fontSize,
           )
-          Text(
-              stringResource(R.string.give_permissions),
-              style = MaterialTheme.typography.titleSmall,
-              textAlign = TextAlign.Center,
-          )
-          Spacer(modifier = Modifier.size(1.dp))
-          PrimaryActionButton(onClick = connectAction) {
+        }
+      } else if (state == Ipn.State.NeedsMachineAuth) {
+        Icon(
+            modifier = Modifier.size(40.dp),
+            imageVector = Icons.Outlined.Lock,
+            contentDescription = null,
+        )
+        Text(
+            text = stringResource(id = R.string.machine_auth_required),
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = stringResource(id = R.string.machine_auth_explainer),
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.size(1.dp))
+
+        val prefs by Notifier.prefs.collectAsStateWithLifecycle()
+        if (canOpenAdminConsole(prefs) && selfNode != null) {
+          PrimaryActionButton(onClick = { loginAtUrlAction(selfNode.nodeAdminUrl) }) {
             Text(
-                text = stringResource(id = R.string.connect),
+                text = stringResource(id = R.string.open_admin_console),
                 fontSize = MaterialTheme.typography.titleMedium.fontSize,
             )
           }
-        } else if (state == Ipn.State.NeedsMachineAuth) {
-          Icon(
-              modifier = Modifier.size(40.dp),
-              imageVector = Icons.Outlined.Lock,
-              contentDescription = null,
-          )
-          Text(
-              text = stringResource(id = R.string.machine_auth_required),
-              style = MaterialTheme.typography.titleMedium,
-              textAlign = TextAlign.Center,
-          )
-          Text(
-              text = stringResource(id = R.string.machine_auth_explainer),
-              style = MaterialTheme.typography.bodyMedium,
-              textAlign = TextAlign.Center,
-          )
-          Spacer(modifier = Modifier.size(1.dp))
-
-          selfNode?.let {
-            PrimaryActionButton(onClick = { loginAtUrlAction(it.nodeAdminUrl) }) {
-              Text(
-                  text = stringResource(id = R.string.open_admin_console),
-                  fontSize = MaterialTheme.typography.titleMedium.fontSize,
-              )
-            }
-          }
-        } else if (state != Ipn.State.NeedsLogin && user != null && !user.isEmpty()) {
-          Icon(
-              painter = painterResource(id = R.drawable.power),
-              contentDescription = null,
-              modifier = Modifier.size(40.dp),
-              tint = MaterialTheme.colorScheme.disabled,
-          )
-          Text(
-              text = stringResource(id = R.string.not_connected),
-              fontSize = MaterialTheme.typography.titleMedium.fontSize,
-              fontWeight = FontWeight.SemiBold,
-              textAlign = TextAlign.Center,
-              fontFamily = MaterialTheme.typography.titleMedium.fontFamily,
-          )
+        }
+      } else if (!needsLogin) {
+        Icon(
+            painter = painterResource(id = R.drawable.power),
+            contentDescription = null,
+            modifier = Modifier.size(40.dp),
+            tint = MaterialTheme.colorScheme.disabled,
+        )
+        Text(
+            text = stringResource(id = R.string.not_connected),
+            fontSize = MaterialTheme.typography.titleMedium.fontSize,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            fontFamily = MaterialTheme.typography.titleMedium.fontFamily,
+        )
+        val name = user?.NetworkProfile?.tailnetNameForDisplay()
+        if (!name.isNullOrBlank()) {
           Text(
               buildAnnotatedString {
                 append(stringResource(id = R.string.connect_to_tailnet_prefix))
                 pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-                append(user.NetworkProfile?.tailnetNameForDisplay() ?: "")
+                append(name)
                 pop()
                 append(stringResource(id = R.string.connect_to_tailnet_suffix))
               },
@@ -685,58 +714,60 @@ fun ConnectView(
               fontWeight = FontWeight.Normal,
               textAlign = TextAlign.Center,
           )
-          Spacer(modifier = Modifier.size(1.dp))
-          PrimaryActionButton(onClick = connectAction) {
-            Text(
-                text = stringResource(id = R.string.connect),
-                fontSize = MaterialTheme.typography.titleMedium.fontSize,
-            )
-          }
-        } else {
-          WaymeshLogo(Modifier.size(50.dp))
-          Spacer(modifier = Modifier.size(1.dp))
+        }
+        Spacer(modifier = Modifier.size(1.dp))
+        PrimaryActionButton(onClick = connectAction) {
           Text(
-              text = stringResource(id = R.string.welcome_to_tailscale),
-              style = MaterialTheme.typography.titleMedium,
+              text = stringResource(id = R.string.connect),
+              fontSize = MaterialTheme.typography.titleMedium.fontSize,
+          )
+        }
+      } else {
+        TvWelcome(R.string.login_to_join_your_tailnet)
+        val message = loginMessage(loginStatus)
+        if (message != null) {
+          Text(
+              text = message,
+              modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+              color =
+                  if (loginStatus == LoginStatus.Delayed) MaterialTheme.colorScheme.onSurfaceVariant
+                  else MaterialTheme.colorScheme.error,
               textAlign = TextAlign.Center,
           )
-          Text(
-              stringResource(R.string.login_to_join_your_tailnet),
-              style = MaterialTheme.typography.titleSmall,
-              textAlign = TextAlign.Center,
-          )
-          Spacer(modifier = Modifier.size(1.dp))
-          val error =
-              when (loginStatus) {
-                LoginStatus.Failed,
-                LoginStatus.TimedOut,
-                is LoginStatus.Rejected -> loginMessage(loginStatus)
-                else -> null
+        }
+        val waiting = loginStatus == LoginStatus.Waiting
+        PrimaryActionButton(onClick = loginAction, enabled = !waiting) {
+          val label =
+              when {
+                waiting -> R.string.login_waiting
+                message != null -> R.string.try_again
+                else -> R.string.log_in
               }
-          if (error != null) {
-            Text(
-                text = error,
-                color = MaterialTheme.colorScheme.error,
-                textAlign = TextAlign.Center,
-            )
-          }
-          val waiting = loginStatus == LoginStatus.Waiting
-          PrimaryActionButton(onClick = loginAction, enabled = !waiting) {
-            val label =
-                when {
-                  waiting -> R.string.login_waiting
-                  error != null -> R.string.try_again
-                  else -> R.string.log_in
-                }
-            Text(
-                text = stringResource(label),
-                fontSize = MaterialTheme.typography.titleMedium.fontSize,
-            )
-          }
+          Text(
+              text = stringResource(label),
+              fontSize = MaterialTheme.typography.titleMedium.fontSize,
+          )
         }
       }
     }
   }
+}
+
+@Composable
+private fun TvWelcome(@StringRes subtitle: Int) {
+  WaymeshLogo(Modifier.size(50.dp))
+  Spacer(modifier = Modifier.size(1.dp))
+  Text(
+      text = stringResource(id = R.string.welcome_to_tailscale),
+      style = MaterialTheme.typography.titleMedium,
+      textAlign = TextAlign.Center,
+  )
+  Text(
+      stringResource(subtitle),
+      style = MaterialTheme.typography.titleSmall,
+      textAlign = TextAlign.Center,
+  )
+  Spacer(modifier = Modifier.size(1.dp))
 }
 
 @Preview(showBackground = true)
@@ -751,10 +782,8 @@ private fun ConnectViewPreview() {
       IpnLocal.LoginProfile(
           ID = "id",
           Name = "name",
-          Key = "key",
           UserProfile = Tailcfg.UserProfile(ID = -1),
           NetworkProfile = null,
-          LocalUserID = "id",
           ControlURL = null,
       )
 
@@ -781,6 +810,7 @@ private fun ConnectViewPreview() {
         isPrepared = isPrepared,
         shouldStartAutomatically = false,
         user = if (showUser) user else null,
+        needsLogin = state == Ipn.State.NeedsLogin || !showUser,
         connectAction = {},
         loginAction = {},
         loginAtUrlAction = {},
@@ -799,15 +829,17 @@ fun PeerList(
 ) {
   val searchTermStr by viewModel.searchTerm.collectAsStateWithLifecycle()
   val self by viewModel.selfNode.collectAsStateWithLifecycle()
+  val selfId = self?.StableID
   val peerList =
       if (searchTermStr.isBlank())
           viewModel.homeDevices
               .collectAsStateWithLifecycle()
               .value
-              .takeIf { it.selfId == self?.StableID }
+              .takeIf { it.selfId == selfId }
               ?.groups
               .orEmpty()
-      else viewModel.searchViewPeers.collectAsStateWithLifecycle().value
+      else
+          viewModel.searchViewPeers.collectAsStateWithLifecycle().value?.groupsFor(selfId).orEmpty()
   val expandedPeer by viewModel.expandedMenuPeer.collectAsStateWithLifecycle()
   val showNoResults = searchTermStr.isNotEmpty() && peerList.isEmpty()
 
@@ -815,23 +847,20 @@ fun PeerList(
   val enableSearch = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
   Column(modifier = Modifier.fillMaxSize()) {
-    if (enableSearch && FeatureFlags.isEnabled("enable_new_search")) Search(onSearchBarClick)
+    if (enableSearch) Search(onSearchBarClick)
 
-    // Peers display
     LazyColumn(
         modifier =
             Modifier.fillMaxWidth()
-                .weight(1f) // LazyColumn gets the remaining vertical space
+                .weight(1f)
                 .background(color = MaterialTheme.colorScheme.surface)
                 .windowInsetsPadding(WindowInsets.navigationBars),
     ) {
-      // Handle case when no results are found
       if (showNoResults) {
         item {
           Spacer(
               Modifier.height(16.dp)
                   .fillMaxSize()
-                  .focusable(false)
                   .background(color = MaterialTheme.colorScheme.surface),
           )
           Lists.LargeTitle(
@@ -843,7 +872,6 @@ fun PeerList(
         }
       }
 
-      // Iterate over peer sets to display them
       peerList.forEachIndexed { idx, peerSet ->
         if (idx != 0) {
           item(key = "user_divider_${peerSet.id}") { Lists.ItemDivider() }
@@ -853,8 +881,14 @@ fun PeerList(
           ListItem(
               modifier =
                   Modifier.combinedClickable(
-                      onClick = { onNavigateToPeerDetails(peer) },
-                      onLongClick = { viewModel.expandedMenuPeer.set(peer) },
+                      onClick = {
+                        viewModel.peerForAction(selfId, peer.StableID)?.let(onNavigateToPeerDetails)
+                      },
+                      onLongClick = {
+                        viewModel.peerForAction(selfId, peer.StableID)?.let {
+                          viewModel.showPeerDropdownMenu(it)
+                        }
+                      },
                   ),
               colors = MaterialTheme.colorScheme.listItem,
               headlineContent = {
@@ -867,7 +901,7 @@ fun PeerList(
                           Modifier.padding(top = 2.dp)
                               .size(10.dp)
                               .background(
-                                  color = peer.connectedColor(self?.StableID),
+                                  color = peer.connectedColor(selfId),
                                   shape = RoundedCornerShape(percent = 50),
                               ),
                   )
@@ -926,7 +960,7 @@ fun DeviceDropdownMenu(
             text = { Text(text = stringResource(R.string.ping)) },
             onClick = {
               viewModel.hidePeerDropdownMenu()
-              viewModel.startPing(peer)
+              viewModel.pingViewModel.startPing(peer)
             },
         )
       }
@@ -1063,11 +1097,9 @@ fun PromptForMissingPermissions(viewModel: MainViewModel) {
 
 @Composable
 fun Search(
-    onSearchBarClick: () -> Unit, // Callback for navigating to SearchView
-    backgroundColor: Color = MaterialTheme.colorScheme.background, // Default background color
+    onSearchBarClick: () -> Unit,
+    backgroundColor: Color = MaterialTheme.colorScheme.background,
 ) {
-  // Prevent multiple taps
-  var isNavigating by remember { mutableStateOf(false) }
   Box(
       modifier =
           Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(top = 8.dp),
@@ -1077,34 +1109,28 @@ fun Search(
             Modifier.fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, top = 16.dp)
                 .height(56.dp)
-                .clip(MaterialTheme.shapes.extraLarge) // Rounded corners for search bar
-                .background(backgroundColor) // Search bar background
-                .clickable(enabled = !isNavigating) { // Intercept taps
-                  isNavigating = true
-                  onSearchBarClick()
-                }
-                .padding(horizontal = 16.dp), // Internal padding
+                .clip(MaterialTheme.shapes.extraLarge)
+                .background(backgroundColor)
+                .clickable(onClick = onSearchBarClick)
+                .padding(horizontal = 16.dp),
     ) {
       Row(
-          verticalAlignment = Alignment.CenterVertically, // Ensure icon aligns with text
+          verticalAlignment = Alignment.CenterVertically,
           modifier = Modifier.fillMaxSize(),
       ) {
-        // Leading Icon
         Icon(
             imageVector = Icons.Outlined.Search,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 0.dp), // Optional start padding for alignment
         )
         Spacer(modifier = Modifier.width(4.dp))
-        // Placeholder Text
         Text(
             text = stringResource(R.string.search_ellipsis),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f), // Ensure text takes up remaining space
+            modifier = Modifier.weight(1f),
         )
       }
     }

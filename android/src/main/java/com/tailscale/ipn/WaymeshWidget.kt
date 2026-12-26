@@ -71,7 +71,7 @@ class WaymeshWidget : AppWidgetProvider() {
           context.getString(
               when {
                 locked -> R.string.tools_open
-                on -> R.string.tools_disconnect
+                on -> R.string.disconnect
                 else -> R.string.connect
               },
           ),

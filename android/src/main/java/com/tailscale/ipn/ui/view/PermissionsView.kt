@@ -18,7 +18,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.components.SettingsPage
 import com.tailscale.ipn.ui.model.Permissions
@@ -32,7 +31,7 @@ fun PermissionsView(
     backToSettings: () -> Unit,
     navToTaildropDirView: () -> Unit,
     navToNotificationsView: () -> Unit,
-    permissionsViewModel: PermissionsViewModel = viewModel(),
+    permissionsViewModel: PermissionsViewModel,
 ) {
   val permissions = Permissions.withGrantedStatus
   SettingsPage(R.string.permissions, backToSettings, isTv = AndroidTVUtil.isAndroidTV()) {

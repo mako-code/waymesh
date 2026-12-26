@@ -14,14 +14,12 @@ import android.content.RestrictionsManager
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
-import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
-import androidx.core.net.toUri
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
@@ -29,15 +27,17 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.mdm.MDMSettingsChangedReceiver
+import com.tailscale.ipn.mdm.StringArrayListMDMSetting
 import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.notifier.FavoritesManager
 import com.tailscale.ipn.ui.notifier.HealthNotifier
 import com.tailscale.ipn.ui.notifier.Notifier
+import com.tailscale.ipn.ui.viewModel.AppRules
 import com.tailscale.ipn.ui.viewModel.AppViewModel
 import com.tailscale.ipn.ui.viewModel.AppViewModelFactory
-import com.tailscale.ipn.util.FeatureFlags
+import com.tailscale.ipn.update.UpdateReconnect
 import com.tailscale.ipn.util.HardwareKeyStore
 import com.tailscale.ipn.util.NoSuchKeyException
 import com.tailscale.ipn.util.ShareFileHelper
@@ -48,6 +48,7 @@ import java.net.NetworkInterface
 import java.security.GeneralSecurityException
 import java.util.Collections
 import java.util.Locale
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -71,8 +72,6 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     const val FILE_CHANNEL_ID = "tailscale-files"
     const val KEY_EXPIRY_CHANNEL_ID = "tailscale-key-expiry"
     const val KEY_EXPIRY_NOTIFICATION_ID = 3
-    // Key to store the SAF URI in EncryptedSharedPreferences.
-    private val PREF_KEY_SAF_URI = "saf_directory_uri"
     private const val TAG = "App"
     private val interfaceJson = Json { encodeDefaults = true }
     private lateinit var appInstance: App
@@ -88,13 +87,8 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     }
   }
 
-  val dns = DnsConfig()
-  private lateinit var connectivityManager: ConnectivityManager
   private lateinit var app: libtailscale.Application
-  override val viewModelStore: ViewModelStore
-    get() = appViewModelStore
-
-  private val appViewModelStore: ViewModelStore by lazy { ViewModelStore() }
+  override val viewModelStore: ViewModelStore by lazy { ViewModelStore() }
   var healthNotifier: HealthNotifier? = null
   lateinit var favoritesManager: FavoritesManager
 
@@ -106,12 +100,7 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     Log.d(s, s1)
   }
 
-  fun getLibtailscaleApp(): libtailscale.Application {
-    if (!isInitialized) {
-      initOnce() // Calls the synchronized initialization logic
-    }
-    return app
-  }
+  fun getLibtailscaleApp(): libtailscale.Application = app
 
   override fun onCreate() {
     super.onCreate()
@@ -164,7 +153,7 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     WaymeshWidget.refresh(this)
   }
 
-  @Volatile private var isInitialized = false
+  private var isInitialized = false
 
   @Synchronized
   private fun initOnce() {
@@ -176,8 +165,7 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
   }
 
   private fun initializeApp() {
-    // Check if a directory URI has already been stored.
-    val storedUri = getStoredDirectoryUri()
+    val storedUri = TaildropDirectoryStore.loadSavedDir(getEncryptedPrefs())
     val rm = getSystemService(Context.RESTRICTIONS_SERVICE) as RestrictionsManager
     val restrictions = MDMSettings.resolveRestrictions(this, rm)
     val hardwareAttestation =
@@ -190,17 +178,13 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     // at which point the device may have already registered with the wrong hostname.
     MDMSettings.loadFrom(lazy { getEncryptedPrefs() }, restrictions)
 
-    if (storedUri != null && storedUri.toString().startsWith("content://")) {
-      startLibtailscale(storedUri.toString(), hardwareAttestation)
-    } else {
-      startLibtailscale(this.filesDir.absolutePath, hardwareAttestation)
-    }
+    startLibtailscale(storedUri?.toString() ?: filesDir.absolutePath, hardwareAttestation)
     healthNotifier =
         HealthNotifier(Notifier.health, Notifier.state, applicationScope, notificationManager)
     favoritesManager = FavoritesManager(Notifier.state, Notifier.netmap, applicationScope)
-    connectivityManager = this.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    val connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     NextDns.load(this)
-    NetworkChangeCallback.monitorDnsChanges(connectivityManager, dns)
+    NetworkChangeCallback.monitorDnsChanges(connectivityManager)
     VpnValidation.monitor(connectivityManager, applicationScope)
     initViewModels()
     Everyday.start(this)
@@ -278,13 +262,8 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
             else KeyExpiryNotificationScheduler.schedule(this@App, expiry, notice)
           }
     }
-    FeatureFlags.initialize(mapOf("enable_new_search" to true))
   }
 
-  /**
-   * Called when a SAF directory URI is available (either already stored or chosen). We must restart
-   * Tailscale because directFileRoot must be set before LocalBackend starts being used.
-   */
   fun startLibtailscale(directFileRoot: String, hardwareAttestation: Boolean) {
     app = Libtailscale.start(this.filesDir.absolutePath, directFileRoot, hardwareAttestation, this)
     ShareFileHelper.init(this, directFileRoot, applicationScope)
@@ -294,7 +273,7 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
 
   private fun initViewModels() {
     appViewModel =
-        ViewModelProvider(this, AppViewModelFactory(this, ShareFileHelper.observeTaildropPrompt()))
+        ViewModelProvider(this, AppViewModelFactory(this, ShareFileHelper.taildropPrompt))
             .get(AppViewModel::class.java)
   }
 
@@ -302,14 +281,10 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     RunningPreferenceWriter(applicationScope) { desired, completion ->
       Client(applicationScope).editPrefs(Ipn.MaskedPrefs().apply { WantRunning = desired }) { result
         ->
-        completion(result.map { Unit })
+        completion(result.map { it.WantRunning })
       }
     }
   }
-
-  // Set while IPNService holds or is starting a tunnel. The engine also runs without one, for
-  // example for sign-in or sharing.
-  internal val tunnelRequested = MutableStateFlow(false)
 
   /**
    * Returns a job that completes once the engine has answered, or a newer request replaced this.
@@ -319,16 +294,19 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     return runningPreferences.submit(wantRunning)
   }
 
-  // encryptToPref a byte array of data using the Jetpack Security
-  // library and writes it to a global encrypted preference store.
+  // The local API edits whichever profile is current when the request reaches Go.
+  // An accepted resume must finish before the pause that permits a profile change.
+  internal suspend fun pauseForAccountChange() = runningPreferences.submit(false).await()
+
+  @android.annotation.SuppressLint("UseKtx") // The KTX editor discards the commit result.
   @Throws(IOException::class, GeneralSecurityException::class)
   override fun encryptToPref(prefKey: String?, plaintext: String?) {
     // Native state writes must be durable before returning across the bridge.
-    getEncryptedPrefs().edit(commit = true) { putString(prefKey, plaintext) }
+    if (!getEncryptedPrefs().edit().putString(prefKey, plaintext).commit()) {
+      throw IOException("Could not persist engine state")
+    }
   }
 
-  // decryptFromPref decrypts a encrypted preference using the Jetpack Security
-  // library and returns the plaintext.
   @Throws(IOException::class, GeneralSecurityException::class)
   override fun decryptFromPref(prefKey: String?): String? {
     return getEncryptedPrefs().getString(prefKey, null)
@@ -361,11 +339,6 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
   @Throws(IOException::class, GeneralSecurityException::class)
   fun getEncryptedPrefs(): SharedPreferences = statePreferences
 
-  fun getStoredDirectoryUri(): Uri? {
-    val uriString = getEncryptedPrefs().getString(PREF_KEY_SAF_URI, null)
-    return uriString?.toUri()
-  }
-
   /*
    * setAbleToStartVPN remembers whether or not we're able to start the VPN
    * by storing this in a shared preference. This allows us to check this
@@ -377,7 +350,6 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
   }
 
   override fun getDeviceName(): String {
-    // Try user-defined device name first
     android.provider.Settings.Global.getString(
             contentResolver,
             android.provider.Settings.Global.DEVICE_NAME,
@@ -386,10 +358,8 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
           return it
         }
 
-    // Otherwise fallback to manufacturer + model
     val manu = Build.MANUFACTURER
     var model = Build.MODEL
-    // Strip manufacturer from model.
     val idx = model.lowercase(Locale.getDefault()).indexOf(manu.lowercase(Locale.getDefault()))
     if (idx != -1) {
       model = model.substring(idx + manu.length).trim()
@@ -460,7 +430,6 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
       }
     }
 
-    // Avoid pretty printing to keep payload small.
     return interfaceJson.encodeToString(out)
   }
 
@@ -492,17 +461,9 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
       MDMSettings.NoSuchKeyException::class,
   )
   override fun getSyspolicyStringArrayJSONValue(key: String): String {
-    val setting = MDMSettings.allSettingsByKey[key]?.flow?.value
-    if (setting?.isSet != true) {
-      throw MDMSettings.NoSuchKeyException()
-    }
-    try {
-      val list = setting.value as? List<*>
-      return Json.encodeToString(list)
-    } catch (e: Exception) {
-      TSLog.d("MDM", "$key value cannot be serialized to JSON. Throwing NoSuchKeyException.")
-      throw MDMSettings.NoSuchKeyException()
-    }
+    val setting = MDMSettings.allSettingsByKey[key] as? StringArrayListMDMSetting
+    val values = setting?.flow?.value?.value ?: throw MDMSettings.NoSuchKeyException()
+    return Json.encodeToString(values)
   }
 
   fun notifyPolicyChanged() {
@@ -637,8 +598,6 @@ open class UninitializedApp : Application() {
     // A tunnel runs only in a process that App.get() has initialized.
     private fun backendStarted() = ::appViewModel.isInitialized
 
-    private fun activeTunnel() = backendStarted() && appViewModel.vpnActive.value
-
     @JvmStatic
     fun get(): UninitializedApp {
       return appInstance
@@ -658,7 +617,10 @@ open class UninitializedApp : Application() {
   }
 
   // An incoming boundary event can wake a cold process without a tunnel.
-  fun hasActiveVpn(): Boolean = activeTunnel()
+  fun hasActiveVpn(): Boolean = backendStarted() && appViewModel.vpnActive.value
+
+  // The backend can be running for sign-in or sharing without a VPN service.
+  internal val tunnelRequested = MutableStateFlow(false)
 
   protected fun setUnprotectedInstance(instance: UninitializedApp) {
     appInstance = instance
@@ -696,6 +658,8 @@ open class UninitializedApp : Application() {
   }
 
   fun startForegroundForLogin() {
+    // Both custom-server and auth-key sign-ins can have installed a new, blank profile.
+    retireAccountRecovery()
     // Android 14 grants the systemExempted type only after VPN consent. Without it startForeground
     // fails, and a foreground start that never enters the foreground crashes the process.
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !hasVpnConsent()) return
@@ -716,73 +680,95 @@ open class UninitializedApp : Application() {
 
   internal fun startAutomaticVPN(deadline: Long = 0) = sendVpnStart(deadline)
 
-  private fun sendVpnStart(deadline: Long?) {
-    // Android accepts a tunnel only from the app that prepared last. Every connect passes here,
-    // so no caller can forget it. Only an activity can show the prompt when consent is missing.
-    if (android.net.VpnService.prepare(this) != null) {
-      notifyStartFailure()
-      return
-    }
-    val intent =
-        Intent(this, IPNService::class.java).apply {
-          action = IPNService.ACTION_START_VPN
-          if (deadline != null) putExtra(IPNService.AUTO_DEADLINE, deadline)
-        }
-    // FLAG_UPDATE_CURRENT ensures that if the intent is already pending, the existing intent will
-    // be updated rather than creating multiple redundant instances.
-    val pendingIntent =
+  internal fun startForNetworkRule(identity: UUID) = sendVpnStart(0, networkRuleAccount = identity)
+
+  internal fun startAfterUpdate() = sendVpnStart(0, IPNService.ACTION_RESUME_AFTER_UPDATE)
+
+  // Success means Android accepted the command. The service and the engine
+  // report whether a tunnel actually came up.
+  private fun sendVpnStart(
+      deadline: Long?,
+      command: String = IPNService.ACTION_START_VPN,
+      networkRuleAccount: UUID? = null,
+  ): Boolean {
+    try {
+      if (android.net.VpnService.prepare(this) == null) {
+        val intent =
+            Intent(this, IPNService::class.java).apply {
+              action = command
+              if (deadline != null) putExtra(IPNService.AUTO_DEADLINE, deadline)
+              if (networkRuleAccount != null)
+                  putExtra(IPNService.NETWORK_RULE_ACCOUNT, networkRuleAccount.toString())
+            }
+        // PendingIntent ignores extras when matching. A rule must never replace
+        // an explicit start or the reconnect requested by an account switch.
+        val requestCode =
+            when {
+              deadline == null -> 0
+              networkRuleAccount != null -> 2
+              else -> 1
+            }
         PendingIntent.getForegroundService(
-            this,
-            if (deadline == null) 0 else 1,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or
-                PendingIntent.FLAG_IMMUTABLE, // FLAG_IMMUTABLE for Android 12+
-        )
-    try {
-      pendingIntent.send()
-    } catch (foregroundServiceStartException: IllegalStateException) {
-      TSLog.e(
-          TAG,
-          "startVPN hit ForegroundServiceStartNotAllowedException: $foregroundServiceStartException",
-      )
-    } catch (securityException: SecurityException) {
-      TSLog.e(TAG, "startVPN hit SecurityException: $securityException")
+                this,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            .send()
+        return true
+      }
     } catch (e: Exception) {
-      TSLog.e(TAG, "startVPN hit exception: $e")
+      TSLog.e(TAG, "Could not start VPN: ${e.javaClass.simpleName}")
     }
+    return false
   }
 
-  fun stopVPN() {
+  // Neither a queued timed start nor an update retry may follow us to another account.
+  internal fun retireAccountRecovery() {
+    synchronized(UpdateReconnect) {
+      if (!hasActiveVpn()) tunnelWasActive = false
+      UpdateReconnect.clear(toolsPrefs())
+    }
+    Everyday.clearPause()
+  }
+
+  fun stopVPN(): Boolean {
+    val started = backendStarted()
+    if (
+        started &&
+            !sendVpnCommand(IPNService.ACTION_STOP_VPN) &&
+            (hasActiveVpn() ||
+                tunnelRequested.value ||
+                (!Everyday.paused() && !UpdateReconnect.pending(toolsPrefs())))
+    ) {
+      notifyVpnFailure(R.string.vpn_stop_failed)
+      return false
+    }
+    // A cold process may have a pause or update recovery pending. A stale
+    // notification by itself must not disable the user's network rules.
     tunnelWasActive = false
-    // A widget or notification left over from a dead process offers Disconnect. With nothing to
-    // stop, holding automation would silently disable the user's rules. A pause outlives the
-    // process, though, and must not reconnect after this.
-    if (!backendStarted()) {
-      if (Everyday.paused()) Everyday.holdAutomation(true)
-      return
+    val prefs = toolsPrefs()
+    // stayDisconnected already holds Everyday. Take it first and publish the hold before
+    // clearing recovery so a queued replacement start fails the service's automation check.
+    synchronized(Everyday) {
+      synchronized(UpdateReconnect) {
+        if (started || Everyday.paused() || UpdateReconnect.pending(prefs))
+            Everyday.holdAutomation(true)
+        UpdateReconnect.clear(prefs)
+      }
     }
-    Everyday.holdAutomation(true)
-    val intent = Intent(this, IPNService::class.java).apply { action = IPNService.ACTION_STOP_VPN }
-    try {
-      startService(intent)
-    } catch (illegalStateException: IllegalStateException) {
-      TSLog.e(TAG, "stopVPN hit IllegalStateException in startService(): $illegalStateException")
-    } catch (e: Exception) {
-      TSLog.e(TAG, "stopVPN hit exception in startService(): $e")
-    }
+    return true
   }
 
-  fun restartVPN() {
-    val intent =
-        Intent(this, IPNService::class.java).apply { action = IPNService.ACTION_RESTART_VPN }
-    try {
-      startService(intent)
-    } catch (illegalStateException: IllegalStateException) {
-      TSLog.e(TAG, "restartVPN hit IllegalStateException in startService(): $illegalStateException")
-    } catch (e: Exception) {
-      TSLog.e(TAG, "restartVPN hit exception in startService(): $e")
-    }
-  }
+  fun restartVPN() = sendVpnCommand(IPNService.ACTION_RESTART_VPN)
+
+  private fun sendVpnCommand(action: String): Boolean =
+      try {
+        startService(Intent(this, IPNService::class.java).setAction(action)) != null
+      } catch (e: Exception) {
+        TSLog.e(TAG, "Could not dispatch $action: ${e.javaClass.simpleName}")
+        false
+      }
 
   fun createNotificationChannel(id: String, name: String, description: String, importance: Int) {
     val channel = NotificationChannel(id, name, importance)
@@ -861,26 +847,30 @@ open class UninitializedApp : Application() {
   }
 
   /** Tells the user to open the app, which handles sign-in and VPN consent. */
-  fun notifyStartFailure() {
-    val intent =
-        Intent(this, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
-    val pendingIntent =
-        PendingIntent.getActivity(
-            this,
-            START_FAILURE_NOTIFICATION_ID,
-            intent,
-            PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE,
-        )
-    notifyStatus(
-        NotificationCompat.Builder(this, failureChannel())
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(getString(R.string.title_connection_failed))
-            .setContentText(getString(R.string.body_open_tailscale))
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .build(),
-        START_FAILURE_NOTIFICATION_ID,
-    )
+  fun notifyVpnFailure(@androidx.annotation.StringRes title: Int) {
+    try {
+      val intent =
+          Intent(this, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+      val pendingIntent =
+          PendingIntent.getActivity(
+              this,
+              START_FAILURE_NOTIFICATION_ID,
+              intent,
+              PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE,
+          )
+      notifyStatus(
+          NotificationCompat.Builder(this, failureChannel())
+              .setSmallIcon(R.drawable.ic_notification)
+              .setContentTitle(getString(title))
+              .setContentText(getString(R.string.body_open_tailscale))
+              .setContentIntent(pendingIntent)
+              .setAutoCancel(true)
+              .build(),
+          START_FAILURE_NOTIFICATION_ID,
+      )
+    } catch (e: RuntimeException) {
+      TSLog.w(TAG, "Failed to report VPN command failure: ${e.javaClass.simpleName}")
+    }
   }
 
   fun buildStatusNotification(
@@ -996,24 +986,40 @@ open class UninitializedApp : Application() {
           .putStringSet(SELECTED_APPS_KEY, names.toSet())
           .commit()
 
-  fun updateUserSelectedPackages(packageNames: Set<String>, allowSelected: Boolean) {
-    if (packageNames.any { it.isBlank() } || (allowSelected && packageNames.isEmpty())) return
-    if (allowSelectedPackages() == allowSelected && selectedPackageNames().toSet() == packageNames)
-        return
-    getUnencryptedPrefs().edit {
-      putBoolean(ALLOW_SELECTED_APPS_KEY, allowSelected)
-      putStringSet(SELECTED_APPS_KEY, packageNames.toSet())
+  // Both keys are written by one editor. Read the same snapshot so that the
+  // selected packages are never interpreted using the opposite list mode.
+  internal fun selectedAppRules(): AppRules {
+    val values = getUnencryptedPrefs().all
+    return AppRules(
+        values[ALLOW_SELECTED_APPS_KEY] == true,
+        (values[SELECTED_APPS_KEY] as? Set<*>)?.filterIsInstance<String>()?.toSet().orEmpty(),
+    )
+  }
+
+  internal val installedPolicy = MutableStateFlow<InstalledPolicy?>(null)
+  internal val appRulesRevision = MutableStateFlow(0L)
+
+  internal fun refreshAppRulesIfNeeded(): Boolean {
+    // The service reads the preference pair on subscription and on each edit.
+    // Keep the command fallback for a service that is still starting.
+    if (appRulesRevision.subscriptionCount.value > 0) {
+      appRulesRevision.update { it + 1 }
+      return true
     }
-    if (shouldRestartForAppRules(Notifier.state.value, appViewModel.vpnActive.value)) restartVPN()
+    return !shouldRestartForAppRules(Notifier.state.value, appViewModel.vpnActive.value) ||
+        installedPolicy.value?.policy == currentBuilderPolicy() ||
+        restartVPN()
   }
 
-  fun selectedPackageNames(): List<String> {
-    return getUnencryptedPrefs().getStringSet(SELECTED_APPS_KEY, emptySet())?.toList()
-        ?: emptyList()
-  }
-
-  fun allowSelectedPackages(): Boolean {
-    return getUnencryptedPrefs().getBoolean(ALLOW_SELECTED_APPS_KEY, false)
+  fun updateUserSelectedPackages(packageNames: Set<String>, allowSelected: Boolean): Boolean {
+    if (packageNames.any { it.isBlank() } || (allowSelected && packageNames.isEmpty())) return false
+    if (selectedAppRules() != AppRules(allowSelected, packageNames)) {
+      getUnencryptedPrefs().edit {
+        putBoolean(ALLOW_SELECTED_APPS_KEY, allowSelected)
+        putStringSet(SELECTED_APPS_KEY, packageNames.toSet())
+      }
+    }
+    return refreshAppRulesIfNeeded()
   }
 
   fun getAppScopedViewModel(): AppViewModel {

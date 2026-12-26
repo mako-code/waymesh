@@ -27,8 +27,7 @@ class SplitTunnelAppPickerViewModel : ViewModel() {
   private val app = App.get()
   val installedAppsManager = InstalledAppsManager(app.packageManager)
   val locked = app.builtInDisallowedPackageNames.toSet()
-  private val initial =
-      AppRules(app.allowSelectedPackages(), app.selectedPackageNames().toSet() - locked)
+  private val initial = app.selectedAppRules().let { it.copy(packages = it.packages - locked) }
   private val draft = MutableStateFlow(initial)
   internal val rules = draft.asStateFlow()
   val installedApps: StateFlow<List<InstalledApp>?> = flow {
@@ -48,15 +47,15 @@ class SplitTunnelAppPickerViewModel : ViewModel() {
 
   internal fun changed(rules: AppRules) = rules != initial
 
-  fun save() {
+  fun save(): Boolean {
     val final = draft.value
+    if (!changed(final)) return true
     if (
-        !changed(final) ||
-            !final.valid ||
+        !final.valid ||
             !mdmExcludedPackages.value.value.isNullOrEmpty() ||
             !mdmIncludedPackages.value.value.isNullOrEmpty()
     )
-        return
-    app.updateUserSelectedPackages(final.packages, final.include)
+        return false
+    return app.updateUserSelectedPackages(final.packages, final.include)
   }
 }

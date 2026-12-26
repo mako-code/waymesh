@@ -5,7 +5,6 @@
     <string name="wm_write_error">Could not apply this change. Check your connection and try again.</string>
     <string name="wm_devices">Devices</string>
     <plurals name="wm_online"><item quantity="one">%1$d online</item><item quantity="other">%1$d online</item></plurals>
-    <string name="wm_header">Your devices,\none network.</string>
     <string name="wm_intro">Reach your computers, servers and phones wherever you are.</string>
     <string name="wm_intro_vpn">Allow a VPN connection</string>
     <string name="wm_consent">Waymesh uses Android’s VPN permission to reach your private network. You can disconnect at any time.</string>
@@ -13,7 +12,6 @@
     <string name="wm_login_hint">Sign in with your network account. Close the browser tab to return here if it stays open.</string>
     <string name="wm_this_device">This phone</string>
     <string name="wm_details">Device details</string>
-    <string name="wm_accounts">Accounts</string>
     <string name="wm_copy">Copy address of %1$s</string>
     <string name="wm_online_only">Online only</string>
     <string name="wm_include_offline">Include offline devices</string>
@@ -48,7 +46,6 @@
     <string name="wm_support">Support</string>
     <string name="wm_connection">Connection</string>
     <string name="wm_app">App</string>
-    <string name="wm_ping">Ping</string>
     <string name="wm_send">Send files</string>
     <string name="wm_search_apps">Search by app or package name</string>
     <string name="wm_selected">Selected only</string>
@@ -64,7 +61,6 @@
     <string name="wm_latest">Latest</string>
     <string name="wm_replies">Replies</string>
     <string name="wm_again">Ping again</string>
-    <string name="wm_notifications">Notifications</string>
     <string name="wm_missing_file">The selected files could not be opened.</string>
     <string name="wm_discard_question">Discard unsaved app rules?</string>
     <string name="wm_discard">Discard</string>

@@ -10,7 +10,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.tailscale.ipn.R
 
-// Convenience wrapper for passing formatted strings to Composables
 class ComposableStringFormatter(
     @param:StringRes val stringRes: Int = R.string.template,
     private vararg val params: Any,
@@ -18,10 +17,8 @@ class ComposableStringFormatter(
 ) {
   data class Quantity(@param:PluralsRes val resource: Int, val count: Int)
 
-  // Convenience constructor for passing a non-formatted string directly
   constructor(string: String) : this(stringRes = R.string.template, string)
 
-  // Returns the fully formatted string
   @Composable
   fun getString(): String =
       if (quantity == null) stringResource(id = stringRes, *params)

@@ -23,15 +23,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.components.*
 import com.tailscale.ipn.ui.theme.motionEnabled
 import com.tailscale.ipn.ui.util.ConnectionMode
+import com.tailscale.ipn.ui.viewModel.PING_PROBE_COUNT
 import com.tailscale.ipn.ui.viewModel.PingViewModel
 
 @Composable
-fun PingView(model: PingViewModel = viewModel()) {
+fun PingView(model: PingViewModel) {
   val node by model.peer.collectAsStateWithLifecycle()
   val peer = node ?: return
   val running by model.running.collectAsStateWithLifecycle()
@@ -71,7 +71,6 @@ private fun PingMeasurements(model: PingViewModel) {
   val values by model.latencyValues.collectAsStateWithLifecycle()
   val error by model.errorMessage.collectAsStateWithLifecycle()
   val mode by model.connectionMode.collectAsStateWithLifecycle()
-  val last by model.lastLatencyValue.collectAsStateWithLifecycle()
   val animate = motionEnabled()
   Panel {
     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -84,7 +83,11 @@ private fun PingMeasurements(model: PingViewModel) {
       )
       PingChart(values, animate)
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Metric(R.string.wm_latest, last.ifEmpty { "—" }, animate)
+        Metric(
+            R.string.wm_latest,
+            values.lastOrNull()?.let { "%.1f ms".format(it) } ?: "—",
+            animate,
+        )
         Metric(
             R.string.wm_average,
             if (values.isEmpty()) "—" else "%.1f ms".format(values.average()),
@@ -115,7 +118,7 @@ private fun Metric(id: Int, value: String, animate: Boolean) {
   }
 }
 
-// Bounded to ten real replies. No chart engine, axes layout, scrolling or synthetic samples.
+// Bounded to one probe series. No chart engine, axes layout, scrolling or synthetic samples.
 @Composable
 private fun PingChart(values: List<Double>, animate: Boolean) {
   val colors = MaterialTheme.colorScheme
@@ -143,7 +146,8 @@ private fun PingChart(values: List<Double>, animate: Boolean) {
     fun y(i: Int) = size.height * (1 - values[i] / max).toFloat()
     path.reset()
     path.moveTo(0f, y(0))
-    val dx = size.width / 9f
+    // Keep the spacing fixed as replies arrive, even if the series stops early.
+    val dx = size.width / (PING_PROBE_COUNT - 1)
     val pos = index?.value?.coerceIn(0f, values.lastIndex.toFloat()) ?: values.lastIndex.toFloat()
     val end = pos.toInt()
     for (i in 1..end) path.lineTo(i * dx, y(i))

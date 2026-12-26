@@ -3,6 +3,7 @@
 
 package com.tailscale.ipn.ui.notifier
 
+import com.tailscale.ipn.awaitSingleCallback
 import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Favorites
 import com.tailscale.ipn.ui.model.FavoritesRequest
@@ -11,7 +12,6 @@ import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.ProfileID
 import com.tailscale.ipn.ui.model.StableNodeID
 import com.tailscale.ipn.util.TSLog
-import kotlin.coroutines.resume
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -28,7 +28,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 
 class FavoritesManager(
     private val ipnStateFlow: StateFlow<Ipn.State>,
@@ -86,17 +85,23 @@ class FavoritesManager(
     scope.launch(dispatcher) { for (request in writes) write(request) }
   }
 
-  private fun resolveProfile(seq: Long) {
+  private fun retryBackoff(attempt: Int) = retryDelay * (1 shl attempt.coerceAtMost(5))
+
+  private fun resolveProfile(seq: Long, attempt: Int = 0) {
     client.currentProfile { result ->
       scope.launch(dispatcher) {
-        if (seq != profileSeq) return@launch
+        if (seq != profileSeq || ipnStateFlow.value != Ipn.State.Running) return@launch
         val profile =
             result
-                .onFailure { TSLog.e(TAG, "Error loading current profile: ${it.message}") }
-                .getOrNull()
-                ?.ID
-                ?.takeIf { it.isNotEmpty() }
-        if (profile == null) return@launch // dont know what profile we are on so leave state alone
+                .getOrElse {
+                  TSLog.e(TAG, "Error loading current profile: ${it.message}")
+                  delay(retryBackoff(attempt))
+                  if (seq == profileSeq && ipnStateFlow.value == Ipn.State.Running)
+                      resolveProfile(seq, attempt + 1)
+                  return@launch
+                }
+                .ID
+        if (profile.isEmpty()) return@launch
         if (profile != currentProfile) {
           reset()
           currentProfile = profile
@@ -136,7 +141,7 @@ class FavoritesManager(
               // Without loaded favorites the star does nothing, so keep trying while
               // connected. Reconnecting starts a fresh load.
               scope.launch(dispatcher) {
-                delay(retryDelay * (1 shl attempt.coerceAtMost(5)))
+                delay(retryBackoff(attempt))
                 if (
                     loadGeneration == generation &&
                         currentProfile == profile &&
@@ -157,9 +162,7 @@ class FavoritesManager(
     _writing.value = true
 
     try {
-      val result = suspendCancellableCoroutine { cont ->
-        client.setFavorites(queued.request) { cont.resume(it) }
-      }
+      val result = awaitSingleCallback<Favorites> { client.setFavorites(queued.request, it) }
 
       if (queued.generation != generation) return
       result

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -61,14 +62,18 @@ func (ops *androidFileOps) OpenWriter(name string, offset int64, _ os.FileMode) 
 }
 
 func (ops *androidFileOps) Remove(baseName string) error {
+	// Android uses direct mode. The only files Taildrop owns for deferred
+	// removal are partials, never completed files in the user's directory.
+	if !strings.HasSuffix(baseName, ".partial") {
+		return os.ErrNotExist
+	}
 	helper, err := ops.shareFileHelper()
 	if err != nil {
 		return err
 	}
-	// GetFileURI asks for a folder and waits if there is none, and its error for
-	// a missing file is not one the taildrop package recognizes, so it would
-	// retry the removal forever.
-	names, err := ops.ListFiles()
+	// A provider lookup error alone can't tell the deleter whether to retry.
+	// Recheck only this name, without registering a new directory scan.
+	names, err := listFiles(helper, baseName)
 	if err != nil {
 		return err
 	}
@@ -95,7 +100,11 @@ func (ops *androidFileOps) ListFiles() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	namesJSON, err := helper.ListFilesJSON("")
+	return listFiles(helper, "")
+}
+
+func listFiles(helper ShareFileHelper, suffix string) ([]string, error) {
+	namesJSON, err := helper.ListFilesJSON(suffix)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +112,9 @@ func (ops *androidFileOps) ListFiles() ([]string, error) {
 	if err := json.Unmarshal([]byte(namesJSON), &names); err != nil {
 		return nil, err
 	}
-	return names, nil
+	// The upstream deleter interprets a Windows .deleted marker as permission
+	// to immediately remove its namesake. Android never creates those markers.
+	return slices.DeleteFunc(names, func(name string) bool { return strings.HasSuffix(name, ".deleted") }), nil
 }
 
 func (ops *androidFileOps) OpenReader(name string) (io.ReadCloser, error) {
@@ -144,7 +155,6 @@ type androidFileInfo struct {
 	data androidFileInfoJSON
 }
 
-// compile-time check
 var _ os.FileInfo = (*androidFileInfo)(nil)
 
 func (fi *androidFileInfo) Name() string       { return fi.data.Name }

@@ -4,11 +4,9 @@
 package libtailscale
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"net/netip"
-	"runtime/debug"
 	"strings"
 
 	"github.com/tailscale/tailscale-android/libtailscale/ifaceparse"
@@ -19,17 +17,6 @@ import (
 	"tailscale.com/util/dnsname"
 	"tailscale.com/wgengine/router"
 )
-
-// errVPNNotPrepared is used when VPNService.Builder.establish returns
-// null, either because the VPNService is not yet prepared or because
-// VPN status was revoked.
-var errVPNNotPrepared = errors.New("VPN service not prepared or was revoked")
-
-// errMultipleUsers is used when we get a "INTERACT_ACROSS_USERS" error, which
-// happens due to a bug in Android. See:
-//
-//	https://github.com/tailscale/tailscale/issues/2180
-var errMultipleUsers = errors.New("VPN cannot be created on this device due to an Android bug with multiple users")
 
 // VpnService contains the IPNService class from Android.
 type VpnService struct {
@@ -44,10 +31,6 @@ func (a *App) getInterfaces() ([]netmon.Interface, error) {
 	if err != nil {
 		return nil, err
 	}
-	jsonStr = strings.TrimSpace(jsonStr)
-	if jsonStr == "" {
-		return nil, nil
-	}
 
 	ifaces, st, err := ifaceparse.ParseInterfacesJSONAsNetmon([]byte(jsonStr))
 	if err != nil {
@@ -57,7 +40,6 @@ func (a *App) getInterfaces() ([]netmon.Interface, error) {
 	if st.IfacesSkipped > 0 || st.AddrsSkipped > 0 {
 		log.Printf("getInterfaces(JSON): parsed %d/%d ifaces, %d/%d addrs (skipped %d ifaces, %d addrs)",
 			st.IfacesParsed, st.IfacesTotal, st.AddrsParsed, st.AddrsTotal, st.IfacesSkipped, st.AddrsSkipped)
-
 	}
 
 	return ifaces, nil
@@ -73,12 +55,9 @@ var googleDNSServers = []netip.Addr{
 	netip.MustParseAddr("2001:4860:4860::8844"),
 }
 
-func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) error {
+func (b *backend) updateTUN(builder VPNServiceBuilder, rcfg *router.Config, dcfg *dns.OSConfig) error {
 	b.logger.Logf("updateTUN: changed")
 	defer b.logger.Logf("updateTUN: finished")
-
-	builder := vpnService.service.NewBuilder()
-	b.logger.Logf("updateTUN: got new builder")
 
 	if err := builder.SetMTU(defaultMTU); err != nil {
 		return err
@@ -110,7 +89,6 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) error {
 	}
 
 	if useExclude {
-		// For API 33+, use ExcludeRoute for LocalRoutes and AddRoute for Routes.
 		for _, route := range rcfg.Routes {
 			// Normalize route address; Builder.addRoute does not accept non-zero masked bits.
 			route = route.Masked()
@@ -132,23 +110,18 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) error {
 
 		b.logger.Logf("updateTUN: added %d routes (exclude-mode), localRoutes=%d", len(rcfg.Routes), len(rcfg.LocalRoutes))
 	} else {
-		// Older APIs: compute allowed-minus-disallowed prefixes and AddRoute them.
 		prefixesV4, prefixesV6, err := rangescalc.Calculate(rcfg.Routes, rcfg.LocalRoutes)
 		if err != nil {
 			b.logger.Logf("updateTUN: route calculation error: %v", err)
 			return err
 		}
 
-		for _, route := range prefixesV4 {
-			route = route.Masked()
-			if err := builder.AddRoute(route.Addr().String(), int32(route.Bits())); err != nil {
-				return err
-			}
-		}
-		for _, route := range prefixesV6 {
-			route = route.Masked()
-			if err := builder.AddRoute(route.Addr().String(), int32(route.Bits())); err != nil {
-				return err
+		for _, prefixes := range [][]netip.Prefix{prefixesV4, prefixesV6} {
+			for _, route := range prefixes {
+				route = route.Masked()
+				if err := builder.AddRoute(route.Addr().String(), int32(route.Bits())); err != nil {
+					return err
+				}
 			}
 		}
 
@@ -173,19 +146,9 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) error {
 	}
 	b.logger.Logf("updateTUN: added %d local addrs", len(rcfg.LocalAddrs))
 
-	parcelFD, err := builder.Establish()
+	parcelFD, err := establishVPN(builder, b.logger.Logf)
 	if err != nil {
-		if strings.Contains(err.Error(), "INTERACT_ACROSS_USERS") {
-			// Update VPN status if VPN interface cannot be created
-			b.logger.Logf("updateTUN: could not establish VPN because %v", err)
-			vpnService.service.UpdateVpnStatus(false)
-			return errMultipleUsers
-		}
-		return fmt.Errorf("VpnService.Builder.establish: %v", err)
-	}
-	if parcelFD == nil {
-		b.logger.Logf("updateTUN: could not establish VPN because builder.Establish returned a nil ParcelFileDescriptor")
-		return errVPNNotPrepared
+		return err
 	}
 
 	tunFD, err := parcelFD.Detach()
@@ -210,7 +173,6 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) error {
 	return nil
 }
 
-// CloseVPN closes any active TUN devices.
 func (b *backend) CloseTUNs() {
 	b.lastCfg = nil
 	b.tunnelHasRun = false
@@ -223,20 +185,10 @@ func (b *backend) CloseTUNs() {
 
 // ifname is the interface name retrieved from LinkProperties on network change. If a network is lost, an empty string is passed in.
 func (b *backend) NetworkChanged(ifname string) {
-	defer func() {
-		if p := recover(); p != nil {
-			log.Printf("panic in NetworkChanged %s: %s", p, debug.Stack())
-			panic(p)
-		}
-	}()
+	defer logAndRepanic("NetworkChanged")
 
-	// Set the interface name and alert the monitor.
 	netmon.UpdateLastKnownDefaultRouteInterface(ifname)
-	if b.netMon != nil {
-		b.netMon.InjectEvent()
-	} else {
-		log.Printf("NetworkChanged: netMon is nil")
-	}
+	b.netMon.InjectEvent()
 }
 
 func (b *backend) getDNSBaseConfig() (ret dns.OSConfig, _ error) {
@@ -254,9 +206,6 @@ func (b *backend) getDNSBaseConfig() (ret dns.OSConfig, _ error) {
 	}()
 	baseConfig := b.androidNetwork.dnsConfig()
 	lines := strings.Split(baseConfig, "\n")
-	if len(lines) == 0 {
-		return dns.OSConfig{}, nil
-	}
 
 	config := dns.OSConfig{}
 	addrs := strings.Trim(lines[0], " \n")
@@ -283,8 +232,4 @@ func (b *backend) getDNSBaseConfig() (ret dns.OSConfig, _ error) {
 	}
 
 	return config, nil
-}
-
-func (b *backend) setCfg(rcfg *router.Config, dcfg *dns.OSConfig) error {
-	return b.settings(rcfg, dcfg)
 }

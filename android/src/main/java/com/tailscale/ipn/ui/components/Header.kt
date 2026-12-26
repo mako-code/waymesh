@@ -29,15 +29,13 @@ import com.tailscale.ipn.util.TSLog
 
 val TAG = "SharedViews"
 
-// Header view for all secondary screens
-// @see TopAppBar actions for additional actions (usually a row of icons)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Header(
     @StringRes titleRes: Int = 0,
     title: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
-    onBack: (() -> Unit)? = null,
+    onBack: () -> Unit,
     isTv: Boolean,
 ) {
   val focusRequester = remember { FocusRequester() }
@@ -66,15 +64,7 @@ fun Header(
       },
       colors = MaterialTheme.colorScheme.topAppBar,
       actions = actions,
-      navigationIcon = {
-        onBack?.let {
-          BackArrow(
-              action = it,
-              focusRequester = focusRequester,
-              isTv = true,
-          )
-        }
-      },
+      navigationIcon = { BackArrow(onBack, focusRequester, isTv = true) },
   )
 }
 
@@ -84,7 +74,7 @@ private fun PhoneHeader(
     @StringRes titleRes: Int,
     title: (@Composable () -> Unit)?,
     actions: @Composable RowScope.() -> Unit,
-    onBack: (() -> Unit)?,
+    onBack: () -> Unit,
     focusRequester: FocusRequester,
 ) {
   val colors = MaterialTheme.colorScheme
@@ -98,7 +88,7 @@ private fun PhoneHeader(
             .padding(start = 4.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-      onBack?.let { BackArrow(it, focusRequester, isTv = false) }
+      BackArrow(onBack, focusRequester, isTv = false)
       Box(
           Modifier.weight(1f).padding(start = 12.dp).semantics(mergeDescendants = true) {
             heading()

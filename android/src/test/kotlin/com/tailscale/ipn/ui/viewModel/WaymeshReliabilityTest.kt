@@ -3,9 +3,6 @@
 
 package com.tailscale.ipn.ui.viewModel
 
-import androidx.lifecycle.viewModelScope
-import com.tailscale.ipn.places.Place
-import com.tailscale.ipn.places.PlaceAction
 import com.tailscale.ipn.ui.dataSource.*
 import com.tailscale.ipn.ui.model.*
 import com.tailscale.ipn.util.readPreview
@@ -19,9 +16,18 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WaymeshReliabilityTest {
+  private val sender = MutableStateFlow<Netmap.NetworkMap?>(shareMap()).currentTaildropSender()!!
+
+  private fun shareMap() =
+      Netmap.NetworkMap(
+          Tailcfg.Node(StableID = "self", User = 1, Key = "nodekey:" + "a".repeat(64)),
+          emptyList(),
+          "test",
+          emptyMap(),
+      )
+
   @Test
-  fun singleRetryKeepsSuccessfulSiblingAndIgnoresDoubleTap() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+  fun singleRetryKeepsSuccessfulSiblingAndIgnoresDoubleTap() = runViewModelTest {
     val node = Tailcfg.Node(StableID = "peer", Online = true)
     val batches = mutableListOf<List<Ipn.OutgoingFile>>()
     val callbacks = mutableListOf<(String, Result<String>) -> Unit>()
@@ -33,6 +39,7 @@ class WaymeshReliabilityTest {
         }
     val source =
         object : TaildropDataSource {
+          override val netmap = MutableStateFlow<Netmap.NetworkMap?>(shareMap())
           override val state = MutableStateFlow(Ipn.State.Running)
           override val vpnActive = MutableStateFlow(true)
           override val requestedTransfers = MutableStateFlow(originals)
@@ -41,11 +48,12 @@ class WaymeshReliabilityTest {
           override fun loadPeers(
               scope: CoroutineScope,
               completionHandler: (Result<TaildropPeers>) -> Unit,
-          ) = Unit
+          ) = completionHandler(Result.success(TaildropPeers(sender, emptyList(), listOf(node))))
 
           override fun startVPN() = Unit
 
           override fun sendFiles(
+              sender: TaildropSender,
               peer: Tailcfg.Node,
               files: List<Ipn.OutgoingFile>,
               completionHandler: (String, Result<String>) -> Unit,
@@ -55,9 +63,10 @@ class WaymeshReliabilityTest {
           }
         }
     val vm = TaildropViewModel(source)
+    val discovery = backgroundScope.launch { vm.discover() }
     try {
       runCurrent()
-      vm.share(node)
+      vm.share(node, sender)
       val (ok, bad) = batches.single()
       source.outgoingFiles.value =
           listOf(
@@ -82,20 +91,8 @@ class WaymeshReliabilityTest {
       assertEquals(setOf(ok.ID, retry.ID), vm.transfers.value.map { it.ID }.toSet())
       assertTrue(vm.transfers.value.all { it.Succeeded })
     } finally {
-      vm.viewModelScope.cancel()
-      Dispatchers.resetMain()
+      vm.stopAndJoin(discovery)
     }
-  }
-
-  @Test
-  fun placeActionsOnlyRunAtNewCrossings() {
-    val home = Place("one", "Home", 0.0, 0.0, 250, PlaceAction.DISCONNECT, PlaceAction.CONNECT)
-    assertEquals(PlaceAction.CONNECT, home.actionFor(false))
-    assertEquals(PlaceAction.DISCONNECT, home.actionFor(true))
-    assertEquals(PlaceAction.KEEP, home.copy(inside = true).actionFor(true))
-    assertEquals(PlaceAction.KEEP, home.copy(inside = false).actionFor(false))
-    assertEquals(PlaceAction.KEEP, home.copy(enabled = false).actionFor(true))
-    assertEquals(PlaceAction.KEEP, home.copy(enabled = false).actionFor(false))
   }
 
   @Test
@@ -107,8 +104,7 @@ class WaymeshReliabilityTest {
   }
 
   @Test
-  fun openingSubnetsIsReadOnlyAndFailedToggleStaysOff() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+  fun openingSubnetsIsReadOnlyAndFailedToggleStaysOff() = runViewModelTest {
     var writes = 0
     val data =
         object : SubnetRoutingDataSource {
@@ -137,8 +133,7 @@ class WaymeshReliabilityTest {
       assertFalse(vm.routeAll.value)
       assertEquals("rejected", vm.currentError.value)
     } finally {
-      vm.viewModelScope.cancel()
-      Dispatchers.resetMain()
+      vm.stopAndJoin()
     }
   }
 
@@ -166,61 +161,36 @@ class WaymeshReliabilityTest {
     assertTrue(included.changeMode().valid)
   }
 
-  @Test
-  fun failureToSaveExitNodeIsReported() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-    val source =
-        object : ExitNodePickerDataSource {
-          override val netmap = MutableStateFlow<Netmap.NetworkMap?>(null)
-          override val prefs = MutableStateFlow<Ipn.Prefs?>(null)
+  private class DiscoverySource(initialMap: Netmap.NetworkMap) : TaildropDataSource {
+    override val netmap = MutableStateFlow<Netmap.NetworkMap?>(initialMap)
+    override val requestedTransfers = MutableStateFlow<List<Ipn.OutgoingFile>>(emptyList())
+    override val outgoingFiles = MutableStateFlow<List<Ipn.OutgoingFile>?>(null)
+    override val state = MutableStateFlow(Ipn.State.Running)
+    override val vpnActive = MutableStateFlow(true)
+    val requests = mutableListOf<(Result<TaildropPeers>) -> Unit>()
+    val jobs = mutableListOf<Job>()
 
-          override fun editPrefs(
-              scope: CoroutineScope,
-              prefsOut: Ipn.MaskedPrefs,
-              callback: (Result<Ipn.Prefs>) -> Unit,
-          ) {
-            callback(Result.failure(IllegalStateException("rejected")))
-          }
-        }
-    val vm = ExitNodePickerViewModel(source)
-    try {
-      val result = vm.setExitNode(ExitNode("id", "label", true, false))
-      assertEquals("rejected", result.exceptionOrNull()?.message)
-      assertFalse(vm.choices.value.anyActive)
-      assertTrue(vm.toggleAllowLANAccess().isFailure)
-    } finally {
-      vm.viewModelScope.cancel()
-      Dispatchers.resetMain()
+    override fun loadPeers(
+        scope: CoroutineScope,
+        completionHandler: (Result<TaildropPeers>) -> Unit,
+    ) {
+      jobs += scope.coroutineContext.job
+      requests += completionHandler
     }
+
+    override fun sendFiles(
+        sender: TaildropSender,
+        peer: Tailcfg.Node,
+        files: List<Ipn.OutgoingFile>,
+        completionHandler: (String, Result<String>) -> Unit,
+    ) = error("Unexpected transfer")
+
+    override fun startVPN() = error("Unexpected restart")
   }
 
   @Test
-  fun reloadKeepsShownPeersWithoutProgressOrErrors() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-    val requests = mutableListOf<(Result<TaildropPeers>) -> Unit>()
-    val source =
-        object : TaildropDataSource {
-          override val peerChanges = MutableStateFlow(0)
-          override val requestedTransfers = MutableStateFlow<List<Ipn.OutgoingFile>>(emptyList())
-          override val outgoingFiles = MutableStateFlow<List<Ipn.OutgoingFile>?>(null)
-          override val state = MutableStateFlow(Ipn.State.Running)
-          override val vpnActive = MutableStateFlow(true)
-
-          override fun loadPeers(
-              scope: CoroutineScope,
-              completionHandler: (Result<TaildropPeers>) -> Unit,
-          ) {
-            requests += completionHandler
-          }
-
-          override fun sendFiles(
-              peer: Tailcfg.Node,
-              files: List<Ipn.OutgoingFile>,
-              completionHandler: (String, Result<String>) -> Unit,
-          ) = error("Unexpected transfer")
-
-          override fun startVPN() = error("Unexpected restart")
-        }
+  fun reloadKeepsShownPeersWithoutProgressOrErrors() = runViewModelTest {
+    val source = DiscoverySource(shareMap())
     val phone = Tailcfg.Node(StableID = "phone", Online = true)
     val laptop = Tailcfg.Node(StableID = "laptop", Online = false)
     val vm = TaildropViewModel(source)
@@ -228,36 +198,34 @@ class WaymeshReliabilityTest {
     try {
       runCurrent()
       assertTrue(vm.loading.value)
-      requests[0](Result.success(TaildropPeers(listOf(phone), listOf(laptop))))
+      val peers = TaildropPeers(sender, listOf(phone), listOf(laptop))
+      source.requests[0](Result.success(peers))
       runCurrent()
       assertFalse(vm.loading.value)
 
-      source.peerChanges.value++
+      source.netmap.value = shareMap().copy(Peers = listOf(phone))
       runCurrent()
       assertFalse(vm.loading.value)
-      requests[1](Result.failure(Exception("backend busy")))
+      source.requests[1](Result.failure(Exception("backend busy")))
       runCurrent()
       assertFalse(vm.loadFailed.value)
-      assertEquals(listOf(phone), vm.recentPeers.value)
-      assertEquals(listOf(laptop), vm.otherPeers.value)
+      assertEquals(peers, vm.peers.value)
 
       source.state.value = Ipn.State.Stopped
       runCurrent()
       source.state.value = Ipn.State.Running
       runCurrent()
       assertTrue(vm.loading.value)
-      requests[2](Result.failure(Exception("backend busy")))
+      source.requests[2](Result.failure(Exception("backend busy")))
       runCurrent()
       assertTrue(vm.loadFailed.value)
     } finally {
-      job.cancel()
-      vm.viewModelScope.cancel()
-      Dispatchers.resetMain()
+      vm.stopAndJoin(job)
     }
   }
 
   @Test
-  fun shareTargetsReloadOnlyWhenPeersOrPresenceChange() = runTest {
+  fun shareTargetsTrackPresenceAndMembershipButIgnoreEndpoints() = runTest {
     val phone = Tailcfg.Node(ID = 2, StableID = "phone", Online = true)
     val map =
         Netmap.NetworkMap(
@@ -265,7 +233,6 @@ class WaymeshReliabilityTest {
             Peers = listOf(phone),
             Domain = "example.ts.net",
             UserProfiles = emptyMap(),
-            TKAEnabled = false,
         )
     val changes =
         flowOf(
@@ -276,52 +243,68 @@ class WaymeshReliabilityTest {
             )
             .fileTargetChanges()
             .toList()
-    assertEquals(3, changes.size)
+    assertEquals(
+        listOf(
+            mapOf("phone" to true),
+            mapOf("phone" to false),
+            mapOf("phone" to false, "pc" to null),
+        ),
+        changes,
+    )
   }
 
   @Test
-  fun discoverySleepsUntilAnEventAndCancelsStaleRequests() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-    val requests = mutableListOf<(Result<TaildropPeers>) -> Unit>()
-    val source =
-        object : TaildropDataSource {
-          override val peerChanges = MutableStateFlow(0)
-          override val requestedTransfers = MutableStateFlow<List<Ipn.OutgoingFile>>(emptyList())
-          override val outgoingFiles = MutableStateFlow<List<Ipn.OutgoingFile>?>(null)
-          override val state = MutableStateFlow(Ipn.State.Running)
-          override val vpnActive = MutableStateFlow(true)
+  fun shareTargetsReloadForDisplayAndAccountChangesWithUnchangedPresence() = runTest {
+    val self = shareMap().SelfNode
+    val phone = Tailcfg.Node(StableID = "phone", Name = "old", Online = true, User = 1)
+    val renamed = phone.copy(ComputedName = "new")
+    val updated = renamed.copy(Hostinfo = Tailcfg.Hostinfo(OS = "Android"))
+    val map = Netmap.NetworkMap(self, listOf(phone), "test", emptyMap())
+    val movedPeer = map.copy(Peers = listOf(updated.copy(User = 2)))
+    val changedUser = movedPeer.copy(SelfNode = self.copy(User = 2))
+    val changedSelf = changedUser.copy(SelfNode = changedUser.SelfNode.copy(StableID = "new-self"))
+    val changes =
+        flowOf(
+                map,
+                map.copy(Peers = listOf(renamed)),
+                map.copy(Peers = listOf(updated)),
+                movedPeer,
+                changedUser,
+                changedSelf,
+                changedSelf.copy(
+                    SelfNode = changedSelf.SelfNode.copy(Key = "nodekey:" + "b".repeat(64)),
+                ),
+            )
+            .fileTargetChanges()
+            .toList()
+    assertEquals(List(7) { mapOf("phone" to true) }, changes)
+  }
 
-          override fun loadPeers(
-              scope: CoroutineScope,
-              completionHandler: (Result<TaildropPeers>) -> Unit,
-          ) {
-            requests += completionHandler
-          }
-
-          override fun sendFiles(
-              peer: Tailcfg.Node,
-              files: List<Ipn.OutgoingFile>,
-              completionHandler: (String, Result<String>) -> Unit,
-          ) = error("Unexpected transfer")
-
-          override fun startVPN() = error("Unexpected restart")
-        }
+  @Test
+  fun discoverySleepsUntilAnEventAndCancelsStaleRequests() = runViewModelTest {
+    val source = DiscoverySource(shareMap())
     val vm = TaildropViewModel(source)
     val job = backgroundScope.launch { vm.discover() }
     try {
       runCurrent()
-      assertEquals(1, requests.size)
-      requests[0](Result.success(TaildropPeers(emptyList(), emptyList())))
+      assertEquals(1, source.requests.size)
+      val peers = TaildropPeers(sender, emptyList(), emptyList())
+      source.requests[0](Result.success(peers))
       runCurrent()
       advanceTimeBy(600_000)
-      assertEquals(1, requests.size)
-      source.peerChanges.value++
       runCurrent()
+      assertEquals(1, source.requests.size)
+      source.netmap.value = shareMap().copy(Peers = listOf(Tailcfg.Node(StableID = "phone")))
+      runCurrent()
+      assertEquals(2, source.requests.size)
+      assertTrue(source.jobs[1].isActive)
       vm.retryDiscovery()
       runCurrent()
-      assertEquals(3, requests.size)
-      requests[2](Result.success(TaildropPeers(emptyList(), emptyList())))
-      requests[1](Result.failure(Exception("stale")))
+      assertEquals(3, source.requests.size)
+      assertTrue(source.jobs[1].isCancelled)
+      assertTrue(source.jobs[2].isActive)
+      source.requests[2](Result.success(peers))
+      source.requests[1](Result.failure(Exception("stale")))
       runCurrent()
       assertFalse(vm.loadFailed.value)
       assertFalse(vm.loading.value)
@@ -329,15 +312,13 @@ class WaymeshReliabilityTest {
       runCurrent()
       vm.retryDiscovery()
       runCurrent()
-      assertEquals(3, requests.size)
-      job.cancel()
+      assertEquals(3, source.requests.size)
+      job.cancelAndJoin()
       source.state.value = Ipn.State.Running
       runCurrent()
-      assertEquals(3, requests.size)
+      assertEquals(3, source.requests.size)
     } finally {
-      job.cancel()
-      vm.viewModelScope.cancel()
-      Dispatchers.resetMain()
+      vm.stopAndJoin(job)
     }
   }
 }

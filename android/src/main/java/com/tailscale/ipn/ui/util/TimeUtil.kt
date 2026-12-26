@@ -59,17 +59,12 @@ object TimeUtil {
     }
   }
 
-  fun epochMillisFromGoTime(goTime: String): Long {
-    val ta = DateTimeFormatter.ISO_OFFSET_DATE_TIME.parse(goTime)
-    val i = Instant.from(ta)
-    return i.toEpochMilli()
-  }
+  private fun instantFromGoTime(goTime: String): Instant =
+      Instant.from(DateTimeFormatter.ISO_OFFSET_DATE_TIME.parse(goTime))
 
-  fun dateFromGoString(goTime: String): Date {
-    val ta = DateTimeFormatter.ISO_OFFSET_DATE_TIME.parse(goTime)
-    val i = Instant.from(ta)
-    return Date.from(i)
-  }
+  fun epochMillisFromGoTime(goTime: String): Long = instantFromGoTime(goTime).toEpochMilli()
+
+  fun dateFromGoString(goTime: String): Date = Date.from(instantFromGoTime(goTime))
 
   // Parses a Go duration string (e.g. "2h3.2m4s") and returns a Java Duration object.
   // Returns null if the input string is not a valid Go duration or contains

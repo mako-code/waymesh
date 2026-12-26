@@ -42,7 +42,6 @@ import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.LoadingIndicator
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerNav
 import com.tailscale.ipn.ui.viewModel.RunExitNodeViewModel
-import com.tailscale.ipn.ui.viewModel.RunExitNodeViewModelFactory
 import kotlinx.coroutines.launch
 
 @Composable
@@ -50,8 +49,7 @@ fun RunExitNodeView(
     exitNodePickerNav: ExitNodePickerNav,
     dataSource: RunExitNodeDataSource,
 ) {
-  val factory = remember(dataSource) { RunExitNodeViewModelFactory(dataSource) }
-  val runExitNodeViewModel: RunExitNodeViewModel = viewModel(factory = factory)
+  val runExitNodeViewModel: RunExitNodeViewModel = viewModel { RunExitNodeViewModel(dataSource) }
   val isRunningExitNode by runExitNodeViewModel.isRunningExitNode.collectAsStateWithLifecycle()
   val actionScope = rememberCoroutineScope()
   val reportFailure = rememberWriteFailure()
@@ -67,7 +65,6 @@ fun RunExitNodeView(
                   try {
                     if (runExitNodeViewModel.setRunningExitNode(isOn = shouldRun).isFailure) {
                       reportFailure()
-                      return@launch
                     }
                   } finally {
                     LoadingIndicator.stop()
@@ -86,7 +83,7 @@ private fun RunExitNodeGraphic() {
   fun ArrowForward() {
     Icon(
         Icons.AutoMirrored.Outlined.ArrowForward,
-        "Arrow Forward",
+        contentDescription = null,
         modifier = Modifier.size(24.dp),
         tint = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -99,21 +96,21 @@ private fun RunExitNodeGraphic() {
   ) {
     Icon(
         painter = painterResource(id = R.drawable.computer),
-        "Computer icon",
+        contentDescription = null,
         tint = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.size(36.dp),
     )
     ArrowForward()
     Icon(
         painter = painterResource(id = R.drawable.android),
-        "Android icon",
+        contentDescription = null,
         tint = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.size(36.dp),
     )
     ArrowForward()
     Icon(
         painter = painterResource(id = R.drawable.globe),
-        "Globe icon",
+        contentDescription = null,
         tint = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.size(36.dp),
     )
@@ -161,30 +158,26 @@ private fun RunExitNodeScreen(
                 active = state.isRunningExitNode,
             )
 
-        if (state.isRunningExitNode) {
-          Text(
-              stringResource(R.string.running_as_exit_node),
-              fontFamily = MaterialTheme.typography.titleLarge.fontFamily,
-              fontSize = MaterialTheme.typography.titleLarge.fontSize,
-              fontWeight = FontWeight.SemiBold,
-          )
-          Text(stringResource(R.string.run_exit_node_explainer_running))
-        } else {
-          Text(
-              stringResource(R.string.run_this_device_as_an_exit_node),
-              fontFamily = MaterialTheme.typography.titleLarge.fontFamily,
-              fontSize = MaterialTheme.typography.titleLarge.fontSize,
-              fontWeight = FontWeight.SemiBold,
-          )
-          Text(stringResource(R.string.run_exit_node_explainer))
-        }
+        val (title, explainer) =
+            if (state.isRunningExitNode) {
+              R.string.running_as_exit_node to R.string.run_exit_node_explainer_running
+            } else {
+              R.string.run_this_device_as_an_exit_node to R.string.run_exit_node_explainer
+            }
+        Text(
+            stringResource(title),
+            fontFamily = MaterialTheme.typography.titleLarge.fontFamily,
+            fontSize = MaterialTheme.typography.titleLarge.fontSize,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(stringResource(explainer))
         Text(stringResource(R.string.run_exit_node_caution))
 
         Button(onClick = state.toggleExitNode) {
           if (state.isRunningExitNode) {
             Text(stringResource(R.string.stop_running_as_exit_node))
           } else {
-            Text(stringResource(R.string.start_running_as_exit_node))
+            Text(stringResource(R.string.run_as_exit_node))
           }
         }
         Spacer(modifier = Modifier.size(24.dp))
@@ -205,16 +198,7 @@ private fun RunExitNodePreview() {
                 isRunningExitNode = isRunning,
                 toggleExitNode = { isRunning = !isRunning },
             ),
-        nav =
-            ExitNodePickerNav(
-                onNavigateBackHome = {},
-                onNavigateBackToExitNodes = {},
-                onNavigateToMullvad = {},
-                onNavigateToMullvadInfo = {},
-                onNavigateBackToMullvad = {},
-                onNavigateToMullvadCountry = {},
-                onNavigateToRunAsExitNode = {},
-            ),
+        nav = previewExitNodePickerNav(),
         isTv = false,
     )
   }

@@ -37,13 +37,17 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.components.SettingsPage
 import com.tailscale.ipn.ui.components.WaymeshProgress
 import com.tailscale.ipn.ui.components.deviceIcon
 import com.tailscale.ipn.ui.dataSource.PeerDetailsDataSource
+import com.tailscale.ipn.ui.model.GoZeroTimeString
 import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.theme.off
@@ -55,7 +59,6 @@ import com.tailscale.ipn.ui.util.TimeUtil
 import com.tailscale.ipn.ui.util.copyText
 import com.tailscale.ipn.ui.util.itemsWithDividers
 import com.tailscale.ipn.ui.viewModel.PeerDetailsViewModel
-import com.tailscale.ipn.ui.viewModel.PeerDetailsViewModelFactory
 import com.tailscale.ipn.ui.viewModel.PeerSettingInfo
 import com.tailscale.ipn.ui.viewModel.PingViewModel
 import kotlinx.coroutines.delay
@@ -68,21 +71,21 @@ fun PeerDetailsView(
     dataSource: PeerDetailsDataSource,
     pingViewModel: PingViewModel = viewModel(),
 ) {
-  val factory =
-      remember(nodeId, pingViewModel, dataSource) {
-        PeerDetailsViewModelFactory(nodeId, pingViewModel, dataSource)
-      }
-  val peerDetailsViewModel: PeerDetailsViewModel = viewModel(factory = factory)
+  val peerDetailsViewModel: PeerDetailsViewModel = viewModel {
+    PeerDetailsViewModel(nodeId, pingViewModel, dataSource)
+  }
 
   val isPinging by peerDetailsViewModel.isPinging.collectAsStateWithLifecycle()
   val favorites by peerDetailsViewModel.favorites.collectAsStateWithLifecycle()
   val isWriting by peerDetailsViewModel.isWritingFavorites.collectAsStateWithLifecycle()
   val selected by peerDetailsViewModel.selection.collectAsStateWithLifecycle()
+  // The peer or its entire heading can leave composition while the picker is in front.
+  val pickFiles = rememberFilePicker(nodeId)
   val current = selected
   if (current == null) {
     val hasMap by peerDetailsViewModel.hasMap.collectAsStateWithLifecycle()
     SettingsPage(R.string.wm_details, onNavigateBack, isTv = isAndroidTV()) {
-      // The map can take a moment after a restart, and never arrives while disconnected.
+      // A fresh map can take a moment after a restart.
       val timedOut by
           produceState(false) {
             delay(12_000)
@@ -102,12 +105,16 @@ fun PeerDetailsView(
     return
   }
 
+  val ipnState by dataSource.state.collectAsStateWithLifecycle()
+  val vpnActive by dataSource.vpnActive.collectAsStateWithLifecycle()
+  val connected = current.connected(ipnState, vpnActive)
   val isPinned = favorites?.isFavoriteDevice(current.node.StableID) == true
   val state =
-      remember(current, isWriting, isPinned) {
+      remember(current, connected, isWriting, isPinned) {
         PeerDetailsUIState(
             node = current.node,
             isSelf = current.isSelf,
+            connected = connected,
             sameOwner = current.sameOwner,
             isWriting = isWriting,
             isPinned = isPinned,
@@ -117,6 +124,7 @@ fun PeerDetailsView(
   PeerDetailsScreen(
       state = state,
       startPing = { peerDetailsViewModel.startPing() },
+      pickFiles = pickFiles,
       togglePin = { peerDetailsViewModel.togglePin() },
       onBack = onNavigateBack,
       isTv = isAndroidTV(),
@@ -178,18 +186,30 @@ private fun ValueRow(
 private data class PeerDetailsUIState(
     val node: Tailcfg.Node,
     val isSelf: Boolean,
+    val connected: Boolean,
     val sameOwner: Boolean,
     val isWriting: Boolean,
     val isPinned: Boolean,
 ) {
-  val connected = isSelf || node.Online == true
   val connectionLabel = if (connected) R.string.connected else R.string.not_connected
+}
+
+// Relative times change even when no new map arrives. Refresh immediately
+// on each resume, then at the smallest unit shown by the labels.
+internal suspend fun Lifecycle.refreshPeerTimes(refresh: () -> Unit) {
+  repeatOnLifecycle(Lifecycle.State.RESUMED) {
+    while (true) {
+      refresh()
+      delay(60_000)
+    }
+  }
 }
 
 @Composable
 private fun PeerDetailsScreen(
     state: PeerDetailsUIState,
     startPing: () -> Unit,
+    pickFiles: () -> Unit,
     togglePin: () -> Unit,
     onBack: () -> Unit,
     isTv: Boolean,
@@ -200,10 +220,17 @@ private fun PeerDetailsScreen(
       remember(state.node.nameWithoutTrailingDot, state.node.Addresses) {
         state.node.displayAddresses.distinctBy { it.address }
       }
+  val lastSeen = state.node.LastSeen.takeUnless { state.connected || it == GoZeroTimeString }
+  val hasRelativeTime = !state.node.keyDoesNotExpire || !lastSeen.isNullOrEmpty()
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  val revision by
+      produceState(0, lifecycle, hasRelativeTime) {
+        if (hasRelativeTime) lifecycle.refreshPeerTimes { value++ }
+      }
   val details =
-      remember(state.node.Hostinfo.OS, state.node.KeyExpiry, state.node.LastSeen, state.connected) {
-        val lastSeen = if (state.connected) null else TimeUtil.lastSeenLabel(state.node.LastSeen)
-        listOfNotNull(lastSeen?.let { PeerSettingInfo(R.string.last_seen, it) }) + state.node.info
+      remember(state.node.Hostinfo.OS, state.node.KeyExpiry, lastSeen, revision) {
+        val seen = TimeUtil.lastSeenLabel(lastSeen)
+        listOfNotNull(seen?.let { PeerSettingInfo(R.string.last_seen, it) }) + state.node.info
       }
   SettingsPage(
       R.string.wm_details,
@@ -287,10 +314,14 @@ private fun PeerDetailsScreen(
                   modifier = Modifier.weight(1f).heightIn(min = 50.dp),
               ) {
                 Icon(painterResource(R.drawable.wm_pulse), null, Modifier.size(20.dp))
-                Text(stringResource(R.string.wm_ping), Modifier.padding(start = 8.dp))
+                Text(stringResource(R.string.ping), Modifier.padding(start = 8.dp))
               }
               if (state.sameOwner)
-                  SendFilesButton(Modifier.weight(1f), node.StableID, node.Online == true)
+                  SendFilesButton(
+                      Modifier.weight(1f),
+                      enabled = node.Online == true,
+                      onClick = pickFiles,
+                  )
             }
           }
         }
@@ -354,11 +385,13 @@ private fun PeerDetailsPreview() {
                         Name = "node.taiilscale.ts.net",
                     ),
                 isSelf = false,
+                connected = false,
                 sameOwner = true,
                 isWriting = false,
                 isPinned = true,
             ),
         startPing = {},
+        pickFiles = {},
         togglePin = {},
         onBack = {},
         isTv = false,

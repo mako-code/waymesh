@@ -64,10 +64,7 @@ class Ipn {
       var PeersRemoved: List<NodeID>? = null,
       var UserProfiles: Map<String, Tailcfg.UserProfile>? = null,
       var BrowseToURL: String? = null,
-      var BackendLogId: String? = null,
-      var LocalTCPPort: Int? = null,
       var IncomingFiles: List<PartialFile>? = null,
-      var ClientVersion: Tailcfg.ClientVersion? = null,
       var Health: Health.State? = null,
   )
 
@@ -80,13 +77,11 @@ class Ipn {
       var LoggedOut: Boolean = false,
       var ShieldsUp: Boolean = false,
       var AdvertiseRoutes: List<String>? = null,
-      var AdvertiseTags: List<String>? = null,
       var ExitNodeID: StableNodeID? = null,
       var ExitNodeAllowLANAccess: Boolean = false,
-      var Config: Persist.Persist? = null,
-      var ForceDaemon: Boolean = false,
-      var AutoUpdate: AutoUpdatePrefs? = AutoUpdatePrefs(true, true),
       var InternalExitNodePrior: String? = null,
+      // The expression survives even after ExitNodeID resolves to a particular peer.
+      var AutoExitNode: String? = null,
   ) {
 
     // For the InternalExitNodePrior and ExitNodeId, these will treats the empty string as null to
@@ -114,12 +109,12 @@ class Ipn {
       var RouteAllSet: Boolean? = null,
       var CorpDNSSet: Boolean? = null,
       var ExitNodeIDSet: Boolean? = null,
+      var AutoExitNodeSet: Boolean? = null,
       var ExitNodeAllowLANAccessSet: Boolean? = null,
       var WantRunningSet: Boolean? = null,
       var LoggedOutSet: Boolean? = null,
       var ShieldsUpSet: Boolean? = null,
       var AdvertiseRoutesSet: Boolean? = null,
-      var ForceDaemonSet: Boolean? = null,
       var HostnameSet: Boolean? = null,
   ) {
 
@@ -145,6 +140,12 @@ class Ipn {
       set(value) {
         field = value
         ExitNodeIDSet = true
+      }
+
+    var AutoExitNode: String? = null
+      set(value) {
+        field = value
+        AutoExitNodeSet = true
       }
 
     var ExitNodeAllowLANAccess: Boolean? = null
@@ -177,24 +178,12 @@ class Ipn {
         AdvertiseRoutesSet = true
       }
 
-    var ForceDaemon: Boolean? = null
-      set(value) {
-        field = value
-        ForceDaemonSet = true
-      }
-
     var Hostname: String? = null
       set(value) {
         field = value
         HostnameSet = true
       }
   }
-
-  @Serializable
-  data class AutoUpdatePrefs(
-      var Check: Boolean? = null,
-      var Apply: Boolean? = null,
-  )
 
   @Serializable
   data class PartialFile(
@@ -240,22 +229,8 @@ class Ipn {
 
   @Serializable
   data class Options(
-      var FrontendLogID: String? = null,
       var UpdatePrefs: JsonObject? = null,
       var AuthKey: String? = null,
-  )
-}
-
-class Persist {
-  @Serializable
-  data class Persist(
-      var PrivateMachineKey: String =
-          "privkey:0000000000000000000000000000000000000000000000000000000000000000",
-      var PrivateNodeKey: String =
-          "privkey:0000000000000000000000000000000000000000000000000000000000000000",
-      var OldPrivateNodeKey: String =
-          "privkey:0000000000000000000000000000000000000000000000000000000000000000",
-      var Provider: String = "",
   )
 }
 
@@ -265,13 +240,13 @@ fun Ipn.MaskedPrefs.deepCopy(): Ipn.MaskedPrefs {
     if (this.RouteAllSet == true) it.RouteAll = this.RouteAll
     if (this.CorpDNSSet == true) it.CorpDNS = this.CorpDNS
     if (this.ExitNodeIDSet == true) it.ExitNodeID = this.ExitNodeID
+    if (this.AutoExitNodeSet == true) it.AutoExitNode = this.AutoExitNode
     if (this.ExitNodeAllowLANAccessSet == true)
         it.ExitNodeAllowLANAccess = this.ExitNodeAllowLANAccess
     if (this.WantRunningSet == true) it.WantRunning = this.WantRunning
     if (this.LoggedOutSet == true) it.LoggedOut = this.LoggedOut
     if (this.ShieldsUpSet == true) it.ShieldsUp = this.ShieldsUp
     if (this.AdvertiseRoutesSet == true) it.AdvertiseRoutes = this.AdvertiseRoutes
-    if (this.ForceDaemonSet == true) it.ForceDaemon = this.ForceDaemon
     if (this.HostnameSet == true) it.Hostname = this.Hostname
   }
 }

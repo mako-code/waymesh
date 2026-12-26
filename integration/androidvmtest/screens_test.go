@@ -17,16 +17,39 @@ const (
 )
 
 func isVPNConsentOK(n uiNode) bool {
-	return n.Package == vpnDialogsPackage && n.ResourceID == "android:id/button1"
+	return n.Package == vpnDialogsPackage && n.ResourceID == "android:id/button1" && n.actionable()
 }
 
-func isCheckedSwitch(n uiNode) bool {
-	return n.Checkable && n.Checked
+func checkedSwitch(label func(uiNode) bool) func(uiNode) bool {
+	return func(n uiNode) bool { return n.Checkable && n.Checked && n.holds(label) }
 }
 
-func requireNoDebugPolicies(t *testing.T) {
+func TestCheckedSwitch(t *testing.T) {
+	// A selected peer on the globe also appears as a checked node.
+	peer := uiNode{Checkable: true, Checked: true, Text: "peer"}
+	for _, tt := range []struct {
+		label uiNode
+		match func(uiNode) bool
+	}{
+		{uiNode{Desc: "Connection"}, withDesc("Connection")},
+		{uiNode{Text: "Use Tailscale DNS"}, withText("Use Tailscale DNS")},
+	} {
+		match := checkedSwitch(tt.match)
+		row := uiNode{Checkable: true, Children: []uiNode{tt.label}}
+		screen := uiScreen{nodes: []uiNode{peer, row}}
+		if screen.has(match) {
+			t.Errorf("selected peer masked an unchecked switch for %+v", tt.label)
+		}
+		screen.nodes[1].Checked = true
+		if got, ok := screen.find(match); !ok || !got.holds(tt.match) {
+			t.Errorf("did not find the checked switch for %+v", tt.label)
+		}
+	}
+}
+
+func requireNoDebugPolicies(t *testing.T, apk string) {
 	t.Helper()
-	r, err := zip.OpenReader(*apkPath)
+	r, err := zip.OpenReader(apk)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,24 +90,19 @@ func openSettings(t *testing.T, e *androidEnv) {
 	waitForAppNode(t, e, settings, withText(settings))
 }
 
-func dismissForeignApp(t *testing.T, e *androidEnv, pkg string) {
+// A transient system window can disappear before a BACK key lands, sending
+// the app to the background during activity recreation. Wait without input.
+func pollAppUI(t *testing.T, e *androidEnv, what string, step func(uiScreen) bool) {
 	t.Helper()
-	if pkg == vpnDialogsPackage || strings.HasSuffix(pkg, ".permissioncontroller") {
-		return
-	}
-	t.Logf("%s is in front of %s, pressing BACK", pkg, androidPackage)
-	e.adb.shell(t, "input", "keyevent", "KEYCODE_BACK")
+	pollUI(t, e.adb, what, func(s uiScreen) bool {
+		return s.pkg() == androidPackage && step(s)
+	})
 }
 
-// waitForAppNode presses BACK while another app, such as a login browser, is in front.
 func waitForAppNode(t *testing.T, e *androidEnv, what string, match func(uiNode) bool) uiNode {
 	t.Helper()
 	var found uiNode
-	pollUI(t, e.adb, what, func(s uiScreen) bool {
-		if s.pkg() != androidPackage {
-			dismissForeignApp(t, e, s.pkg())
-			return false
-		}
+	pollAppUI(t, e, what, func(s uiScreen) bool {
 		if e.dismissDialog != nil {
 			if action, ok := e.dismissDialog(s); ok {
 				e.dismissDialog = nil
@@ -102,11 +120,8 @@ func waitForAppNode(t *testing.T, e *androidEnv, what string, match func(uiNode)
 func waitForConnected(t *testing.T, e *androidEnv) {
 	t.Helper()
 	connected := appString(t, strConnected)
-	pollUI(t, e.adb, "the VPN switch on with the Connected status", func(s uiScreen) bool {
-		if s.pkg() != androidPackage {
-			dismissForeignApp(t, e, s.pkg())
-			return false
-		}
-		return s.has(withText(connected)) && s.has(isCheckedSwitch)
+	vpn := checkedSwitch(withDesc(appString(t, strConnection)))
+	pollAppUI(t, e, "the VPN switch on with the Connected status", func(s uiScreen) bool {
+		return s.has(withText(connected)) && s.has(vpn)
 	})
 }

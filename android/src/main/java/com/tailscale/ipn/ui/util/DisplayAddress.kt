@@ -12,7 +12,7 @@ class DisplayAddress(ip: String) {
 
   val type: addrType =
       when {
-        ip.isIPV6() -> addrType.V6
+        ':' in ip -> addrType.V6
         ip.isIPV4() -> addrType.V4
         else -> addrType.MagicDNS
       }
@@ -29,10 +29,6 @@ class DisplayAddress(ip: String) {
         addrType.MagicDNS -> ip
         else -> ip.split("/").first()
       }
-}
-
-fun String.isIPV6(): Boolean {
-  return this.contains(":")
 }
 
 fun String.isIPV4(): Boolean {

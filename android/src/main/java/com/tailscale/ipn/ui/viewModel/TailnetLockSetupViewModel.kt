@@ -6,58 +6,55 @@ package com.tailscale.ipn.ui.viewModel
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.R
+import com.tailscale.ipn.awaitSingleCallback
 import com.tailscale.ipn.ui.dataSource.TailnetLockSetupDataSource
 import com.tailscale.ipn.ui.model.IpnState
-import kotlin.coroutines.resume
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.suspendCancellableCoroutine
-
-class TailnetLockSetupViewModelFactory(
-    private val dataSource: TailnetLockSetupDataSource,
-) : ViewModelProvider.Factory {
-  @Suppress("UNCHECKED_CAST")
-  override fun <T : ViewModel> create(modelClass: Class<T>): T {
-    if (modelClass.isAssignableFrom(TailnetLockSetupViewModel::class.java)) {
-      return TailnetLockSetupViewModel(dataSource) as T
-    }
-    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-  }
-}
 
 data class StatusItem(@param:StringRes val title: Int, @param:DrawableRes val icon: Int)
+
+sealed interface TailnetLockSetupState {
+  data object Loading : TailnetLockSetupState
+
+  data object Failed : TailnetLockSetupState
+
+  data class Loaded(
+      val statusItems: List<StatusItem>,
+      val nodeKey: String?,
+      val tailnetLockTlPubKey: String?,
+  ) : TailnetLockSetupState
+}
 
 class TailnetLockSetupViewModel(
     private val dataSource: TailnetLockSetupDataSource,
 ) : ViewModel() {
 
-  private val _statusItems = MutableStateFlow<List<StatusItem>>(emptyList())
-  val statusItems: StateFlow<List<StatusItem>> = _statusItems.asStateFlow()
+  private val _uiState = MutableStateFlow<TailnetLockSetupState>(TailnetLockSetupState.Loading)
+  val uiState: StateFlow<TailnetLockSetupState> = _uiState.asStateFlow()
 
-  private val _nodeKey = MutableStateFlow<String?>(null)
-  val nodeKey: StateFlow<String?> = _nodeKey.asStateFlow()
-
-  private val _tailnetLockKey = MutableStateFlow<String?>(null)
-  val tailnetLockKey: StateFlow<String?> = _tailnetLockKey.asStateFlow()
-
-  suspend fun load() = suspendCancellableCoroutine { continuation ->
-    dataSource.loadStatus(viewModelScope) { result ->
-      if (!continuation.isActive) return@loadStatus
-      _statusItems.value = generateStatusItems(result.getOrNull())
-      _nodeKey.value = displayLockKey(result.getOrNull()?.NodeKey)
-      _tailnetLockKey.value = displayLockKey(result.getOrNull()?.PublicKey)
-      continuation.resume(Unit)
-    }
+  suspend fun load() {
+    _uiState.value = TailnetLockSetupState.Loading
+    val result =
+        awaitSingleCallback<IpnState.NetworkLockStatus> {
+          dataSource.tailnetLockStatus(viewModelScope, it)
+        }
+    val status = result.getOrNull()
+    _uiState.value =
+        if (status?.Enabled == null) TailnetLockSetupState.Failed
+        else
+            TailnetLockSetupState.Loaded(
+                statusItems = generateStatusItems(status),
+                nodeKey = displayLockKey(status.NodeKey),
+                tailnetLockTlPubKey = displayLockKey(status.PublicKey),
+            )
   }
 
-  fun generateStatusItems(networkLockStatus: IpnState.NetworkLockStatus?): List<StatusItem> =
+  private fun generateStatusItems(status: IpnState.NetworkLockStatus): List<StatusItem> =
       buildList {
-        val status = networkLockStatus ?: return@buildList
-
         val enabled = status.Enabled == true
         add(
             StatusItem(

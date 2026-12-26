@@ -10,9 +10,6 @@ import androidx.work.ForegroundInfo;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
-/**
- * A worker that exists to support IPNReceiver.
- */
 public final class StopVPNWorker extends Worker {
 
     public StopVPNWorker(
@@ -37,7 +34,6 @@ public final class StopVPNWorker extends Worker {
         if (com.tailscale.ipn.mdm.MDMSettings.INSTANCE.getForceEnabled().getFlow().getValue().getValue()) {
             return Result.failure();
         }
-        UninitializedApp.get().stopVPN();
-        return Result.success();
+        return UninitializedApp.get().stopVPN() ? Result.success() : Result.failure();
     }
 }

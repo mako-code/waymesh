@@ -112,8 +112,23 @@ The script reports additional frames, frames Android marked janky, cumulative pr
 
 - `make docker-shell` provides the containerized toolchain. Docker helper targets retain a local Android directory across runs.
 - `nix develop` provides the Nix toolchain with an SDK under `./android-sdk`. Install the SDK components before the first build.
-- `make android-smoke-test` and `make android-integration-test` run the Docker emulator suites. The CI smoke workflow builds a minified x86-64 APK from the checkout with a disposable key. Use a disposable emulator for these suites because they reset the app. On a Mac, run `./tool/go test ./integration/androidvmtest -count=1 -v -timeout=40m -android.serial=emulator-5554 -android.goarch=arm64 -android.apk="$APK" -run '^TestAndroidSmoke$'` against a running ARM64 emulator instead, with `kotlinc` on the PATH and `WAYMESH_SMOKE_RELEASE=1` for a release build. Always name the emulator, so that a connected phone is never reset. The current [verification report](verification.md) distinguishes manual tests from these suites.
+- `make android-smoke-test` and `make android-integration-test` build a debug APK and run the Docker emulator suites. Use each suite as the only Make goal. The suites share an emulator and results directory, and another target can overwrite the APK. Pass Go test flags directly, without `-args` or `--`. Append `-run` to either target to use an existing APK. Set `DEBUG_APK` to a checkout-relative filename to override `tailscale-debug.apk`. The CI smoke workflow builds a minified x86-64 APK from the checkout with a disposable key. The current [verification report](verification.md) distinguishes manual tests from these suites.
 - `cd android && ./gradlew lintDebug` runs full lint for the debug variant.
+
+### Run the emulator tests directly
+
+Use a disposable emulator with user 0 unlocked and no other user accounts or work profiles. The tests clear Waymesh app data and change device settings. Supply its serial with `-android.serial` or `ANDROID_SERIAL`. Before installing either app, the harness checks the emulator, users and APK package. Installing for user 0 still replaces the device-wide APK.
+
+Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` to the SDK directory. In addition to the packages from `make androidsdk`, the test probe needs `sdkmanager 'build-tools;34.0.0' 'platforms;android-34'`. Put `kotlinc`, `keytool`, `zip` and `adb` on your PATH, or supply the path to `adb` with `-android.adb`.
+
+On an Apple silicon Mac with a running ARM64 emulator, replace `emulator-5554` with its serial and run the smoke suite against the debug APK.
+
+```sh
+./tool/go test ./integration/androidvmtest -count=1 -v -timeout=40m -run '^TestAndroidSmoke$' \
+    -android.serial=emulator-5554 -android.goarch=arm64 -android.apk="$PWD/tailscale-debug.apk"
+```
+
+To smoke-test a signed release APK, set `WAYMESH_SMOKE_RELEASE=1` for that command and pass its absolute path to `-android.apk`. `TestAndroidAuthKeyLogin` requires a debug APK.
 
 ## CI coverage and caching
 

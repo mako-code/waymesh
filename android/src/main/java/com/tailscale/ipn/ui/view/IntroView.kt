@@ -48,7 +48,7 @@ fun IntroView(onContinue: () -> Unit) {
       com.tailscale.ipn.ui.components.DeviceGlobe(Modifier.width(360.dp))
       Spacer(Modifier.height(22.dp))
       Text(
-          stringResource(R.string.wm_header),
+          stringResource(R.string.setup_welcome),
           modifier = Modifier.liftIn(scene, .14f),
           style = MaterialTheme.typography.headlineLarge,
           textAlign = TextAlign.Center,

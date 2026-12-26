@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Do not allow system backups, including in device-transfer which ignores allowBackup, to not break Tailscale when restoring -->
-<!-- It would be nice to have only preferences backed up or some mechanism in-app to solve issues caused by KeyStore not being backed up -->
+<!-- Exclude preferences from backup and device transfer because Android KeyStore keys do not transfer. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root"/>

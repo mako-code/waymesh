@@ -7,7 +7,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Bundle
 import com.tailscale.ipn.mdm.MDMSettings
-import org.junit.After
+import com.tailscale.ipn.mdm.withTestPolicies
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,15 +21,9 @@ class ExternalAutomationTest {
     on { getSharedPreferences(any(), any()) } doReturn prefs
   }
 
-  private fun loadPolicy(restrictions: Bundle?) {
-    MDMSettings.loadFrom(lazy { MemoryPreferences() }, restrictions)
-  }
-
-  @After fun unmanaged() = loadPolicy(null)
-
   @Test
-  fun rejectsOtherAppsUntilTheUserOptsIn() {
-    loadPolicy(null)
+  fun rejectsOtherAppsUntilTheUserOptsIn() = withTestPolicies { policyPrefs ->
+    MDMSettings.loadFrom(policyPrefs, null)
 
     assertFalse(ExternalAutomation.allowed(context))
     ExternalAutomation.setAllowed(context, true)
@@ -39,18 +33,20 @@ class ExternalAutomationTest {
   }
 
   @Test
-  fun managedDeviceRejectsOtherAppsEvenAfterOptIn() {
+  fun managedDeviceRejectsOtherAppsEvenAfterOptIn() = withTestPolicies { policyPrefs ->
+    MDMSettings.loadFrom(policyPrefs, null)
     ExternalAutomation.setAllowed(context, true)
+    assertTrue(ExternalAutomation.allowed(context))
 
-    // A non-empty restrictions bundle means an MDM provider manages the device.
-    loadPolicy(mock<Bundle>())
+    MDMSettings.loadFrom(policyPrefs, mock<Bundle> { on { isEmpty } doReturn false })
 
     assertFalse(ExternalAutomation.allowed(context))
   }
 }
 
-private class MemoryPreferences : SharedPreferences {
+internal class MemoryPreferences : SharedPreferences {
   private val values = mutableMapOf<String, Any?>()
+  var commitResult = true
 
   override fun getAll(): Map<String, *> = values.toMap()
 
@@ -98,8 +94,9 @@ private class MemoryPreferences : SharedPreferences {
     override fun clear() = apply { values.clear() }
 
     override fun commit(): Boolean {
+      // Android updates the in-memory values even if the disk write fails.
       apply()
-      return true
+      return commitResult
     }
 
     override fun apply() {

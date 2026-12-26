@@ -46,7 +46,6 @@ class AppViewModel(application: Application, private val taildropPrompt: Flow<Un
   // VpnServiceBuilder.establish, and consumed by UI to reflect VPN state.
   val _vpnActive = MutableStateFlow(false)
   val vpnActive: StateFlow<Boolean> = _vpnActive
-  // Select Taildrop directory
   // A transfer can arrive while there is no Activity to collect a prompt.
   private val directoryRequests =
       kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
@@ -67,16 +66,12 @@ class AppViewModel(application: Application, private val taildropPrompt: Flow<Un
     }
   }
 
-  fun requestDirectoryPicker() {
-    directoryRequests.trySend(Unit)
-  }
-
   private suspend fun checkIfTaildropDirectorySelected() {
     val valid =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
           ShareFileHelper.hasValidTaildropDir()
         }
-    if (!valid) requestDirectoryPicker()
+    if (!valid) directoryRequests.trySend(Unit)
   }
 
   fun setVpnActive(isActive: Boolean) {

@@ -7,7 +7,6 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.util.Log
 import com.tailscale.ipn.util.TSLog
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -80,15 +79,12 @@ object NetworkChangeCallback {
   // All currently active non-VPN networks we know about.
   private val activeNetworks = mutableMapOf<Network, NetworkInfo>()
   private var lastPublishedNetwork: PublishedNetwork? = null
-  private var dnsConfig: DnsConfig? = null
+  private var monitoringStarted = false
 
   // Cached chosen default network for outbound sockets.
   @Volatile
   var cachedDefaultNetwork: Network? = null
     private set
-
-  // Cached info for the chosen default network.
-  @Volatile private var cachedDefaultNetworkInfo: NetworkInfo? = null
 
   // Convenience: cached interface name for logging.
   @Volatile
@@ -101,11 +97,8 @@ object NetworkChangeCallback {
     underlyingNetworkListener = listener
   }
 
-  // monitorDnsChanges sets up a network callback to monitor changes to the
-  // system's network state and update the DNS configuration when interfaces
-  // become available or properties of those interfaces change.
-  fun monitorDnsChanges(connectivityManager: ConnectivityManager, dns: DnsConfig) {
-    lock.withLock { dnsConfig = dns }
+  fun monitorDnsChanges(connectivityManager: ConnectivityManager) {
+    lock.withLock { monitoringStarted = true }
     val networkConnectivityRequest =
         NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -115,10 +108,8 @@ object NetworkChangeCallback {
     // Observe all non-VPN networks. Capabilities can make a new network
     // preferred before its LinkProperties have arrived.
     //
-    // Note that we can't use registerDefaultNetworkCallback because the
-    // default network used by Tailscale will always show up with capability
-    // NOT_VPN=false, and we must filter out NOT_VPN networks to avoid routing
-    // loops.
+    // registerDefaultNetworkCallback can report our own VPN. Require NOT_VPN
+    // to avoid routing loops.
     connectivityManager.registerNetworkCallback(
         networkConnectivityRequest,
         object : ConnectivityManager.NetworkCallback() {
@@ -159,7 +150,7 @@ object NetworkChangeCallback {
               info.candidate = candidate
 
               if (recomputeDefaultNetworkLocked("onCapabilitiesChanged")) {
-                maybeUpdateDNSConfig("onCapabilitiesChanged", dns)
+                maybeUpdateDNSConfig("onCapabilitiesChanged")
               }
             }
           }
@@ -176,7 +167,7 @@ object NetworkChangeCallback {
                   recomputeDefaultNetworkLocked("onLinkPropertiesChanged") ||
                       network == cachedDefaultNetwork
               ) {
-                maybeUpdateDNSConfig("onLinkPropertiesChanged", dns)
+                maybeUpdateDNSConfig("onLinkPropertiesChanged")
               }
             }
           }
@@ -192,7 +183,7 @@ object NetworkChangeCallback {
                   recomputeDefaultNetworkLocked("onLost") ||
                       network == lastPublishedNetwork?.network
               ) {
-                maybeUpdateDNSConfig("onLost", dns)
+                maybeUpdateDNSConfig("onLost")
               }
             }
           }
@@ -202,7 +193,7 @@ object NetworkChangeCallback {
 
   /** Applies a changed DNS choice without waiting for the network to change. */
   fun republishDns() {
-    lock.withLock { dnsConfig?.let { maybeUpdateDNSConfig("republishDns", it) } }
+    lock.withLock { if (monitoringStarted) maybeUpdateDNSConfig("republishDns") }
   }
 
   // pickDefaultNetwork returns a non-VPN network to use as the 'default'
@@ -236,7 +227,6 @@ object NetworkChangeCallback {
     cachedDefaultNetwork = newNetwork
 
     val info = if (newNetwork != null) activeNetworks[newNetwork] else null
-    cachedDefaultNetworkInfo = info
     cachedDefaultInterfaceName = info?.linkProps?.interfaceName
     val validated = info?.candidate?.validated == true
     validatedNetwork.value = newNetwork?.takeIf { validated }
@@ -264,9 +254,7 @@ object NetworkChangeCallback {
     return false
   }
 
-  // maybeUpdateDNSConfig will maybe update our DNS configuration based on the
-  // current set of active Networks.
-  private fun maybeUpdateDNSConfig(why: String, dns: DnsConfig) {
+  private fun maybeUpdateDNSConfig(why: String) {
     val defaultNetwork = cachedDefaultNetwork
     val next =
         if (defaultNetwork == null) {
@@ -274,15 +262,10 @@ object NetworkChangeCallback {
           // last DNS configuration until a replacement network has link properties.
           PublishedNetwork(null, "", "", "")
         } else {
-          val info = cachedDefaultNetworkInfo
-          if (info == null) {
-            Log.w(TAG, "$why: no info for default network; not updating DNS")
-            return
-          }
           // Don't publish incomplete properties for a newly selected network.
           // Retain the previously applied configuration while that network still
           // exists; otherwise publish an offline snapshot to clear stale routing.
-          val props = info.linkProps
+          val props = activeNetworks.getValue(defaultNetwork).linkProps
           if (props == null) {
             val publishedNetwork = lastPublishedNetwork?.network
             if (publishedNetwork == null || publishedNetwork in activeNetworks) {
@@ -305,9 +288,6 @@ object NetworkChangeCallback {
 
     if (next == lastPublishedNetwork) return
     lastPublishedNetwork = next
-    if (next.network != null) {
-      dns.updateDNSFromNetwork(next.dnsConfig)
-    }
     TSLog.d(TAG, "$why: updated network config for iface=${next.interfaceName}")
     Libtailscale.onAndroidNetworkChanged(
         next.interfaceName,

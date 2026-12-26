@@ -4,10 +4,10 @@
 package com.tailscale.ipn.ui.viewModel
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.ui.dataSource.PeerDetailsDataSource
 import com.tailscale.ipn.ui.model.Favorites
+import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.StableNodeID
 import com.tailscale.ipn.ui.model.Tailcfg
@@ -26,25 +26,15 @@ internal data class PeerSelection(
     val node: Tailcfg.Node,
     val isSelf: Boolean,
     val sameOwner: Boolean,
-)
+) {
+  // The last map can still report this device online after the VPN stops.
+  fun connected(state: Ipn.State, vpnActive: Boolean): Boolean =
+      if (isSelf) state == Ipn.State.Running && vpnActive else node.Online == true
+}
 
 internal fun Netmap.NetworkMap?.selectionFor(id: StableNodeID): PeerSelection? {
   val peer = this?.getPeer(id) ?: return null
   return PeerSelection(peer, SelfNode.StableID == peer.StableID, SelfNode.User == peer.User)
-}
-
-class PeerDetailsViewModelFactory(
-    private val nodeId: StableNodeID,
-    private val pingViewModel: PingViewModel,
-    private val dataSource: PeerDetailsDataSource,
-) : ViewModelProvider.Factory {
-  @Suppress("UNCHECKED_CAST")
-  override fun <T : ViewModel> create(modelClass: Class<T>): T {
-    if (modelClass.isAssignableFrom(PeerDetailsViewModel::class.java)) {
-      return PeerDetailsViewModel(nodeId, pingViewModel, dataSource) as T
-    }
-    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-  }
 }
 
 class PeerDetailsViewModel(
@@ -72,11 +62,12 @@ class PeerDetailsViewModel(
         val current = _selection.value
         if (_isPinging.value && (next == null || next.node.Key != current?.node?.Key))
             onPingDismissal()
-        // The labels don't use transport paths. Ping resolves the current
-        // node directly at the time of the request.
+        // Details show LastSeen, unlike list rows. Transport paths still
+        // only matter to ping, which resolves the node on demand.
         if (
             next?.sameOwner != current?.sameOwner ||
                 next?.isSelf != current?.isSelf ||
+                next?.node?.LastSeen != current?.node?.LastSeen ||
                 !current?.node.sameDeviceRow(next?.node)
         ) {
           _selection.value = next

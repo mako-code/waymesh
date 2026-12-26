@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -46,11 +47,27 @@ def version_key(version):
     return None
 
 
+def published(release):
+    return not release["prerelease"] and not release["draft"]
+
+
 def latest_engine():
     # CI runners share an address, and GitHub limits anonymous requests from each one.
     releases = json.loads(download(RELEASES, os.getenv("GH_TOKEN")))
-    tags = [r["tag_name"] for r in releases if not r["prerelease"] and not r["draft"]]
+    tags = [r["tag_name"] for r in releases if published(r)]
     return max(filter(version_key, tags), key=version_key)
+
+
+def engine_released(version):
+    # Older releases can be absent from the first page of the releases list.
+    try:
+        release = json.loads(download(f"{RELEASES}/tags/{version}", os.getenv("GH_TOKEN")))
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        error.close()
+        return False
+    return published(release)
 
 
 def current_engine():
@@ -58,12 +75,12 @@ def current_engine():
 
 
 def update_engine(version):
-    if version and not version_key(version):
+    if not version:
+        version = latest_engine()
+    elif not version_key(version):
         sys.exit(f"{version} is not a stable version, such as v1.106.7")
-    latest = latest_engine()
-    version = version or latest
-    if version_key(version) > version_key(latest):
-        print(f"Note: Tailscale has not released {version}. The latest release is {latest}.")
+    elif not engine_released(version):
+        print(f"Note: Tailscale has not released {version}. The latest release is {latest_engine()}.")
     # A newer engine can need a newer Go than the pinned one, and then the old
     # toolchain refuses to load it. Switch the toolchain first.
     revision = download(TOOLCHAIN.format(version)).strip()

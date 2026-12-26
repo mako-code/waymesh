@@ -21,6 +21,7 @@ import com.tailscale.ipn.R
 import com.tailscale.ipn.mdm.DebugPolicies
 import com.tailscale.ipn.mdm.MDMSetting
 import com.tailscale.ipn.mdm.MDMSettings
+import com.tailscale.ipn.mdm.SettingState
 import com.tailscale.ipn.ui.components.Header
 import com.tailscale.ipn.ui.util.AndroidTVUtil
 
@@ -70,7 +71,7 @@ fun MDMSettingView(setting: MDMSetting<*>) {
       },
       trailingContent = {
         Text(
-            if (value.isSet) value.value.toString() else "[not set]",
+            setting.debugValue(value),
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
             fontWeight = FontWeight.SemiBold,
@@ -78,3 +79,10 @@ fun MDMSettingView(setting: MDMSetting<*>) {
       },
   )
 }
+
+internal fun MDMSetting<*>.debugValue(state: SettingState<*>): String =
+    when {
+      !state.isSet -> "[not set]"
+      key == MDMSettings.authKey.key -> "[set]"
+      else -> state.value.toString()
+    }

@@ -24,8 +24,6 @@ class DeepLinkDeviceTest {
           Peers = emptyList(),
           Domain = "",
           UserProfiles = emptyMap(),
-          TKAEnabled = false,
-          DNS = null,
           AllCaps = emptyList(),
       )
 

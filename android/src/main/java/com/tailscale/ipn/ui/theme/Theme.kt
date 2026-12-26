@@ -50,15 +50,14 @@ internal fun ComponentActivity.configureWaymeshWindow() {
 }
 
 @Composable
-fun AppTheme(useDarkTheme: Boolean? = null, content: @Composable() () -> Unit) {
+fun AppTheme(content: @Composable () -> Unit) {
   val preferences = rememberAppearance()
   val dark =
-      useDarkTheme
-          ?: when (preferences.mode) {
-            1 -> false
-            2 -> true
-            else -> isSystemInDarkTheme()
-          }
+      when (preferences.mode) {
+        1 -> false
+        2 -> true
+        else -> isSystemInDarkTheme()
+      }
   val colors = paletteColors(preferences.palette, dark)
 
   val typography = remember {
@@ -245,110 +244,72 @@ val ColorScheme.customErrorContainer: Color
  */
 val ColorScheme.listItem: ListItemColors
   @Composable
-  get() {
-    val default = ListItemDefaults.colors()
-    return ListItemColors(
-        containerColor = default.containerColor,
-        headlineColor = default.headlineColor,
-        leadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        overlineColor = default.overlineColor,
-        supportingTextColor = default.supportingTextColor,
-        trailingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        disabledHeadlineColor = default.disabledHeadlineColor,
-        disabledLeadingIconColor = default.disabledLeadingIconColor,
-        disabledTrailingIconColor = default.disabledTrailingIconColor,
-    )
-  }
+  get() =
+      ListItemDefaults.colors(
+          leadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+          trailingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+      )
 
 /** Color scheme for disabled list items. */
 val ColorScheme.disabledListItem: ListItemColors
   @Composable
-  get() {
-    val default = ListItemDefaults.colors()
-    return ListItemColors(
-        containerColor = default.containerColor,
-        headlineColor = MaterialTheme.colorScheme.disabled,
-        leadingIconColor = default.leadingIconColor,
-        overlineColor = default.overlineColor,
-        supportingTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        trailingIconColor = default.trailingIconColor,
-        disabledHeadlineColor = default.disabledHeadlineColor,
-        disabledLeadingIconColor = default.disabledLeadingIconColor,
-        disabledTrailingIconColor = default.disabledTrailingIconColor,
-    )
-  }
+  get() =
+      ListItemDefaults.colors(
+          headlineColor = MaterialTheme.colorScheme.disabled,
+          supportingColor = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
 
 /** Color scheme for list items that should be styled as a surface container. */
 val ColorScheme.surfaceContainerListItem: ListItemColors
   @Composable
-  get() {
-    val default = ListItemDefaults.colors()
-    return ListItemColors(
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        headlineColor = MaterialTheme.colorScheme.onSurface,
-        leadingIconColor = MaterialTheme.colorScheme.onSurface,
-        overlineColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        supportingTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        trailingIconColor = MaterialTheme.colorScheme.onSurface,
-        disabledHeadlineColor = default.disabledHeadlineColor,
-        disabledLeadingIconColor = default.disabledLeadingIconColor,
-        disabledTrailingIconColor = default.disabledTrailingIconColor,
-    )
-  }
+  get() =
+      ListItemDefaults.colors(
+          containerColor = MaterialTheme.colorScheme.surfaceContainer,
+          headlineColor = MaterialTheme.colorScheme.onSurface,
+          leadingIconColor = MaterialTheme.colorScheme.onSurface,
+          overlineColor = MaterialTheme.colorScheme.onSurfaceVariant,
+          supportingColor = MaterialTheme.colorScheme.onSurfaceVariant,
+          trailingIconColor = MaterialTheme.colorScheme.onSurface,
+      )
 
 /** Color scheme for list items that should be styled as a primary item. */
 val ColorScheme.primaryListItem: ListItemColors
   @Composable
-  get() {
-    val default = ListItemDefaults.colors()
-    return ListItemColors(
-        containerColor = MaterialTheme.colorScheme.primary,
-        headlineColor = MaterialTheme.colorScheme.onPrimary,
-        leadingIconColor = MaterialTheme.colorScheme.onPrimary,
-        overlineColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f),
-        supportingTextColor = MaterialTheme.colorScheme.onPrimary,
-        trailingIconColor = MaterialTheme.colorScheme.onPrimary,
-        disabledHeadlineColor = default.disabledHeadlineColor,
-        disabledLeadingIconColor = default.disabledLeadingIconColor,
-        disabledTrailingIconColor = default.disabledTrailingIconColor,
-    )
-  }
+  get() =
+      ListItemDefaults.colors(
+          containerColor = MaterialTheme.colorScheme.primary,
+          headlineColor = MaterialTheme.colorScheme.onPrimary,
+          leadingIconColor = MaterialTheme.colorScheme.onPrimary,
+          overlineColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f),
+          supportingColor = MaterialTheme.colorScheme.onPrimary,
+          trailingIconColor = MaterialTheme.colorScheme.onPrimary,
+      )
 
 /** Color scheme for list items that should be styled as a warning item. */
 val ColorScheme.warningListItem: ListItemColors
   @Composable
-  get() {
-    val default = ListItemDefaults.colors()
-    return ListItemColors(
-        containerColor = MaterialTheme.colorScheme.warningContainer,
-        headlineColor = MaterialTheme.colorScheme.onWarningContainer,
-        leadingIconColor = MaterialTheme.colorScheme.onWarningContainer,
-        overlineColor = MaterialTheme.colorScheme.onWarningContainer,
-        supportingTextColor = MaterialTheme.colorScheme.onWarningContainer,
-        trailingIconColor = MaterialTheme.colorScheme.onWarningContainer,
-        disabledHeadlineColor = default.disabledHeadlineColor,
-        disabledLeadingIconColor = default.disabledLeadingIconColor,
-        disabledTrailingIconColor = default.disabledTrailingIconColor,
-    )
-  }
+  get() =
+      ListItemDefaults.colors(
+          containerColor = MaterialTheme.colorScheme.warningContainer,
+          headlineColor = MaterialTheme.colorScheme.onWarningContainer,
+          leadingIconColor = MaterialTheme.colorScheme.onWarningContainer,
+          overlineColor = MaterialTheme.colorScheme.onWarningContainer,
+          supportingColor = MaterialTheme.colorScheme.onWarningContainer,
+          trailingIconColor = MaterialTheme.colorScheme.onWarningContainer,
+      )
 
 /** Color scheme for list items that should be styled as an error item. */
 val ColorScheme.errorListItem: ListItemColors
   @Composable
-  get() {
-    val default = ListItemDefaults.colors()
-    return ListItemColors(
-        containerColor = MaterialTheme.colorScheme.customError,
-        headlineColor = MaterialTheme.colorScheme.onError,
-        leadingIconColor = MaterialTheme.colorScheme.onError,
-        overlineColor = MaterialTheme.colorScheme.onError,
-        supportingTextColor = MaterialTheme.colorScheme.onError,
-        trailingIconColor = MaterialTheme.colorScheme.onError,
-        disabledHeadlineColor = default.disabledHeadlineColor,
-        disabledLeadingIconColor = default.disabledLeadingIconColor,
-        disabledTrailingIconColor = default.disabledTrailingIconColor,
-    )
-  }
+  get() =
+      ListItemDefaults.colors(
+          containerColor = MaterialTheme.colorScheme.customError,
+          headlineColor = MaterialTheme.colorScheme.onError,
+          leadingIconColor = MaterialTheme.colorScheme.onError,
+          overlineColor = MaterialTheme.colorScheme.onError,
+          supportingColor = MaterialTheme.colorScheme.onError,
+          trailingIconColor = MaterialTheme.colorScheme.onError,
+      )
 
 /** Main color scheme for top app bar, styles it as a surface container. */
 val ColorScheme.topAppBar: TopAppBarColors
@@ -363,66 +324,27 @@ val ColorScheme.topAppBar: TopAppBarColors
 
 val ColorScheme.secondaryButton: ButtonColors
   @Composable
-  get() {
-    val defaults = ButtonDefaults.buttonColors()
-    if (LocalNight.current) {
-      return ButtonColors(
-          containerColor = Color(0xFF4B70CC), // blue-500
-          contentColor = Color(0xFFFFFFFF), // white
-          disabledContainerColor = defaults.disabledContainerColor,
-          disabledContentColor = defaults.disabledContentColor,
+  get() =
+      ButtonDefaults.buttonColors(
+          containerColor = if (LocalNight.current) Color(0xFF4B70CC) else Color(0xFF5A82DC),
+          contentColor = Color.White,
       )
-    } else {
-      return ButtonColors(
-          containerColor = Color(0xFF5A82DC), // blue-400
-          contentColor = Color(0xFFFFFFFF), // white
-          disabledContainerColor = defaults.disabledContainerColor,
-          disabledContentColor = defaults.disabledContentColor,
-      )
-    }
-  }
 
 val ColorScheme.errorButton: ButtonColors
   @Composable
-  get() {
-    val defaults = ButtonDefaults.buttonColors()
-    if (LocalNight.current) {
-      return ButtonColors(
-          containerColor = Color(0xFFB22D30), // red-500
-          contentColor = Color(0xFFFFFFFF), // white
-          disabledContainerColor = defaults.disabledContainerColor,
-          disabledContentColor = defaults.disabledContentColor,
+  get() =
+      ButtonDefaults.buttonColors(
+          containerColor = if (LocalNight.current) Color(0xFFB22D30) else Color(0xFFD04841),
+          contentColor = Color.White,
       )
-    } else {
-      return ButtonColors(
-          containerColor = Color(0xFFD04841), // red-400
-          contentColor = Color(0xFFFFFFFF), // white
-          disabledContainerColor = defaults.disabledContainerColor,
-          disabledContentColor = defaults.disabledContentColor,
-      )
-    }
-  }
 
 val ColorScheme.warningButton: ButtonColors
   @Composable
-  get() {
-    val defaults = ButtonDefaults.buttonColors()
-    if (LocalNight.current) {
-      return ButtonColors(
-          containerColor = Color(0xFFD97917), // yellow-300
-          contentColor = Color(0xFFFFFFFF), // white
-          disabledContainerColor = defaults.disabledContainerColor,
-          disabledContentColor = defaults.disabledContentColor,
+  get() =
+      ButtonDefaults.buttonColors(
+          containerColor = if (LocalNight.current) Color(0xFFD97917) else Color(0xFFE5993E),
+          contentColor = Color.White,
       )
-    } else {
-      return ButtonColors(
-          containerColor = Color(0xFFE5993E), // yellow-200
-          contentColor = Color(0xFFFFFFFF), // white
-          disabledContainerColor = defaults.disabledContainerColor,
-          disabledContentColor = defaults.disabledContentColor,
-      )
-    }
-  }
 
 val ColorScheme.defaultTextColor: Color
   @Composable
@@ -436,22 +358,11 @@ val ColorScheme.defaultTextColor: Color
 val ColorScheme.exitNodeToggleButton: ButtonColors
   @Composable
   get() {
-    val defaults = ButtonDefaults.buttonColors()
-    return if (LocalNight.current) {
-      ButtonColors(
-          containerColor = Color(0xFF444342), // grey-600
-          contentColor = Color(0xFFFFFFFF), // white
-          disabledContainerColor = defaults.disabledContainerColor,
-          disabledContentColor = defaults.disabledContentColor,
-      )
-    } else {
-      ButtonColors(
-          containerColor = Color(0xFFEDEBEA), // grey-300
-          contentColor = Color(0xFF000000), // black
-          disabledContainerColor = defaults.disabledContainerColor,
-          disabledContentColor = defaults.disabledContentColor,
-      )
-    }
+    val dark = LocalNight.current
+    return ButtonDefaults.buttonColors(
+        containerColor = if (dark) Color(0xFF444342) else Color(0xFFEDEBEA),
+        contentColor = if (dark) Color.White else Color.Black,
+    )
   }
 
 val ColorScheme.disabled: Color

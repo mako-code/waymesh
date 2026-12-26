@@ -17,8 +17,14 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Ipn
+import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.util.TSLog
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 
 /**
  * Test-only worker used by emulator integration tests to log a debug APK into a local testcontrol
@@ -43,35 +49,36 @@ class IntegrationLoginWorker(context: Context, params: WorkerParameters) :
       return Result.failure()
     }
 
+    val app = App.get()
     return try {
-      login(controlURL, authKey)
-      Result.success()
+      app.startForegroundForLogin()
+      login(Client(app.applicationScope), controlURL, authKey)
+      if (
+          startIntegrationVpn(Notifier.state, app.getAppScopedViewModel().vpnActive, app::startVPN)
+      ) {
+        Result.success()
+      } else {
+        TSLog.e(TAG, "VPN start rejected")
+        Result.failure()
+      }
     } catch (e: Exception) {
-      TSLog.e(TAG, "integration login failed: $e")
+      currentCoroutineContext().ensureActive()
+      TSLog.e(TAG, "Login failed: ${e.javaClass.simpleName}, backend=${Notifier.state.value}")
       Result.failure()
+    } finally {
+      app.awaitingBrowser.value = false
     }
   }
 
-  private suspend fun login(controlURL: String, authKey: String) {
-    val app = App.get()
-    app.startForegroundForLogin()
-
-    val client = Client(app.applicationScope)
+  private suspend fun login(client: Client, controlURL: String, authKey: String) {
     val maskedPrefs =
         Ipn.MaskedPrefs().apply {
           ControlURL = controlURL
           LoggedOut = false
         }
 
-    await<Unit> { client.editPrefsAndStart(maskedPrefs, authKey, it) }.getOrThrow()
-    await<Unit> { client.startLoginInteractive(it) }.getOrThrow()
-    app.startVPN()
-  }
-
-  private suspend fun <T> await(call: ((kotlin.Result<T>) -> Unit) -> Unit): kotlin.Result<T> {
-    val result = CompletableDeferred<kotlin.Result<T>>()
-    call { result.complete(it) }
-    return result.await()
+    awaitSingleCallback<Unit> { client.editPrefsAndStart(maskedPrefs, authKey, it) }.getOrThrow()
+    awaitSingleCallback(client::startLoginInteractive).getOrThrow()
   }
 
   companion object {
@@ -81,6 +88,19 @@ class IntegrationLoginWorker(context: Context, params: WorkerParameters) :
     const val EXTRA_AUTH_KEY = "auth_key"
   }
 }
+
+// The host allows two minutes each for registration and VPN establishment.
+internal suspend fun startIntegrationVpn(
+    state: StateFlow<Ipn.State>,
+    active: StateFlow<Boolean>,
+    start: () -> Boolean,
+): Boolean =
+    withTimeout(4 * 60_000L) {
+      // The callback queues authentication. Some networks need the tunnel to reach Running.
+      state.first { it == Ipn.State.Starting || it == Ipn.State.Running }
+      start() &&
+          combine(state, active) { engine, up -> engine == Ipn.State.Running && up }.first { it }
+    }
 
 /** Only the shell and other DUMP permission holders can send the integration fixture. */
 class IntegrationLoginReceiver : BroadcastReceiver() {

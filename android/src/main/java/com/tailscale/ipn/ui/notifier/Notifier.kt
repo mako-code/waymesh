@@ -13,19 +13,19 @@ import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.NodeID
 import com.tailscale.ipn.ui.model.StableNodeID
 import com.tailscale.ipn.ui.model.Tailcfg
-import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.util.InlineShareInboxStore
 import com.tailscale.ipn.util.PendingInlineShare
 import com.tailscale.ipn.util.TSLog
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -46,7 +46,14 @@ internal fun Json.decodeNotify(bytes: ByteArray): Notify =
       val fields =
           parseToJsonElement(bytes.decodeToString()).jsonObject.filter { (key, value) ->
             runCatching { decodeFromJsonElement<Notify>(JsonObject(mapOf(key to value))) }
-                .onFailure { TSLog.e("Notifier", "dropped undecodable IPN bus field $key: $it") }
+                .onFailure {
+                  val descriptor = Notify.serializer().descriptor
+                  val field = if (descriptor.getElementIndex(key) >= 0) key else "unknown"
+                  TSLog.e(
+                      "Notifier",
+                      "dropped undecodable IPN bus field $field: ${it.javaClass.simpleName}",
+                  )
+                }
                 .isSuccess
           }
       decodeFromJsonElement(JsonObject(fields))
@@ -166,6 +173,51 @@ data class SelfNodeUpdate(
     val stableID: StableNodeID?,
 )
 
+// Providers can reuse a URI. Started distinguishes deliveries and PartialPath survives a rename.
+internal val Ipn.PartialFile.transferId: String
+  get() = "$Started:${PartialPath?.ifBlank { null } ?: FinalPath?.ifBlank { null } ?: Name}"
+
+// ShareFileHelper reports the decoded file before returning its final URI to Go. The notification
+// may be consumed before the bus publishes that URI, or before any screen observes the snapshot.
+internal class InlineReceipts {
+  // Several deliveries can reuse a URI before the bus publishes the first completion.
+  private val awaitingSnapshot = ArrayDeque<String>()
+  private var inlineTransfers = emptySet<String>()
+
+  @Synchronized
+  fun register(share: PendingInlineShare): PendingInlineShare {
+    share.uri?.let { uri ->
+      // Bound all unmatched deliveries, including repeats, in case the watcher misses one.
+      if (awaitingSnapshot.size >= 128) awaitingSnapshot.removeFirst()
+      awaitingSnapshot.addLast(uri)
+    }
+    return share.copy(taggedNotification = true)
+  }
+
+  @Synchronized
+  fun receivedFile(uri: String) {
+    // Missed inline completions must never hide an ordinary file reusing this URI.
+    awaitingSnapshot.removeAll { it == uri }
+  }
+
+  @Synchronized
+  fun filesOnly(incoming: List<Ipn.PartialFile>): List<Ipn.PartialFile> {
+    if (awaitingSnapshot.isEmpty() && inlineTransfers.isEmpty()) return incoming
+    val confirmed = mutableSetOf<String>()
+    val files = incoming.filterNot { file ->
+      val uri = file.FinalPath
+      if (file.Done != true || uri.isNullOrBlank()) return@filterNot false
+      val id = file.transferId
+      val inline = id in inlineTransfers || id in confirmed || awaitingSnapshot.remove(uri)
+      if (inline) confirmed.add(id)
+      inline
+    }
+    // Once matched, keep only the identities still reported by the backend.
+    inlineTransfers = confirmed
+    return files
+  }
+}
+
 // Notifier watches the IPN bus and publishes the engine's state as flows. The app
 // runs one watcher for the lifetime of the process: start() begins watching the
 // current backend and stop() ends it.
@@ -175,23 +227,29 @@ object Notifier {
 
   // General IPN Bus State
   private val _state = MutableStateFlow(Ipn.State.NoState)
-  val state: StateFlow<Ipn.State> = _state
+  val state = _state.asStateFlow()
   private val _netmap = MutableStateFlow<Netmap.NetworkMap?>(null)
-  val netmap: StateFlow<Netmap.NetworkMap?> = _netmap
-  val prefs: StateFlow<Ipn.Prefs?> = MutableStateFlow(null)
+  val netmap = _netmap.asStateFlow()
+  private val _prefs = MutableStateFlow<Ipn.Prefs?>(null)
+  val prefs = _prefs.asStateFlow()
   internal val browseToURL = MutableStateFlow<String?>(null)
-  // The engine repeats an error on every retry, so this is an event and not a state.
+  // Startup can fail before a screen subscribes. Login errors are separate, transient events.
+  private val _startupFailed = MutableStateFlow(false)
+  internal val startupFailed: StateFlow<Boolean> = _startupFailed
   private val _errors =
       MutableSharedFlow<String>(
           extraBufferCapacity = 1,
           onBufferOverflow = BufferOverflow.DROP_OLDEST,
       )
   internal val errors: SharedFlow<String> = _errors
-  val health: StateFlow<Health.State?> = MutableStateFlow(null)
+  private val _health = MutableStateFlow<Health.State?>(null)
+  val health = _health.asStateFlow()
 
   // Taildrop-specific State
-  val outgoingFiles: StateFlow<List<Ipn.OutgoingFile>?> = MutableStateFlow(null)
-  val incomingFiles: StateFlow<List<Ipn.PartialFile>?> = MutableStateFlow(null)
+  private val _outgoingFiles = MutableStateFlow<List<Ipn.OutgoingFile>?>(null)
+  val outgoingFiles = _outgoingFiles.asStateFlow()
+  private val _incomingFiles = MutableStateFlow<List<Ipn.PartialFile>?>(null)
+  val incomingFiles = _incomingFiles.asStateFlow()
 
   // Seeded from disk so pending shares survive process death, e.g. if the app is killed
   // in the background before the user acts on a share that couldn't be surfaced as a
@@ -203,7 +261,9 @@ object Notifier {
   private val _selfNodeUpdate = MutableStateFlow<SelfNodeUpdate?>(null)
   val selfNodeUpdate: StateFlow<SelfNodeUpdate?> = _selfNodeUpdate
 
-  fun appendInlineShare(p: PendingInlineShare) = editInbox { it + p }
+  fun appendInlineShare(p: PendingInlineShare) = editInbox {
+    it + TaildropNotifier.inlineReceipts.register(p)
+  }
 
   fun removeInlineShare(id: String) = editInbox { list -> list.filterNot { it.id == id } }
 
@@ -228,6 +288,7 @@ object Notifier {
   @JvmStatic
   fun setApp(newApp: libtailscale.Application) {
     if (::app.isInitialized && app !== newApp) stop()
+    if (!::app.isInitialized || app !== newApp) _startupFailed.value = false
     app = newApp
   }
 
@@ -249,12 +310,23 @@ object Notifier {
                   NotifyWatchOpt.InitialStatus.value or
                   NotifyWatchOpt.InitialHealthState.value or
                   NotifyWatchOpt.SuspendWhenBehind.value
+          val failed = CompletableDeferred<Unit>()
           val manager =
               backend.watchNotifications(mask.toLong()) { notification ->
                 if (!isActive) return@watchNotifications
                 runCatching {
                   val notify = decoder.decodeNotify(notification)
-                  notify.State?.let { state.set(Ipn.State.fromInt(it)) }
+                  // This terminal event comes from the bridge before a watch could start.
+                  if (
+                      notify.ErrMessage == "backend startup failed" &&
+                          notify.State == null &&
+                          state.value == Ipn.State.NoState
+                  ) {
+                    _startupFailed.value = true
+                    failed.complete(Unit)
+                    return@watchNotifications
+                  }
+                  notify.State?.let { _state.value = Ipn.State.fromInt(it) }
                   if (BuildConfig.DEBUG) {
                     notify.InitialStatus?.let {
                       TSLog.d(
@@ -280,24 +352,26 @@ object Notifier {
                   updateNetworkMap(notify)
                   _selfNodeUpdate.update { previous -> notify.nextSelfNodeUpdate(previous) }
 
-                  notify.Prefs?.let(prefs::set)
+                  notify.Prefs?.let { _prefs.value = it }
                   // Never briefly publish a stale browser URL from a batch which
                   // already reports that login succeeded.
                   if (notify.LoginFinished != null) browseToURL.value = null
-                  else notify.BrowseToURL?.let(browseToURL::set)
+                  else notify.BrowseToURL?.let { browseToURL.value = it }
                   notify.ErrMessage?.let(_errors::tryEmit)
                   notify.OutgoingFiles?.let { files ->
-                    outgoingFiles.set(files.map { it.withUnescapedName() })
+                    _outgoingFiles.value = files.map { it.withUnescapedName() }
                   }
-                  notify.IncomingFiles?.let(incomingFiles::set)
-                  notify.Health?.let(health::set)
+                  notify.IncomingFiles?.let { files ->
+                    _incomingFiles.value = TaildropNotifier.inlineReceipts.filesOnly(files)
+                  }
+                  notify.Health?.let { _health.value = it }
                 }
-                    .onFailure { TSLog.e(TAG, "failed to process IPN notification", it) }
+                    .onFailure {
+                      TSLog.e(TAG, "failed to process IPN notification: ${it.javaClass.simpleName}")
+                    }
               }
-          // Registration can block until the backend is ready. Ensure a stop or
-          // app replacement during registration also closes the eventual watcher.
           try {
-            awaitCancellation()
+            failed.await()
           } finally {
             manager.stop()
           }
@@ -311,8 +385,6 @@ object Notifier {
     watchJob = null
   }
 
-  // NotifyWatchOpt is a bitmask of options supplied to the notifier to specify which
-  // what we want to see on the Notify bus
   private enum class NotifyWatchOpt(val value: Int) {
     InitialState(2),
     Prefs(4),
@@ -352,7 +424,7 @@ object Notifier {
         }
 
     if (initial != null && next == null) {
-      _netmap.set(null)
+      _netmap.value = null
       if (BuildConfig.DEBUG) {
         TSLog.d(TAG, "received empty initial status; cleared network map")
       }
@@ -391,7 +463,7 @@ object Notifier {
     if (self != null) {
       next =
           next.copy(
-              SelfNode = self.withDisplayNames(next.magicDNSSuffix()),
+              SelfNode = self.withDisplayNames(next.SelfNode.magicDNSSuffix()),
               AllCaps = self.capabilities(),
           )
     }
@@ -402,7 +474,7 @@ object Notifier {
     }
     val changed = notify.PeersChanged
     if (!changed.isNullOrEmpty()) {
-      val suffix = next.magicDNSSuffix()
+      val suffix = next.SelfNode.magicDNSSuffix()
       next =
           next.copy(
               Peers =
@@ -442,8 +514,6 @@ object Notifier {
             mergeDeviceUpdates(self, emptyList(), Peer?.values?.map { it.toNode(this) }.orEmpty()),
         Domain = CurrentTailnet?.Name.orEmpty(),
         UserProfiles = profiles,
-        TKAEnabled = false,
-        DNS = null,
         AllCaps = self.capabilities(),
     )
   }
@@ -458,8 +528,6 @@ object Notifier {
         Peers = emptyList(),
         Domain = suffix,
         UserProfiles = emptyMap(),
-        TKAEnabled = false,
-        DNS = null,
         AllCaps = self.capabilities(),
     )
   }
@@ -534,8 +602,6 @@ object Notifier {
     }
     return true
   }
-
-  private fun Netmap.NetworkMap.magicDNSSuffix(): String = SelfNode.magicDNSSuffix()
 
   private fun Tailcfg.Node.magicDNSSuffix(): String {
     val name = Name.trim('.')

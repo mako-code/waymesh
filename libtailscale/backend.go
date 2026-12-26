@@ -7,17 +7,12 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
-	"fmt"
 	"log"
-	"net/http"
 	"os"
 	"path/filepath"
-	"reflect"
-	"runtime/debug"
-	"sync"
-	"sync/atomic"
 
 	"github.com/tailscale/tailscale-android/libtailscale/internal/signout"
+	_ "golang.org/x/mobile/bind"
 
 	"tailscale.com/drive/driveimpl"
 	_ "tailscale.com/feature/condregister"
@@ -42,37 +37,15 @@ import (
 	"tailscale.com/wgengine/router"
 )
 
-type App struct {
-	dataDir string
-
-	// passes along SAF file information for the taildrop manager
-	fileOps *androidFileOps
-
-	// appCtx is a global reference to the com.tailscale.ipn.App instance.
-	appCtx AppContext
-
-	store             *stateStore
-	policyStore       *syspolicyStore
-	logIDPublicAtomic atomic.Pointer[logid.PublicID]
-
-	localAPIHandler http.Handler
-	backend         *ipnlocal.LocalBackend
-	ready           sync.WaitGroup
-	backendMu       sync.Mutex
-
-	// logger is the logtail logger whose uploads follow the user's
-	// IsClientLoggingEnabled preference. Populated once runBackend wires
-	// up the backend; nil before then.
-	logger atomic.Pointer[logtail.Logger]
+// Start starts the application, storing state in the given dataDir and using
+// the given appCtx. directFileRoot is unused; Taildrop stores files through
+// the ShareFileHelper.
+func Start(dataDir, directFileRoot string, hwAttestationPref bool, appCtx AppContext) Application {
+	return start(dataDir, hwAttestationPref, appCtx)
 }
 
 func start(dataDir string, hwAttestationPref bool, appCtx AppContext) Application {
-	defer func() {
-		if p := recover(); p != nil {
-			log.Printf("panic in Start %s: %s", p, debug.Stack())
-			panic(p)
-		}
-	}()
+	defer logAndRepanic("Start")
 
 	initLogging(appCtx)
 	// Set XDG_CACHE_HOME to make os.UserCacheDir work.
@@ -94,11 +67,9 @@ func start(dataDir string, hwAttestationPref bool, appCtx AppContext) Applicatio
 }
 
 type backend struct {
-	engine     wgengine.Engine
 	backend    *ipnlocal.LocalBackend
 	sys        *tsd.System
 	devices    *multiTUN
-	settings   settingsFunc
 	lastCfg    *router.Config
 	lastDNSCfg *dns.OSConfig
 	netMon     *netmon.Monitor
@@ -147,34 +118,35 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 		return a.deviceName(), nil
 	})
 
-	type configPair struct {
-		rcfg *router.Config
-		dcfg *dns.OSConfig
-	}
-	configs := make(chan configPair)
+	var cfg vpnConfig
+	configs := make(chan vpnConfig)
 	configErrs := make(chan error)
-	b, err := a.newBackend(a.dataDir, a.appCtx, a.store, func(rcfg *router.Config, dcfg *dns.OSConfig) error {
+	b, err := a.newBackend(a.dataDir, a.appCtx, a.store, hardwareAttestation, func(rcfg *router.Config, dcfg *dns.OSConfig) error {
 		if rcfg == nil {
 			return nil
 		}
-		configs <- configPair{rcfg, dcfg}
+		proposal := vpnConfig{rcfg: rcfg, dcfg: dcfg}
+		// Start can synchronously reconfigure the VPN. There is no service
+		// yet, so save its latest settings without waiting for this loop.
+		a.backendMu.Lock()
+		if a.backend == nil {
+			cfg = proposal
+			a.backendMu.Unlock()
+			return nil
+		}
+		a.backendMu.Unlock()
+		configs <- proposal
 		return <-configErrs
 	})
 	if err != nil {
 		return err
-	}
-	a.logIDPublicAtomic.Store(&b.logIDPublic)
-	a.logger.Store(b.logger)
-	a.backend = b.backend
-	if hardwareAttestation {
-		a.backend.SetHardwareAttested()
 	}
 
 	hc := localapi.HandlerConfig{
 		Actor:    ipnauth.Self,
 		Backend:  b.backend,
 		Logf:     log.Printf,
-		LogID:    *a.logIDPublicAtomic.Load(),
+		LogID:    b.logIDPublic,
 		EventBus: b.bus,
 	}
 	h := localapi.NewHandler(hc)
@@ -182,15 +154,12 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 	h.PermitWrite = true
 	a.localAPIHandler = signout.Wrap(h, b.backend)
 
-	a.ready.Done()
-
 	// Contrary to the documentation for VpnService.Builder.addDnsServer,
 	// ChromeOS doesn't fall back to the underlying network nameservers if
 	// we don't provide any.
 	b.avoidEmptyDNS = a.isChromeOS()
 
 	var (
-		cfg                      configPair
 		state                    ipn.State
 		lastAndroidNetworkHandle int64
 		lastAndroidIfname        string
@@ -227,7 +196,7 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 	}()
 	// Only this event loop owns the Android tunnel. Reconcile all inputs
 	// through one gate, including DNS-only changes during device approval.
-	var refreshPending bool
+	var pendingRefresh *vpnRefresh
 	reconcile := func() error {
 		defer func() {
 			if b.lastCfg != nil && state == ipn.Running {
@@ -237,16 +206,20 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 		configured := cfg.rcfg != nil && len(cfg.rcfg.LocalAddrs) != 0
 		switch nextTunnelAction(state, vpnService.service != nil, b.lastCfg != nil, b.tunnelHasRun, configured) {
 		case releaseTunnel:
-			refreshPending = false
+			pendingRefresh = nil
 			b.CloseTUNs()
 		case installTunnel:
-			if refreshPending || b.isConfigNonNilAndDifferent(cfg.rcfg, cfg.dcfg) {
-				refreshPending = false
-				return b.updateTUN(cfg.rcfg, cfg.dcfg)
-			}
+			refresh := pendingRefresh
+			pendingRefresh = nil
+			return cfg.install(vpnService.service, refresh, b.lastCfg, b.lastDNSCfg, b.updateTUN)
 		}
 		return nil
 	}
+	// From this point settings callbacks wait for the loop to reply.
+	a.backendMu.Lock()
+	a.backend = b.backend
+	a.backendMu.Unlock()
+	a.finishStartup(nil)
 	for {
 		select {
 		case s := <-stateCh:
@@ -257,21 +230,21 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 		case c := <-configs:
 			cfg = c
 			configErrs <- reconcile()
-		case id := <-onRefreshVPN:
+		case request := <-onRefreshVPN:
 			// A user may disconnect or change accounts while a rule edit is
 			// queued. Never attach that edit to a replacement service.
-			if vpnService.service == nil || !canRefreshTunnel(id, vpnService.service.ID(), b.lastCfg != nil) {
+			if vpnService.service == nil || !canRefreshTunnel(request.serviceID, vpnService.service.ID(), b.lastCfg != nil) {
 				break
 			}
-			// Builder.establish swaps descriptors. Keep the existing tunnel and
-			// control connection alive until its replacement is ready.
-			refreshPending = true
+			// Never downgrade a required service replacement while Starting.
+			if pendingRefresh == nil || pendingRefresh.policy != nil {
+				pendingRefresh = &request
+			}
 			if err := reconcile(); err != nil {
 				a.closeVpnService(err, b)
 			}
 		case s := <-onVPNRequested:
 			if vpnService.service != nil && vpnService.service.ID() == s.ID() {
-				// Still the same VPN instance, do nothing
 				break
 			}
 			netns.SetAndroidProtectFunc(func(fd int) error {
@@ -305,7 +278,10 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 			// See https://github.com/tailscale/corp/issues/13814
 			b.backend.DebugRebind()
 
-			refreshPending = b.lastCfg != nil
+			pendingRefresh = nil
+			if b.lastCfg != nil {
+				pendingRefresh = &vpnRefresh{serviceID: s.ID()}
+			}
 			vpnService.service = s
 
 			if err := reconcile(); err != nil {
@@ -313,7 +289,7 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 			}
 		case s := <-onDisconnect:
 			if vpnService.service != nil && vpnService.service.ID() == s.ID() {
-				refreshPending = false
+				pendingRefresh = nil
 				b.CloseTUNs()
 				netns.SetAndroidProtectFunc(nil)
 				netns.SetAndroidBindToNetworkFunc(nil)
@@ -346,10 +322,15 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 }
 
 func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
-	settings settingsFunc) (*backend, error) {
+	hardwareAttestation bool, settings settingsFunc) (_ *backend, err error) {
 
 	sys := tsd.NewSystem()
-	sys.Set(store)
+	defer func() {
+		if err != nil {
+			sys.Bus.Get().Close()
+		}
+	}()
+	sys.Set(&signout.ProfileStore{ExportableStore: store})
 
 	if pemData, err := appCtx.GetUserCACertsPEM(); err != nil {
 		log.Printf("GetUserCACertsPEM: %v", err)
@@ -369,10 +350,9 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 
 	logf := logger.Logf(log.Printf)
 	b := &backend{
-		devices:  newTUNDevices(),
-		settings: settings,
-		appCtx:   appCtx,
-		bus:      sys.Bus.Get(),
+		devices: newTUNDevices(),
+		appCtx:  appCtx,
+		bus:     sys.Bus.Get(),
 	}
 
 	var logID logid.PrivateID
@@ -380,7 +360,6 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 	storedLogID, err := store.read(logPrefKey)
 	// In all failure cases we ignore any errors and continue with the dead value above.
 	if err != nil || storedLogID == nil {
-		// Read failed or there was no previous log id.
 		newLogID, err := logid.NewPrivateID()
 		if err == nil {
 			logID = newLogID
@@ -395,13 +374,19 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 
 	netMon, err := netmon.New(b.bus, logf)
 	if err != nil {
-		return nil, fmt.Errorf("netmon.New: %w", err)
+		return nil, a.failStartup("netmon.New", err)
 	}
 	b.netMon = netMon
-	b.setupLogs(dataDir, logID, logf, sys.HealthTracker.Get(), a.isClientLoggingEnabled())
+	b.setupLogs(a, dataDir, logID, logf, sys.HealthTracker.Get(), a.isClientLoggingEnabled())
 	dialer := new(tsdial.Dialer)
+	defer func() {
+		if err != nil {
+			netMon.Close()
+			dialer.Close()
+		}
+	}()
 	vf := &VPNFacade{
-		SetBoth:           b.setCfg,
+		SetBoth:           settings,
 		GetBaseConfigFunc: b.getDNSBaseConfig,
 	}
 	b.vpnFacade = vf
@@ -420,72 +405,41 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 		EventBus:       sys.Bus.Get(),
 	})
 	if err != nil {
-		netMon.Close()
-		return nil, fmt.Errorf("runBackend: NewUserspaceEngine: %v", err)
+		return nil, a.failStartup("runBackend: NewUserspaceEngine", err)
 	}
 	sys.Set(engine)
 	b.logIDPublic = logID.Public()
 	ns, err := netstack.Create(logf, sys.Tun.Get(), engine, sys.MagicSock.Get(), dialer, sys.DNSManager.Get(), sys.ProxyMapper())
 	if err != nil {
-		engine.Close()
-		netMon.Close()
-		return nil, fmt.Errorf("netstack.Create: %w", err)
+		return nil, a.failStartup("netstack.Create", err, engine.Close)
 	}
+	closeNetstack := func() { ns.Close() }
 	sys.Set(ns)
 	ns.ProcessLocalIPs = false // let Android kernel handle it; VpnBuilder sets this up
 	ns.ProcessSubnets = true   // for Android-being-an-exit-node support
 	sys.NetstackRouter.Set(true)
-	if w, ok := sys.Tun.GetOK(); ok {
-		w.Start()
-	}
+	sys.Tun.Get().Start()
 	lb, err := ipnlocal.NewLocalBackend(logf, logID.Public(), sys, 0)
 	if err != nil {
-		engine.Close()
-		netMon.Close()
-		return nil, fmt.Errorf("runBackend: NewLocalBackend: %v", err)
+		return nil, a.failStartup("runBackend: NewLocalBackend", err, closeNetstack, engine.Close)
 	}
 	if ext, ok := ipnlocal.GetExt[*taildrop.Extension](lb); ok {
-		ext.SetFileOps(a.fileOps)
+		ext.SetFileOps(sharedFileOps)
 	}
 	if err := ns.Start(lb); err != nil {
-		lb.Shutdown() // closes the engine
-		netMon.Close()
-		return nil, fmt.Errorf("startNetstack: %w", err)
+		return nil, a.failStartup("startNetstack", err, closeNetstack, lb.Shutdown)
 	}
-	if b.logger != nil {
-		lb.SetLogUploader(b.logger)
-		lb.SetLogFlusher(b.logger.StartFlush)
-	}
-	b.engine = engine
+	lb.SetLogUploader(b.logger)
+	lb.SetLogFlusher(b.logger.StartFlush)
 	b.backend = lb
 	b.sys = sys
-	go func() {
-		err := lb.Start(ipn.Options{})
-		if err != nil {
-			log.Printf("Failed to start LocalBackend, panicking: %s", err)
-			panic(err)
-		}
-		a.ready.Done()
-	}()
+	if hardwareAttestation {
+		lb.SetHardwareAttested()
+	}
+	if err := lb.Start(ipn.Options{}); err != nil {
+		return nil, a.failStartup("start LocalBackend", err, closeNetstack, lb.Shutdown)
+	}
 	return b, nil
-}
-
-func (a *App) watchFileOpsChanges() {
-	for {
-		select {
-		case helper := <-onShareFileHelper:
-			log.Printf("Got ShareFileHelper")
-			a.fileOps.setHelper(helper)
-		}
-	}
-}
-
-func (b *backend) isConfigNonNilAndDifferent(rcfg *router.Config, dcfg *dns.OSConfig) bool {
-	if reflect.DeepEqual(rcfg, b.lastCfg) && reflect.DeepEqual(dcfg, b.lastDNSCfg) {
-		b.logger.Logf("isConfigNonNilAndDifferent: no change to Routes or DNS, ignore")
-		return false
-	}
-	return rcfg != nil
 }
 
 func (a *App) closeVpnService(err error, b *backend) {

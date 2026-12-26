@@ -9,8 +9,10 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import java.io.File
+import java.io.FileNotFoundException
 
 class FilesProvider : ContentProvider() {
   override fun onCreate(): Boolean = true
@@ -32,9 +34,25 @@ class FilesProvider : ContentProvider() {
   }
 
   override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
-    // Lets a test leave the share screen before the later files are opened.
-    if (file(uri).name.contains("slow")) Thread.sleep(3000)
-    return ParcelFileDescriptor.open(file(uri), ParcelFileDescriptor.MODE_READ_ONLY)
+    val f = file(uri)
+    // Hold Waymesh's first open until the host sees ShareActivity exit. The system chooser
+    // can open a preview before the user has even picked Waymesh.
+    if (
+        f.name.startsWith("0-taildrop-slow-") &&
+            callingPackage in listOf("app.waymesh.android", "app.waymesh.android.debug")
+    ) {
+      val pending = File(f.path + ".pending")
+      check(pending.createNewFile())
+      val deadline = SystemClock.elapsedRealtime() + 60_000
+      while (pending.exists()) {
+        if (SystemClock.elapsedRealtime() >= deadline) {
+          pending.delete()
+          throw FileNotFoundException("Timed out waiting to release ${f.name}")
+        }
+        Thread.sleep(100)
+      }
+    }
+    return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
   }
 
   override fun getType(uri: Uri): String = "application/octet-stream"

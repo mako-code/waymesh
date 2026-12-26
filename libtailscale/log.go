@@ -18,8 +18,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"runtime"
-	"runtime/debug"
 	"syscall"
 	"unsafe"
 )
@@ -51,7 +49,6 @@ func (w *androidLogWriter) Write(data []byte) (int, error) {
 	n := 0
 	for len(data) > 0 {
 		msg := data
-		// Truncate the buffer
 		if len(msg) > logLineLimit {
 			msg = msg[:logLineLimit]
 		}
@@ -67,16 +64,14 @@ func logFd(fd uintptr) {
 	if err != nil {
 		panic(err)
 	}
+	defer w.Close()
 	if err := syscall.Dup3(int(w.Fd()), int(fd), syscall.O_CLOEXEC); err != nil {
+		r.Close()
 		panic(err)
 	}
 	go func() {
-		defer func() {
-			if p := recover(); p != nil {
-				log.Printf("panic in logFd %s: %s", p, debug.Stack())
-				panic(p)
-			}
-		}()
+		defer r.Close()
+		defer logAndRepanic("logFd")
 
 		lineBuf := bufio.NewReaderSize(r, logLineLimit)
 		// The buffer to pass to C, including the terminating '\0'.
@@ -91,8 +86,5 @@ func logFd(fd uintptr) {
 			buf[len(line)] = 0
 			C.__android_log_write(C.ANDROID_LOG_INFO, logTag, cbuf)
 		}
-		// The garbage collector doesn't know that w's fd was dup'ed.
-		// Avoid finalizing w, and thereby avoid its finalizer closing its fd.
-		runtime.KeepAlive(w)
 	}()
 }

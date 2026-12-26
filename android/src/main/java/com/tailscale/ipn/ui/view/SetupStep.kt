@@ -22,18 +22,17 @@ internal fun setupStep(
     prepared: Boolean,
     state: State,
     active: Boolean,
-    signedIn: Boolean,
-    otherVpn: Boolean = false,
+    needsLogin: Boolean,
+    autoBlocked: Boolean = false,
 ): SetupStep =
     when {
       state == State.NeedsMachineAuth -> SetupStep.Approval
       state == State.Running && active -> SetupStep.Ready
       !started -> SetupStep.Welcome
       !prepared -> SetupStep.Permission
-      state == State.Stopped && signedIn -> SetupStep.Paused
-      // Nothing connects on its own while another VPN is active.
-      state == State.Running && otherVpn -> SetupStep.Paused
+      state == State.Running && autoBlocked -> SetupStep.Paused
       state == State.Starting || state == State.Running || state == State.Stopping ->
           SetupStep.Connecting
-      else -> SetupStep.SignIn
+      needsLogin -> SetupStep.SignIn
+      else -> SetupStep.Paused
     }

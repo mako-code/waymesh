@@ -16,8 +16,11 @@ class NextDnsTest {
             " 00A1B2 ",
             "00a1b2.dns.nextdns.io",
             "my-phone-00a1b2.dns.nextdns.io",
+            "  MY-TV-00A1B2.DNS.NEXTDNS.IO  ",
             "https://dns.nextdns.io/00a1b2",
+            "HTTPS://DNS.NEXTDNS.IO/00A1B2/",
             "https://dns.nextdns.io/00a1b2/My%20Phone",
+            "https://dns.nextdns.io/00a1b2/devices/phone",
         )) assertEquals(text, "00a1b2", nextDnsProfileId(text))
   }
 
@@ -32,6 +35,13 @@ class NextDnsTest {
             "dns.nextdns.io",
             "00a1b2.dns.example",
             "00a1b2 x",
+            "junk-00a1b2",
+            "00a1b2/garbage",
+            "00a1b2.dns.nextdns.io/path",
+            "https://dns.nextdns.io/my-phone-00a1b2",
+            "https://dns.nextdns.io/00a1b2.dns.nextdns.io",
+            "https://dns.nextdns.io.example/00a1b2",
+            "http://dns.nextdns.io/00a1b2",
         )) assertNull(
         text,
         nextDnsProfileId(text),
@@ -54,7 +64,7 @@ class NextDnsTest {
         privateDns: Boolean = false,
         tailscaleDns: Boolean = true,
         exitNode: Boolean = false,
-        tailnetServers: Boolean = false,
+        tailnetServers: Boolean? = false,
     ) = nextDnsStatus(profile, running, privateDns, tailscaleDns, exitNode, tailnetServers)
     assertEquals(NextDnsStatus.ON, status())
     assertEquals(NextDnsStatus.OFF, status(profile = null))
@@ -63,5 +73,9 @@ class NextDnsTest {
     assertEquals(NextDnsStatus.TAILSCALE_DNS_OFF, status(tailscaleDns = false))
     assertEquals(NextDnsStatus.EXIT_NODE, status(exitNode = true))
     assertEquals(NextDnsStatus.TAILNET, status(tailnetServers = true))
+    assertEquals(NextDnsStatus.UNKNOWN, status(tailnetServers = null))
+    assertEquals(NextDnsStatus.OFF, status(profile = null, tailnetServers = null))
+    assertEquals(NextDnsStatus.EXIT_NODE, status(exitNode = true, tailnetServers = null))
+    assertEquals(NextDnsStatus.DISCONNECTED, status(running = false, tailnetServers = null))
   }
 }

@@ -170,10 +170,22 @@ class SetupTest {
 
   @Test
   fun consentAndSignInAreDistinct() {
-    assertEquals(SetupStep.Welcome, setupStep(false, false, State.NeedsLogin, false, false))
-    assertEquals(SetupStep.Permission, setupStep(true, false, State.NeedsLogin, false, false))
-    assertEquals(SetupStep.SignIn, setupStep(true, true, State.NeedsLogin, false, false))
-    assertEquals(SetupStep.Permission, setupStep(true, false, State.Running, false, true))
+    assertEquals(
+        SetupStep.Welcome,
+        setupStep(false, false, State.NeedsLogin, false, needsLogin = true),
+    )
+    assertEquals(
+        SetupStep.Permission,
+        setupStep(true, false, State.NeedsLogin, false, needsLogin = true),
+    )
+    assertEquals(
+        SetupStep.SignIn,
+        setupStep(true, true, State.NeedsLogin, false, needsLogin = true),
+    )
+    assertEquals(
+        SetupStep.Permission,
+        setupStep(true, false, State.Running, false, needsLogin = false),
+    )
   }
 
   @Test
@@ -182,26 +194,41 @@ class SetupTest {
       for (active in listOf(false, true)) {
         assertEquals(
             active && state == State.Running,
-            setupStep(true, true, state, active, true) == SetupStep.Ready,
+            setupStep(true, true, state, active, needsLogin = false) == SetupStep.Ready,
         )
       }
     }
-    assertEquals(SetupStep.Approval, setupStep(true, true, State.NeedsMachineAuth, true, true))
-    assertEquals(SetupStep.Connecting, setupStep(true, true, State.Running, false, true))
-    assertEquals(SetupStep.Ready, setupStep(false, true, State.Running, true, true))
+    assertEquals(
+        SetupStep.Approval,
+        setupStep(true, true, State.NeedsMachineAuth, true, needsLogin = false),
+    )
+    assertEquals(
+        SetupStep.Connecting,
+        setupStep(true, true, State.Running, false, needsLogin = false),
+    )
+    assertEquals(SetupStep.Ready, setupStep(false, true, State.Running, true, needsLogin = false))
   }
 
   @Test
   fun manualStopDoesNotLookLikeAFirstLogin() {
-    assertEquals(SetupStep.Paused, setupStep(true, true, State.Stopped, false, true))
-    assertEquals(SetupStep.SignIn, setupStep(true, true, State.Stopped, false, false))
+    assertEquals(SetupStep.Paused, setupStep(true, true, State.Stopped, false, needsLogin = false))
+    assertEquals(SetupStep.SignIn, setupStep(true, true, State.Stopped, false, needsLogin = true))
   }
 
   @Test
-  fun setupOffersConnectWhileAnotherVpnIsActive() {
-    assertEquals(SetupStep.Paused, setupStep(true, true, State.Running, false, true, true))
-    assertEquals(SetupStep.Ready, setupStep(true, true, State.Running, true, true, true))
-    assertEquals(SetupStep.Connecting, setupStep(true, true, State.Starting, false, true, true))
+  fun setupOffersConnectWhenAnAutomaticStartIsBlocked() {
+    assertEquals(
+        SetupStep.Paused,
+        setupStep(true, true, State.Running, false, needsLogin = false, autoBlocked = true),
+    )
+    assertEquals(
+        SetupStep.Ready,
+        setupStep(true, true, State.Running, true, needsLogin = false, autoBlocked = true),
+    )
+    assertEquals(
+        SetupStep.Connecting,
+        setupStep(true, true, State.Starting, false, needsLogin = false, autoBlocked = true),
+    )
   }
 
   @Test

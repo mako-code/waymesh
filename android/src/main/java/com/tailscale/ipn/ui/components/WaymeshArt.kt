@@ -139,7 +139,6 @@ internal fun DottedEarth(modifier: Modifier, rotation: GlobeRotation) {
         val paint =
             android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
               strokeCap = android.graphics.Paint.Cap.ROUND
-              color = ink.toArgb()
             }
         val opacity =
             if (night) intArrayOf(100, 75, 64, 54, 151, 179, 201, 211)
@@ -260,8 +259,7 @@ fun DeviceGlobe(
             }
           },
       )
-      // Animate only tiny layers along the same quadratic curves. Once drawn, the
-      // routes and globe stay in their display lists for the entire pulse train.
+      // Move each pulse on its own layer. Globe rotation can still redraw the earth.
       if (connected && motion)
           shown.forEachIndexed { i, node ->
             if (node.Online == true) {
@@ -365,8 +363,8 @@ fun DeviceGlobe(
   }
 }
 
-// Position only the six-dp pulse layer on each tick. The route and label
-// share the same absolute coordinate system even in right-to-left layouts.
+// The 12 dp pulse layer includes the halo. Use the same absolute coordinates
+// as the route and label even in right-to-left layouts.
 private fun Modifier.pulseAlongRoute(index: Int, phase: State<Float>, selected: Boolean) =
     layout { child, bounds ->
       val pulse = child.measure(bounds)
@@ -516,7 +514,7 @@ fun NetworkHero(icon: Int, modifier: Modifier = Modifier, deviceId: String? = nu
 }
 
 @Composable
-fun RouteDiagram(stations: List<Pair<Int, String>>, active: Boolean = true) {
+fun RouteDiagram(stations: List<Pair<Int, String>>, active: Boolean) {
   val colors = MaterialTheme.colorScheme
   val scene = sceneClock(820)
   if (stations.isEmpty()) return

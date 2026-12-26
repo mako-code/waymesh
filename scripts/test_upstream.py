@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest import mock
+from urllib.error import HTTPError
 
 import upstream
 
@@ -34,6 +35,44 @@ class EngineTest(unittest.TestCase):
                 with self.subTest(version=version), self.assertRaises(SystemExit):
                     upstream.update_engine(version)
             download.assert_not_called()
+
+    def test_explicit_older_version_warns_only_if_unreleased(self):
+        version = "v1.106.9"
+        latest = {"tag_name": "v1.106.10", "prerelease": False, "draft": False}
+        revision = "a" * 40
+
+        def download(url, token=None):
+            if url == upstream.RELEASES:
+                return json.dumps([latest])
+            if url == upstream.TOOLCHAIN.format(version):
+                return revision
+            self.assertEqual(url, f"{upstream.RELEASES}/tags/{version}")
+            if state == "missing":
+                raise HTTPError(url, 404, "Not Found", {}, None)
+            return json.dumps({
+                "tag_name": version, "prerelease": state == "prerelease", "draft": state == "draft"
+            })
+
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(upstream, "ROOT", Path(temp)):
+            (upstream.ROOT / "go.mod").write_text("tailscale.com v1.106.8\n")
+            (upstream.ROOT / "go.toolchain.rev").write_text(revision + "\n")
+            for state in ("missing", "draft", "prerelease", "published"):
+                output = io.StringIO()
+                with self.subTest(state=state), mock.patch.object(upstream, "download", download), \
+                        mock.patch.object(subprocess, "run") as run, contextlib.redirect_stdout(output):
+                    upstream.update_engine(version)
+                    warned = f"has not released {version}" in output.getvalue()
+                    self.assertEqual(warned, state != "published", output.getvalue())
+                    self.assertEqual(run.call_count, 4)
+                    self.assertIn(f"tailscale.com@{version}", run.call_args_list[1].args[0])
+
+    def test_release_lookup_failure_is_not_an_unreleased_tag(self):
+        error = HTTPError("https://example.com", 503, "Unavailable", {}, None)
+        with error, mock.patch.object(upstream, "download", side_effect=error) as download:
+            with self.assertRaises(HTTPError):
+                upstream.update_engine("v1.106.9")
+            download.assert_called_once()
+            self.assertEqual(download.call_args.args[0], f"{upstream.RELEASES}/tags/v1.106.9")
 
 
 class AppTest(unittest.TestCase):

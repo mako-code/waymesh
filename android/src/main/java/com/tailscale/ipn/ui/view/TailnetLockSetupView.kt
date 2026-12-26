@@ -3,6 +3,7 @@
 
 package com.tailscale.ipn.ui.view
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -13,10 +14,13 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -40,23 +44,22 @@ import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.ClipboardValueView
 import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.util.LoadingIndicator
-import com.tailscale.ipn.ui.viewModel.StatusItem
+import com.tailscale.ipn.ui.viewModel.TailnetLockSetupState
 import com.tailscale.ipn.ui.viewModel.TailnetLockSetupViewModel
-import com.tailscale.ipn.ui.viewModel.TailnetLockSetupViewModelFactory
 
 @Composable
 fun TailnetLockSetupView(
     backToSettings: () -> Unit,
     dataSource: TailnetLockSetupDataSource,
 ) {
-  val factory = remember(dataSource) { TailnetLockSetupViewModelFactory(dataSource) }
-  val tailnetLockSetupViewModel: TailnetLockSetupViewModel = viewModel(factory = factory)
+  val tailnetLockSetupViewModel: TailnetLockSetupViewModel = viewModel {
+    TailnetLockSetupViewModel(dataSource)
+  }
 
-  val statusItems by tailnetLockSetupViewModel.statusItems.collectAsStateWithLifecycle()
-  val nodeKey by tailnetLockSetupViewModel.nodeKey.collectAsStateWithLifecycle()
-  val tailnetLockKey by tailnetLockSetupViewModel.tailnetLockKey.collectAsStateWithLifecycle()
+  val state by tailnetLockSetupViewModel.uiState.collectAsStateWithLifecycle()
+  var retry by remember { mutableIntStateOf(0) }
 
-  LaunchedEffect(tailnetLockSetupViewModel) {
+  LaunchedEffect(tailnetLockSetupViewModel, retry) {
     LoadingIndicator.start()
     try {
       tailnetLockSetupViewModel.load()
@@ -66,12 +69,8 @@ fun TailnetLockSetupView(
   }
 
   TailnetLockSetupScreen(
-      state =
-          TailnetLockSetupUIState(
-              statusItems = statusItems,
-              nodeKey = nodeKey,
-              tailnetLockTlPubKey = tailnetLockKey,
-          ),
+      state = state,
+      onRetry = { retry++ },
       onBack = backToSettings,
       isTv = AndroidTVUtil.isAndroidTV(),
   )
@@ -106,15 +105,10 @@ private fun explainerText(): AnnotatedString {
   }
 }
 
-private data class TailnetLockSetupUIState(
-    val statusItems: List<StatusItem>,
-    val nodeKey: String?,
-    val tailnetLockTlPubKey: String?,
-)
-
 @Composable
 private fun TailnetLockSetupScreen(
-    state: TailnetLockSetupUIState,
+    state: TailnetLockSetupState,
+    onRetry: () -> Unit,
     onBack: () -> Unit,
     isTv: Boolean,
 ) {
@@ -132,6 +126,21 @@ private fun TailnetLockSetupScreen(
         if (!isTv) item("art") { com.tailscale.ipn.ui.components.NetworkHero(R.drawable.wm_shield) }
         item { SettingsGroup { ExplainerView() } }
 
+        if (state == TailnetLockSetupState.Failed) {
+          item("load-error") {
+            SettingsGroup(spaced = true) {
+              ListItem(
+                  trailingContent = {
+                    TextButton(onClick = onRetry) { Text(stringResource(R.string.try_again)) }
+                  },
+              ) {
+                Text(stringResource(R.string.tailnet_lock_load_failed))
+              }
+            }
+          }
+        }
+        if (state !is TailnetLockSetupState.Loaded) return@LazyColumn
+
         items(state.statusItems) { statusItem ->
           SettingsGroup(spaced = true) {
             ListItem(
@@ -148,30 +157,27 @@ private fun TailnetLockSetupScreen(
           }
         }
 
-        state.nodeKey?.let { key ->
-          item("node-key") {
+        fun lockKey(id: String, key: String?, @StringRes title: Int, @StringRes subtitle: Int) {
+          if (key == null) return
+          item(id) {
             Lists.SectionDivider()
-            SettingsGroup() {
+            SettingsGroup {
               ClipboardValueView(
                   value = key,
-                  title = stringResource(R.string.node_key),
-                  subtitle = stringResource(R.string.node_key_explainer),
+                  title = stringResource(title),
+                  subtitle = stringResource(subtitle),
               )
             }
           }
         }
-        state.tailnetLockTlPubKey?.let { key ->
-          item("tailnet-lock-key") {
-            Lists.SectionDivider()
-            SettingsGroup() {
-              ClipboardValueView(
-                  value = key,
-                  title = stringResource(R.string.tailnet_lock_key),
-                  subtitle = stringResource(R.string.tailnet_lock_key_explainer),
-              )
-            }
-          }
-        }
+
+        lockKey("node-key", state.nodeKey, R.string.node_key, R.string.node_key_explainer)
+        lockKey(
+            "tailnet-lock-key",
+            state.tailnetLockTlPubKey,
+            R.string.tailnet_lock_key,
+            R.string.tailnet_lock_key_explainer,
+        )
       }
     }
   }
@@ -183,11 +189,12 @@ private fun TailnetLockSetupPreview() {
   AppTheme {
     TailnetLockSetupScreen(
         state =
-            TailnetLockSetupUIState(
+            TailnetLockSetupState.Loaded(
                 statusItems = listOf(),
                 nodeKey = "8BADF00D-EA7-1337-DEAD-BEEF",
                 tailnetLockTlPubKey = "C0FFEE-CAFE-50DA",
             ),
+        onRetry = {},
         onBack = {},
         isTv = false,
     )

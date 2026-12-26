@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 package com.tailscale.ipn.util
 
+import android.content.SharedPreferences
 import androidx.core.content.edit
 import com.tailscale.ipn.App
 import com.tailscale.ipn.UninitializedApp
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 // Persists the inline-share inbox so pending shares survive process death.
@@ -27,8 +26,7 @@ object InlineShareInboxStore {
         .onFailure { TSLog.w("InlineShareInboxStore", "save failed: $it") }
   }
 
-  fun load(): List<PendingInlineShare> {
-    val prefs = encryptedPrefs()
+  fun load(prefs: SharedPreferences = encryptedPrefs()): List<PendingInlineShare> {
     val raw = prefs.getString(PREF_KEY_INBOX, null) ?: return emptyList()
     return try {
       json.decodeFromString(raw)

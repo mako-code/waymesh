@@ -3,7 +3,6 @@
 
 package com.tailscale.ipn.ui.view
 
-import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,18 +16,19 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -36,8 +36,10 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.R
 import com.tailscale.ipn.mdm.MDMSettings
@@ -49,44 +51,79 @@ import com.tailscale.ipn.ui.dataSource.LoginActionsDataSource
 import com.tailscale.ipn.ui.dataSource.UserSwitcherDataSource
 import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.model.Tailcfg
+import com.tailscale.ipn.ui.model.isTailscaleControl
 import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.Lists
+import com.tailscale.ipn.ui.viewModel.AccountCompletion
+import com.tailscale.ipn.ui.viewModel.AccountProfiles
+import com.tailscale.ipn.ui.viewModel.TvAccountLogin
 import com.tailscale.ipn.ui.viewModel.UserSwitcherNav
 import com.tailscale.ipn.ui.viewModel.UserSwitcherViewModel
-import com.tailscale.ipn.ui.viewModel.UserSwitcherViewModelFactory
-import kotlin.Boolean
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+
+// The destination's ViewModel survives recreation. Only its resumed entry may claim a reply.
+internal suspend fun Lifecycle.collectAccountCompletions(
+    pending: MutableStateFlow<AccountCompletion?>,
+    navigateHome: () -> Unit,
+    warn: (Int) -> Unit,
+) {
+  repeatOnLifecycle(Lifecycle.State.RESUMED) {
+    pending.filterNotNull().collect { result ->
+      if (!pending.compareAndSet(result, null)) return@collect
+      when (result) {
+        AccountCompletion.Home -> navigateHome()
+        AccountCompletion.IncompleteSwitch -> warn(R.string.account_switched_incomplete)
+        AccountCompletion.ReconnectFailed -> warn(R.string.account_switched_reconnect_failed)
+        AccountCompletion.PauseFailed -> warn(R.string.account_switched_pause_failed)
+      }
+    }
+  }
+}
 
 @Composable
-fun UserSwitcherView(
+internal fun AccountCompletionEffect(
+    pending: MutableStateFlow<AccountCompletion?>,
+    navigateHome: () -> Unit,
+) {
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  var warning by rememberSaveable { mutableStateOf<Int?>(null) }
+  LaunchedEffect(lifecycle, pending, navigateHome) {
+    lifecycle.collectAccountCompletions(pending, navigateHome) {
+      warning = it
+    }
+  }
+  warning?.let { ErrorDialog(message = it, onDismiss = { warning = null }) }
+}
+
+@Composable
+internal fun UserSwitcherView(
     userSwitcherNav: UserSwitcherNav,
     dataSource: UserSwitcherDataSource,
     loginActions: LoginActionsDataSource,
+    tvLogin: TvAccountLogin?,
 ) {
-  val context = LocalContext.current
+  val userSwitcherViewModel: UserSwitcherViewModel = viewModel {
+    UserSwitcherViewModel(dataSource, loginActions, tvLogin = tvLogin)
+  }
 
-  val factory =
-      remember(dataSource, loginActions) { UserSwitcherViewModelFactory(dataSource, loginActions) }
-  val userSwitcherViewModel: UserSwitcherViewModel = viewModel(factory = factory)
-
-  val users by userSwitcherViewModel.loginProfiles.collectAsStateWithLifecycle()
-  val currentUser by userSwitcherViewModel.loggedInUser.collectAsStateWithLifecycle()
-  val currentProfileId by userSwitcherViewModel.currentProfileId.collectAsStateWithLifecycle()
+  val profiles by userSwitcherViewModel.profiles.collectAsStateWithLifecycle()
+  val loaded = profiles as? AccountProfiles.Ready
+  val currentProfileId = loaded?.current?.ID
   val netmapState by userSwitcherViewModel.netmap.collectAsStateWithLifecycle()
   val showErrorDialog by userSwitcherViewModel.errorDialog.collectAsStateWithLifecycle()
+  val managed by MDMSettings.isMDMConfiguredFlow.collectAsStateWithLifecycle()
 
-  var showDeleteDialog by remember { mutableStateOf(false) }
-  var removeId by rememberSaveable { mutableStateOf<String?>(null) }
+  AccountCompletionEffect(userSwitcherViewModel.completion, userSwitcherNav.onNavigateHome)
+
+  var showDeleteDialog by remember(currentProfileId) { mutableStateOf(false) }
+  var removeId by rememberSaveable(managed, currentProfileId) { mutableStateOf<String?>(null) }
   val capabilityIsOwner = "https://tailscale.com/cap/is-owner"
   val isOwner = netmapState?.hasCap(capabilityIsOwner) == true
 
   var menuExpanded by remember { mutableStateOf(false) }
-  val launchFailure = rememberLaunchFailure()
-  val openLink = { url: String ->
-    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
-        .onFailure { launchFailure() }
-    Unit
-  }
+  val openLink = rememberUrlOpener()
 
   val nextUserId by userSwitcherViewModel.switchingTo.collectAsStateWithLifecycle()
 
@@ -94,51 +131,31 @@ fun UserSwitcherView(
       state =
           UserSwitcherUIState(
               showHeaderMenu = menuExpanded,
-              showErrorDialog = showErrorDialog,
-              users = users.orEmpty(),
-              currentUser = currentUser,
+              profiles = profiles,
               nextUserId = nextUserId,
-              canRemove = !MDMSettings.isMDMConfigured && currentProfileId != null,
+              canRemove = !managed,
           ),
+      retry = userSwitcherViewModel::loadProfiles,
       toggleHeaderMenu = { menuExpanded = it },
-      switchProfile = { profile ->
-        userSwitcherViewModel.switchProfile(profile) { result ->
-          if (result.isFailure) {
-            userSwitcherViewModel.showErrorDialog(ErrorDialogType.SWITCH_USER_FAILED)
-          } else {
-            userSwitcherNav.onNavigateHome()
-          }
-        }
-      },
-      addProfile = {
-        userSwitcherViewModel.addProfile { result ->
-          if (result.isFailure) {
-            userSwitcherViewModel.showErrorDialog(ErrorDialogType.ADD_PROFILE_FAILED)
-          }
-        }
-      },
-      logout = {
-        userSwitcherViewModel.logout { result ->
-          result
-              .onSuccess { userSwitcherNav.onNavigateHome() }
-              .onFailure { userSwitcherViewModel.showErrorDialog(ErrorDialogType.LOGOUT_FAILED) }
-        }
-      },
-      login = { userSwitcherViewModel.login() },
+      switchProfile = userSwitcherViewModel::switchProfile,
+      addProfile = userSwitcherViewModel::addProfile,
+      logout = userSwitcherViewModel::logout,
+      login = userSwitcherViewModel::login,
       showDeleteDialog = { showDeleteDialog = true },
       removeProfile = { removeId = it.ID },
       nav = userSwitcherNav,
       isTv = AndroidTVUtil.isAndroidTV(),
   )
 
-  // Show the error overlay if need be
   showErrorDialog?.let {
     ErrorDialog(type = it, action = { userSwitcherViewModel.clearErrorDialog() })
   }
 
   // Removing the current account would disconnect it, so close if it becomes current.
-  users
-      ?.find { it.ID == removeId && currentProfileId != null && it.ID != currentProfileId }
+  loaded
+      ?.takeUnless { managed }
+      ?.users
+      ?.find { it.ID == removeId && it.ID != currentProfileId }
       ?.let { profile ->
         AlertDialog(
             onDismissRequest = { removeId = null },
@@ -148,12 +165,7 @@ fun UserSwitcherView(
               TextButton(
                   onClick = {
                     removeId = null
-                    userSwitcherViewModel.deleteProfile(profile) { result ->
-                      if (result.isFailure)
-                          userSwitcherViewModel.showErrorDialog(
-                              ErrorDialogType.REMOVE_ACCOUNT_FAILED,
-                          )
-                    }
+                    userSwitcherViewModel.deleteProfile(profile)
                   },
               ) {
                 Text(
@@ -234,7 +246,7 @@ private fun OwnerDeleteDialogText(openLink: (String) -> Unit) {
     withStyle(style = SpanStyle(color = MaterialTheme.colorScheme.primary)) { append(linkText) }
     pop()
 
-    append(" $part2a\n\n") // newline after "Delete tailnet."
+    append(" $part2a\n\n")
     append(part2b)
   }
 
@@ -246,9 +258,7 @@ private fun OwnerDeleteDialogText(openLink: (String) -> Unit) {
 
 private data class UserSwitcherUIState(
     val showHeaderMenu: Boolean,
-    val showErrorDialog: ErrorDialogType?,
-    val users: List<IpnLocal.LoginProfile>,
-    val currentUser: IpnLocal.LoginProfile?,
+    val profiles: AccountProfiles,
     val nextUserId: String?,
     val canRemove: Boolean,
 )
@@ -256,6 +266,7 @@ private data class UserSwitcherUIState(
 @Composable
 private fun UserSwitcherScreen(
     state: UserSwitcherUIState,
+    retry: () -> Unit,
     toggleHeaderMenu: (Boolean) -> Unit,
     switchProfile: (IpnLocal.LoginProfile) -> Unit,
     addProfile: () -> Unit,
@@ -266,6 +277,7 @@ private fun UserSwitcherScreen(
     nav: UserSwitcherNav,
     isTv: Boolean,
 ) {
+  val profiles = state.profiles as? AccountProfiles.Ready
   Scaffold(
       topBar = {
         Header(
@@ -273,7 +285,7 @@ private fun UserSwitcherScreen(
             onBack = nav.backToSettings,
             isTv = isTv,
             actions = {
-              if (isTv)
+              if (isTv && profiles != null)
                   Row {
                     if (state.showHeaderMenu) {
                       FusMenu(
@@ -300,8 +312,19 @@ private fun UserSwitcherScreen(
         modifier = Modifier.padding(innerPadding).fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+      if (profiles == null) {
+        if (state.profiles == AccountProfiles.Failed) {
+          Text(stringResource(R.string.accounts_load_failed), Modifier.padding(16.dp))
+          TextButton(onClick = retry, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Text(stringResource(R.string.try_again))
+          }
+        } else LinearProgressIndicator(Modifier.fillMaxWidth())
+        return@Column
+      }
+      val users = profiles.users
+      val currentUser = profiles.loggedInUser
       LazyColumn(Modifier.padding(horizontal = if (isTv) 0.dp else 16.dp)) {
-        if (!isTv && state.users.isNotEmpty())
+        if (!isTv && users.isNotEmpty())
             item {
               Text(
                   stringResource(R.string.wm_accounts_help),
@@ -310,12 +333,12 @@ private fun UserSwitcherScreen(
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
-        if (state.users.isNotEmpty())
+        if (users.isNotEmpty())
             item("profiles") {
               SettingsGroup(inset = false) {
-                state.users.forEachIndexed { index, user ->
+                users.forEachIndexed { index, user ->
                   if (index > 0) Lists.ItemDivider()
-                  if (user.ID == state.currentUser?.ID) {
+                  if (user.ID == currentUser?.ID) {
                     UserView(profile = user, isTv = isTv, actionState = UserActionState.CURRENT)
                   } else {
                     val actionState =
@@ -333,10 +356,9 @@ private fun UserSwitcherScreen(
               }
             }
         item {
-          if (state.users.isNotEmpty() || isTv) Lists.SectionDivider()
-          val firstLogin = state.users.isEmpty() && state.currentUser == null
-          val accountAction = if (firstLogin) login else addProfile
-          val accountLabel = if (firstLogin) R.string.log_in else R.string.add_account
+          if (users.isNotEmpty() || isTv) Lists.SectionDivider()
+          val accountAction = if (profiles.firstLogin) login else addProfile
+          val accountLabel = if (profiles.firstLogin) R.string.log_in else R.string.add_account
           if (isTv) ListItemText(accountLabel, onClick = accountAction)
           else
               Panel {
@@ -348,7 +370,6 @@ private fun UserSwitcherScreen(
                 )
                 WaymeshLink(R.drawable.wm_shield, R.string.auth_key_menu, nav.onNavigateToAuthKey)
               }
-          val currentUser = state.currentUser
           if (currentUser != null) {
             Lists.SectionDivider()
             SettingsGroup(inset = false) {
@@ -381,28 +402,24 @@ private fun UserSwitcherViewPreview() {
       IpnLocal.LoginProfile(
           ID = "1",
           Name = "User 1",
-          Key = "123",
           UserProfile =
               Tailcfg.UserProfile(
                   DisplayName = "Person 1",
                   LoginName = "Person 1",
               ),
           NetworkProfile = Tailcfg.NetworkProfile(DomainName = "tailscale.com"),
-          LocalUserID = "1",
           ControlURL = null,
       )
   val user2 =
       IpnLocal.LoginProfile(
           ID = "2",
           Name = "User 2",
-          Key = "123",
           UserProfile =
               Tailcfg.UserProfile(
                   DisplayName = "Person 2",
                   LoginName = "Person 2",
               ),
           NetworkProfile = Tailcfg.NetworkProfile(DomainName = "tailscale.com"),
-          LocalUserID = "2",
           ControlURL = null,
       )
   AppTheme {
@@ -410,12 +427,11 @@ private fun UserSwitcherViewPreview() {
         state =
             UserSwitcherUIState(
                 showHeaderMenu = false,
-                showErrorDialog = null,
-                users = listOf(user1, user2),
-                currentUser = user1,
+                profiles = AccountProfiles.Ready(listOf(user1, user2), user1),
                 nextUserId = "1",
                 canRemove = true,
             ),
+        retry = {},
         toggleHeaderMenu = {},
         switchProfile = {},
         addProfile = {},

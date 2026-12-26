@@ -9,10 +9,9 @@
 package com.tailscale.ipn.integrationprobe
 
 import android.content.BroadcastReceiver
-import android.content.BroadcastReceiver.PendingResult
 import android.content.Context
 import android.content.Intent
-import java.io.ByteArrayOutputStream
+import android.util.Log
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -21,32 +20,43 @@ class NetprobeReceiver : BroadcastReceiver() {
     val pending = goAsync()
     val path = context.applicationInfo.nativeLibraryDir + "/libnetprobe.so"
     val url = intent.getStringExtra("url")
-    Thread { runProbe(context.applicationContext, pending, path, url) }.start()
-  }
-
-  private fun runProbe(context: Context, pending: PendingResult, path: String, url: String?) {
-    val result =
-        try {
-          val proc =
-              ProcessBuilder(path, requireNotNull(url) { "missing url extra" })
-                  .redirectErrorStream(true)
-                  .start()
-          val buf = ByteArrayOutputStream()
-          proc.inputStream.use { it.copyTo(buf) }
-          val out = String(buf.toByteArray(), Charsets.UTF_8)
-          if (!proc.waitFor(45, TimeUnit.SECONDS)) {
-            proc.destroyForcibly()
-            "timeout\n$out"
-          } else {
-            "exit=${proc.exitValue()}\n$out"
+    Thread {
+          try {
+            val dir = context.filesDir
+            val result =
+                try {
+                  runProbe(dir, path, requireNotNull(url) { "missing url extra" })
+                } catch (e: Exception) {
+                  "error=$e\n"
+                }
+            // The host polls for result. Publish only after the entire write succeeds.
+            val tmp = File(dir, "result.tmp")
+            tmp.writeText(result)
+            check(tmp.renameTo(File(dir, "result"))) { "could not rename $tmp to result" }
+          } catch (e: Exception) {
+            Log.e("NetprobeReceiver", "Failed to write probe result", e)
+          } finally {
+            pending.finish()
           }
-        } catch (e: Exception) {
-          "error=$e\n"
         }
+        .start()
+  }
+}
 
-    try {
-      File(context.filesDir, "result").writeText(result, Charsets.UTF_8)
-    } catch (_: Exception) {}
-    pending.finish()
+// A pipe can fill before the child exits, or stay open forever. Redirect both streams to a
+// regular file so waiting for the child never depends on draining a pipe or reaching EOF.
+private fun runProbe(dir: File, path: String, url: String): String {
+  val output = File.createTempFile("netprobe-", ".txt", dir)
+  try {
+    val proc = ProcessBuilder(path, url).redirectErrorStream(true).redirectOutput(output).start()
+    val status =
+        try {
+          if (proc.waitFor(45, TimeUnit.SECONDS)) "exit=${proc.exitValue()}" else "timeout"
+        } finally {
+          if (proc.isAlive) proc.destroyForcibly()
+        }
+    return "$status\n${output.readText()}"
+  } finally {
+    output.delete()
   }
 }

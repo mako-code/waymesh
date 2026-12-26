@@ -3,17 +3,95 @@
 
 package com.tailscale.ipn.ui.viewModel
 
+import com.tailscale.ipn.ui.localapi.Client
+import com.tailscale.ipn.ui.model.Ipn
+import com.tailscale.ipn.ui.model.IpnState
+import com.tailscale.ipn.ui.model.LOGIN_HOST
 import java.net.InetAddress
 import java.net.UnknownHostException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoInteractions
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LoginRecoveryTest {
   private val address = InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 1))
+  private val state = MutableStateFlow(Ipn.State.NeedsLogin)
+  private val pending = MutableStateFlow<String?>(null)
+  private val accepted = Result.success(IpnState.Status("NeedsLogin", "https://login.example"))
+
+  private fun TestScope.recover(client: Client) = backgroundScope.launch {
+    recoverBrowserNotification(backgroundScope, { client }, state, pending)
+  }
+
+  @Test
+  fun recoveryNeverUsesStatusFromBeforeAnAccountChange() = runTest {
+    for (finished in listOf(false, true)) {
+      val client = mock<Client>()
+      recover(client)
+      runCurrent()
+      val read = argumentCaptor<(Result<IpnState.Status>) -> Unit>()
+      verify(client).loginStatus(read.capture())
+      val switch = CompletableDeferred<Result<Unit>>()
+      AccountMutations.start(backgroundScope) { switch.await() }
+      if (finished) switch.complete(Result.success(Unit))
+      runCurrent()
+      assertEquals(!finished, AccountMutations.state.value.busy)
+      read.firstValue(accepted)
+      runCurrent()
+      verify(client, never()).startLoginInteractive(any())
+      switch.complete(Result.success(Unit))
+      runCurrent()
+    }
+  }
+
+  @Test
+  fun recoveryDoesNotProbeWhileSwitchingOrAfterASwitchDuringTheDelay() = runTest {
+    var probes = 0
+    val login = BrowserLogin(backgroundScope, recover = { probes++ })
+    login.start { it(Result.success(Unit)) }
+    runCurrent()
+    val switch = CompletableDeferred<Result<Unit>>()
+    AccountMutations.start(backgroundScope) { switch.await() }
+    val client = mock<Client>()
+    recover(client)
+    runCurrent()
+    verifyNoInteractions(client)
+    switch.complete(Result.success(Unit))
+    advanceTimeBy(1_201)
+    assertEquals(0, probes)
+    login.finish()
+  }
+
+  @Test
+  fun validRecoveryStillProtectsTheInteractiveReplyAfterBrowserHandoff() = runTest {
+    val client = mock<Client>()
+    val observer = recover(client)
+    runCurrent()
+    val read = argumentCaptor<(Result<IpnState.Status>) -> Unit>()
+    verify(client).loginStatus(read.capture())
+    read.firstValue(accepted)
+    runCurrent()
+    val interactive = argumentCaptor<(Result<Unit>) -> Unit>()
+    verify(client).startLoginInteractive(interactive.capture())
+    observer.cancel()
+    runCurrent()
+    assertTrue(AccountMutations.state.value.busy)
+    interactive.firstValue(Result.success(Unit))
+    runCurrent()
+    assertFalse(AccountMutations.state.value.busy)
+  }
 
   @Test
   fun unavailablePlatformServicesDoNotCancelRetryTimer() = runTest {

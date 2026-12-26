@@ -61,16 +61,21 @@ class UseExitNodeWorkerTest {
   @Test
   fun parentCancellationPropagates() = runTest {
     lateinit var callback: (Result<String>) -> Unit
-    val job = launch { awaitSingleCallback<String> { callback = it } }
+    var resumed = false
+    val job = launch {
+      awaitSingleCallback<String> { callback = it }
+      resumed = true
+    }
 
     runCurrent()
     job.cancel()
     runCurrent()
     assertTrue(job.isCancelled)
+    assertTrue(job.isCompleted)
 
     callback(Result.success("late"))
     runCurrent()
-    assertTrue(job.isCancelled)
+    assertFalse(resumed)
   }
 
   @Test
@@ -110,9 +115,8 @@ class UseExitNodeWorkerTest {
     val prefs = buildExitNodePrefs("node-1", true)
 
     assertEquals("node-1", prefs.ExitNodeID)
-    assertEquals(true, prefs.ExitNodeIDSet)
     assertEquals(true, prefs.ExitNodeAllowLANAccess)
-    assertEquals(true, prefs.ExitNodeAllowLANAccessSet)
+    assertEquals(Ipn.MaskedPrefs(ExitNodeIDSet = true, ExitNodeAllowLANAccessSet = true), prefs)
   }
 
   @Test
@@ -120,9 +124,8 @@ class UseExitNodeWorkerTest {
     val prefs = buildExitNodePrefs(null, false)
 
     assertNull(prefs.ExitNodeID)
-    assertEquals(true, prefs.ExitNodeIDSet)
     assertEquals(false, prefs.ExitNodeAllowLANAccess)
-    assertEquals(true, prefs.ExitNodeAllowLANAccessSet)
+    assertEquals(Ipn.MaskedPrefs(ExitNodeIDSet = true, ExitNodeAllowLANAccessSet = true), prefs)
   }
 
   @Test

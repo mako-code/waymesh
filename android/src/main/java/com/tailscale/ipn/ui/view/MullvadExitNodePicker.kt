@@ -9,7 +9,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -29,10 +28,7 @@ import com.tailscale.ipn.ui.util.LoadingIndicator
 import com.tailscale.ipn.ui.util.flag
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerNav
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModel
-import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModelFactory
 import java.util.Locale
-import kotlin.String
-import kotlinx.coroutines.launch
 
 @Composable
 fun MullvadExitNodePickerView(
@@ -40,8 +36,9 @@ fun MullvadExitNodePickerView(
     exitNodePickerNav: ExitNodePickerNav,
     dataSource: ExitNodePickerDataSource,
 ) {
-  val factory = remember(dataSource) { ExitNodePickerViewModelFactory(dataSource) }
-  val exitNodePickerViewModel: ExitNodePickerViewModel = viewModel(factory = factory)
+  val exitNodePickerViewModel: ExitNodePickerViewModel = viewModel {
+    ExitNodePickerViewModel(dataSource)
+  }
 
   val choices by exitNodePickerViewModel.choices.collectAsStateWithLifecycle()
   val isRunningExitNode by exitNodePickerViewModel.isRunningExitNode.collectAsStateWithLifecycle()
@@ -62,20 +59,12 @@ fun MullvadExitNodePickerView(
                 forcedExitNodeId = forcedExitNodeId.value,
                 isRunningExitNode = isRunningExitNode,
             ),
-        setExitNode = { node ->
-          actionScope.launch {
-            if (!LoadingIndicator.tryStart()) return@launch
-            try {
-              if (exitNodePickerViewModel.setExitNode(node).isFailure) {
-                reportFailure()
-                return@launch
-              }
-            } finally {
-              LoadingIndicator.stop()
-            }
-            exitNodePickerNav.onNavigateBackHome()
-          }
-        },
+        setExitNode =
+            actionScope.exitNodeSelectionHandler(
+                exitNodePickerViewModel::setExitNode,
+                reportFailure,
+                exitNodePickerNav.onNavigateBackHome,
+            ),
         nav = exitNodePickerNav,
         isTv = AndroidTVUtil.isAndroidTV(),
     )
@@ -112,7 +101,10 @@ private fun MullvadExitNodePickerScreen(
       if (state.loaded && state.nodes.isEmpty()) {
         item { Hint(stringResource(R.string.tools_no_exits)) }
       }
-      if (state.best != null && state.nodes.size > 1) {
+      if (
+          state.best != null &&
+              (state.nodes.size > 1 || state.nodes.singleOrNull()?.online == false)
+      ) {
         item {
           SettingsGroup(spaced = true) {
             ListItemExitNode(
@@ -147,31 +139,7 @@ private fun MullvadExitNodePickerScreen(
 @Preview(showSystemUi = true)
 @Composable
 private fun MullvadExitNodePickerPreview() {
-  val node1 =
-      ExitNode(
-          id = "1",
-          label = "Exit1",
-          online = true,
-          selected = true,
-          mullvad = true,
-          priority = 0,
-          countryCode = "CA",
-          country = "Canada",
-          city = "Vancouver",
-      )
-
-  val node2 =
-      ExitNode(
-          id = "2",
-          label = "Exit2",
-          online = true,
-          selected = false,
-          mullvad = false,
-          priority = 0,
-          countryCode = "CA",
-          country = "Canada",
-          city = "Calgary",
-      )
+  val (node1, node2) = previewExitNodes()
 
   AppTheme {
     MullvadExitNodePickerScreen(
@@ -186,16 +154,7 @@ private fun MullvadExitNodePickerPreview() {
                 isRunningExitNode = true,
             ),
         setExitNode = {},
-        nav =
-            ExitNodePickerNav(
-                onNavigateBackHome = {},
-                onNavigateBackToExitNodes = {},
-                onNavigateToMullvad = {},
-                onNavigateToMullvadInfo = {},
-                onNavigateBackToMullvad = {},
-                onNavigateToMullvadCountry = {},
-                onNavigateToRunAsExitNode = {},
-            ),
+        nav = previewExitNodePickerNav(),
         isTv = false,
     )
   }

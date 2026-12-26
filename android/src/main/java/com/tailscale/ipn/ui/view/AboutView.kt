@@ -36,8 +36,8 @@ import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.Links
 import com.tailscale.ipn.ui.components.Header
 import com.tailscale.ipn.ui.util.AndroidTVUtil
-import com.tailscale.ipn.ui.util.AppVersion
 import com.tailscale.ipn.ui.util.copyText
+import com.tailscale.ipn.ui.util.shortAppVersion
 
 @Composable
 fun AboutView(backToSettings: () -> Unit) {
@@ -80,7 +80,7 @@ fun AboutView(backToSettings: () -> Unit) {
                       "Waymesh ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · Tailscale ${BuildConfig.ENGINE_VERSION}",
                   )
                 },
-            text = "${stringResource(R.string.version)} ${AppVersion.Short()}",
+            text = "${stringResource(R.string.version)} $shortAppVersion",
             fontWeight = MaterialTheme.typography.bodyMedium.fontWeight,
             fontSize = MaterialTheme.typography.bodyMedium.fontSize,
         )

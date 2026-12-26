@@ -16,6 +16,7 @@ import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.util.TSLog
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.withTimeoutOrNull
 
 // Deep links must only navigate — never perform an action on the user's
@@ -47,7 +48,7 @@ class DeepLinkNavigator(private val navController: NavHostController) {
     return when (window) {
       "main" -> handleMain(tail)
       "settings" -> {
-        showSettings()
+        navigateOverMain(SettingsRoute)
         true
       }
       else -> false
@@ -62,7 +63,7 @@ class DeepLinkNavigator(private val navController: NavHostController) {
       "devices" ->
           when (rest.size) {
             0 -> {
-              showDeviceList()
+              popToMain()
               true
             }
             1 -> pushDeviceDetail(rest[0])
@@ -71,7 +72,7 @@ class DeepLinkNavigator(private val navController: NavHostController) {
       "exit-nodes" ->
           when {
             rest.size <= 1 || (rest.size == 2 && rest[0] == "location") -> {
-              showExitNodePicker()
+              navigateOverMain(ExitNodesRoute)
               true
             }
             else -> false
@@ -80,26 +81,14 @@ class DeepLinkNavigator(private val navController: NavHostController) {
     }
   }
 
-  private fun showDeviceList() {
-    popToMain()
-  }
-
   private fun pushDeviceDetail(identifier: String): Boolean {
     val node = Notifier.netmap.value?.findDevice(identifier)
     if (node == null) {
-      TSLog.d(TAG, "Deep link: device not found for '$identifier'")
+      TSLog.d(TAG, "Deep link: device not found")
       return false
     }
     navigateOverMain(PeerDetailsRoute(node.StableID))
     return true
-  }
-
-  private fun showExitNodePicker() {
-    navigateOverMain(ExitNodesRoute)
-  }
-
-  private fun showSettings() {
-    navigateOverMain(SettingsRoute)
   }
 
   private inline fun <reified T : Any> navigateOverMain(route: T) {
@@ -130,5 +119,5 @@ internal suspend fun awaitDevice(
     identifier: String,
 ): Tailcfg.Node? =
     withTimeoutOrNull(10_000) {
-      netmaps.first { it?.findDevice(identifier) != null }?.findDevice(identifier)
+      netmaps.mapNotNull { it?.findDevice(identifier) }.first()
     }

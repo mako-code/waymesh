@@ -19,13 +19,12 @@ internal fun AutoResizingText(
     text: String,
     minFontSize: TextUnit,
     style: TextStyle,
-    overflow: TextOverflow = TextOverflow.Ellipsis,
 ) {
   Text(
       text = text,
       style = style,
       maxLines = 1,
-      overflow = overflow,
+      overflow = TextOverflow.Ellipsis,
       autoSize = TextAutoSize.StepBased(minFontSize, style.fontSize, stepSize = 1.sp),
   )
 }

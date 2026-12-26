@@ -11,17 +11,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.RestrictionsManager
 import android.content.pm.ActivityInfo
-import android.content.pm.PackageManager
 import android.content.res.Configuration.SCREENLAYOUT_SIZE_LARGE
 import android.content.res.Configuration.SCREENLAYOUT_SIZE_MASK
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Process
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -41,7 +39,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +57,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.withResumed
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -70,9 +68,7 @@ import com.tailscale.ipn.mdm.ShowHide
 import com.tailscale.ipn.ui.components.LocalPeerTransition
 import com.tailscale.ipn.ui.dataSource.DNSSettingsDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.ExitNodePickerDataSourceImpl
-import com.tailscale.ipn.ui.dataSource.HealthDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.LoginActionsDataSourceImpl
-import com.tailscale.ipn.ui.dataSource.LoginQRDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.PeerDetailsDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.RunExitNodeDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.SettingsDataSourceImpl
@@ -116,7 +112,6 @@ import com.tailscale.ipn.ui.theme.configureWaymeshWindow
 import com.tailscale.ipn.ui.theme.motionAllowed
 import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.DeepLinkNavigator
-import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.ui.util.universalFit
 import com.tailscale.ipn.ui.view.AboutView
 import com.tailscale.ipn.ui.view.BugReportView
@@ -148,6 +143,8 @@ import com.tailscale.ipn.ui.view.TaildropDirectoryPickerPrompt
 import com.tailscale.ipn.ui.view.TailnetLockSetupView
 import com.tailscale.ipn.ui.view.UpdateView
 import com.tailscale.ipn.ui.view.UserSwitcherView
+import com.tailscale.ipn.ui.view.attachRunningVpn
+import com.tailscale.ipn.ui.view.openAppSettings
 import com.tailscale.ipn.ui.view.pickTaildropDir
 import com.tailscale.ipn.ui.view.rememberLaunchFailure
 import com.tailscale.ipn.ui.viewModel.AppViewModel
@@ -170,6 +167,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // Android can silently block browser launches while the activity is in the background.
 // Keep the latest request pending until resume, then claim it once, even across recreation.
@@ -182,9 +180,16 @@ internal suspend fun Lifecycle.collectBrowserLogins(
   }
 }
 
+// A replay can arrive during construction, before onCreate attaches the retained model.
+// Keep the URL pending for the QR dialog until the user dismisses it.
+internal suspend fun Lifecycle.collectQrLogins(pending: StateFlow<String?>, finish: () -> Unit) {
+  repeatOnLifecycle(Lifecycle.State.CREATED) {
+    pending.filterNotNull().collect { finish() }
+  }
+}
+
 class MainActivity : ComponentActivity() {
   private lateinit var navController: NavHostController
-  private lateinit var vpnPermissionLauncher: ActivityResultLauncher<Intent>
   private lateinit var appViewModel: AppViewModel
   private lateinit var viewModel: MainViewModel
   private var deepLinkNavigator: DeepLinkNavigator? = null
@@ -249,11 +254,6 @@ class MainActivity : ComponentActivity() {
         SCREENLAYOUT_SIZE_LARGE
   }
 
-  // The loginQRCode is used to track whether or not we should be rendering a QR code
-  // to the user.  This is used only on TV platforms with no browser in lieu of
-  // simply opening the URL.  This should be consumed once it has been handled.
-  private val loginQRCode: StateFlow<String?> = MutableStateFlow(null)
-
   @SuppressLint("SourceLockedOrientationActivity")
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -265,13 +265,11 @@ class MainActivity : ComponentActivity() {
     else if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0)
         pendingDeepLink = deepLinkUri(intent)
 
-    // grab app to make sure it initializes
-    App.get()
-    appViewModel = (application as App).getAppScopedViewModel()
+    appViewModel = App.get().getAppScopedViewModel()
     viewModel =
         ViewModelProvider(this, MainViewModelFactory(appViewModel)).get(MainViewModel::class.java)
 
-    if (shouldSkipSetup()) setIntroScreenViewed(true)
+    if (shouldSkipSetup()) markIntroSeen()
     // (jonathan) TODO: Force the app to be portrait on small screens until we have
     // proper landscape layout support
     if (!isLandscapeCapable()) {
@@ -285,14 +283,16 @@ class MainActivity : ComponentActivity() {
     }
     installSplashScreen()
     configureWaymeshWindow()
-    vpnPermissionLauncher =
+    val vpnPermissionLauncher =
         registerForActivityResult(VpnPermissionContract()) { granted ->
           if (granted) {
             TSLog.d("VpnPermission", "VPN permission granted")
             appViewModel.setVpnPrepared(true)
-            if (!useQRCodeLogin() && Notifier.state.value == Ipn.State.NeedsLogin) {
+            if (!AndroidTVUtil.isAndroidTV() && Notifier.state.value == Ipn.State.NeedsLogin) {
               viewModel.startBrowserLogin()
-            } else App.get().startVPN()
+            } else if (!App.get().startVPN()) {
+              Toast.makeText(this, R.string.title_connection_failed, Toast.LENGTH_LONG).show()
+            }
           } else {
             appViewModel.setVpnPrepared(false)
             if (isAnotherVpnActive()) {
@@ -300,7 +300,6 @@ class MainActivity : ComponentActivity() {
               showOtherVPNConflictDialog()
             } else {
               TSLog.d("VpnPermission", "Permission was denied by the user")
-              appViewModel.setVpnPrepared(false)
 
               AlertDialog.Builder(this)
                   .setTitle(R.string.vpn_permission_needed)
@@ -318,58 +317,60 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val directoryPickerLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
-          if (uri != null) {
-            try {
-              // Try to take persistable permissions for both read and write.
-              contentResolver.takePersistableUriPermission(
-                  uri,
-                  Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-              )
-            } catch (e: SecurityException) {
-              TSLog.e("MainActivity", "Failed to persist permissions: $e")
-            }
-            // Check if write permission is actually granted.
-            val writePermission =
-                this.checkUriPermission(
-                    uri,
-                    Process.myPid(),
-                    Process.myUid(),
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                )
-            if (writePermission == PackageManager.PERMISSION_GRANTED) {
-              TSLog.d("MainActivity", "Write permission granted for $uri")
-              // Files can arrive from now on, also while the app is closed.
-              if (Build.VERSION.SDK_INT >= 33 && !AndroidTVUtil.isAndroidTV()) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-              }
-
-              lifecycleScope.launch(Dispatchers.IO) {
-                try {
-                  // Wake any waiting transfer first, so a prefs failure below can't strand it.
-                  ShareFileHelper.setUri(uri.toString())
-                  TaildropDirectoryStore.saveFileDirectory(uri)
-                  permissionsViewModel.refreshCurrentDir()
-                } catch (e: Exception) {
-                  TSLog.e("MainActivity", "Failed to set Taildrop root: $e")
+          if (uri == null) {
+            ShareFileHelper.cancelDirectoryPicker()
+          } else if (!TaildropDirectoryStore.persistAccess(contentResolver, uri)) {
+            ShareFileHelper.cancelDirectoryPicker()
+            Toast.makeText(this, R.string.taildrop_directory_access_failed, Toast.LENGTH_LONG)
+                .show()
+          } else {
+            val app = App.get()
+            // Capture the retained model on the main thread. The activity can be recreated
+            // while saving, including when the notification permission prompt opens.
+            val permissions = runCatching { permissionsViewModel }
+            app.applicationScope.launch(Dispatchers.IO) {
+              if (TaildropDirectoryStore.saveAndSelectDirectory(app, uri)) {
+                permissions
+                    .mapCatching { it.refreshCurrentDir() }
+                    .onFailure { TSLog.w(TAG, "Could not refresh the Taildrop folder") }
+              } else {
+                launch(Dispatchers.Main) {
+                  Toast.makeText(app, R.string.failed_to_save, Toast.LENGTH_LONG).show()
                 }
               }
-            } else {
-              ShareFileHelper.cancelDirectoryPicker()
             }
-          } else {
-            ShareFileHelper.cancelDirectoryPicker()
+
+            if (Build.VERSION.SDK_INT >= 33 && !AndroidTVUtil.isAndroidTV()) {
+              runCatching {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+              }
+                  .onFailure { TSLog.w(TAG, "Could not request notification permission") }
+            }
           }
         }
 
     setContent {
       // The request is delivered once, so keep it when the activity is recreated.
       var showDialog by rememberSaveable { mutableStateOf(false) }
-      val loginQRDataSource = remember { LoginQRDataSourceImpl() }
       val launchFailed = rememberLaunchFailure()
 
       LaunchedEffect(Unit) { appViewModel.triggerDirectoryPicker.collect { showDialog = true } }
 
       AppTheme {
+        val startupFailed by Notifier.startupFailed.collectAsStateWithLifecycle()
+        if (startupFailed) {
+          AlertDialog(
+              onDismissRequest = { finish() },
+              title = { Text(stringResource(R.string.engine_start_failed)) },
+              text = { Text(stringResource(R.string.engine_start_failed_detail)) },
+              confirmButton = {
+                PrimaryActionButton(onClick = { openAppSettings(launchFailed) }) {
+                  Text(stringResource(R.string.places_settings))
+                }
+              },
+          )
+          return@AppTheme
+        }
         if (showDialog) {
           AlertDialog(
               onDismissRequest = {
@@ -403,15 +404,15 @@ class MainActivity : ComponentActivity() {
           deepLinkNavigator = nav
           pendingDeepLink?.let {
             when {
-              showIntro -> TSLog.d(TAG, "Deep link dropped, intro not viewed: $it")
-              !nav.handleOnLaunch(it) -> TSLog.d(TAG, "Deep link handler returned false for $it")
+              showIntro -> TSLog.d(TAG, "Deep link dropped, intro not viewed")
+              !nav.handleOnLaunch(it) -> TSLog.d(TAG, "Deep link not handled")
             }
             pendingDeepLink = null
           }
         }
 
         val frame =
-            if (AndroidTVUtil.isAndroidTV())
+            if (television)
                 Modifier.background(MaterialTheme.colorScheme.inverseSurface).universalFit()
             else Modifier
         Surface(modifier = frame) {
@@ -525,7 +526,7 @@ class MainActivity : ComponentActivity() {
                         useServer = { openPage(LoginWithCustomControlRoute) },
                         useKey = { openPage(LoginWithAuthKeyRoute) },
                         finish = {
-                          setIntroScreenViewed(true)
+                          markIntroSeen()
                           showIntro = false
                         },
                     )
@@ -581,13 +582,15 @@ class MainActivity : ComponentActivity() {
                 )
               }
               composable<HealthRoute> {
-                val dataSource = remember { HealthDataSourceImpl() }
                 HealthView(
                     vm = viewModel,
                     home = { navController.popBackStack<MainRoute>(false) },
                     exits = { openPage(ExitNodesRoute) },
                     backToSettings = { popPage() },
-                    dataSource = dataSource,
+                    currentWarnings =
+                        remember {
+                          App.get().healthNotifier?.currentWarnings ?: MutableStateFlow(emptySet())
+                        },
                 )
               }
               composable<MullvadRoute> { entry ->
@@ -671,6 +674,7 @@ class MainActivity : ComponentActivity() {
                       userSwitcherNav = remember(entry) { userSwitcherNav(entry) },
                       dataSource = dataSource,
                       loginActions = loginActions,
+                      tvLogin = viewModel.tvLogin,
                   )
                 }
               }
@@ -690,7 +694,7 @@ class MainActivity : ComponentActivity() {
                 )
               }
               composable<NotificationsRoute> {
-                NotificationsView(::popPage, ::openApplicationSettings)
+                NotificationsView(::popPage)
               }
               composable<IntroRoute> { IntroView(backTo<MainRoute>()) }
               composable<LoginWithAuthKeyRoute> { entry ->
@@ -712,17 +716,26 @@ class MainActivity : ComponentActivity() {
           LaunchedEffect(navController, showIntro) {
             if (television && showIntro && needsSetup()) {
               navController.navigate(IntroRoute)
-              setIntroScreenViewed(true)
+              markIntroSeen()
             }
           }
         }
-        // Login actions are app wide.  If we are told about a browse-to-url, we should render it
-        // over whatever screen we happen to be on.
-        loginQRCode.collectAsState().value?.let {
-          LoginQRView(
-              onDismiss = { loginQRCode.set(null) },
-              dataSource = loginQRDataSource,
-          )
+        if (television) {
+          // QR login has no browser return. Away from Home, use the same guarded tunnel
+          // attachment without changing the destination the user chose in the meantime.
+          LaunchedEffect(navController) {
+            viewModel.tvLogin?.attachWhenRunning(lifecycle) {
+              if (navController.currentDestination?.hasRoute<MainRoute>() == false)
+                  lifecycle.attachRunningVpn(viewModel)
+            }
+          }
+          Notifier.browseToURL.collectAsStateWithLifecycle().value?.let { url ->
+            LoginQRView(
+                // A late dismissal must not consume a newer login request.
+                onDismiss = { Notifier.browseToURL.compareAndSet(url, null) },
+                browseToURL = Notifier.browseToURL,
+            )
+          }
         }
       }
     }
@@ -730,21 +743,21 @@ class MainActivity : ComponentActivity() {
 
   init {
     lifecycleScope.launch {
-      // Android ignores a screen opened from the background, so wait until the app is in front.
+      // Restrictions may have changed while we were away. A pause cancels the continuation of
+      // an outstanding reload and stops collecting prompts until the next refreshed resume.
       repeatOnLifecycle(Lifecycle.State.RESUMED) {
-        Updater.confirmation.filterNotNull().collect { confirm ->
-          Updater.confirmation.value = null
-          startActivity(confirm)
-        }
+        val restrictions = getSystemService(Context.RESTRICTIONS_SERVICE) as RestrictionsManager
+        Updater.whileResumed(
+            reload = {
+              withContext(Dispatchers.IO) { MDMSettings.update(App.get(), restrictions) }
+            },
+            confirm = { startActivity(it) },
+        )
       }
     }
     lifecycleScope.launch {
-      if (useQRCodeLogin()) {
-        // The QR view also reads this URL while the dialog is visible.
-        Notifier.browseToURL.collect { url ->
-          loginQRCode.set(url)
-          if (url != null && ::viewModel.isInitialized) viewModel.browserLogin.finish()
-        }
+      if (AndroidTVUtil.isAndroidTV()) {
+        lifecycle.collectQrLogins(Notifier.browseToURL) { viewModel.browserLogin.finish() }
       } else {
         lifecycle.collectBrowserLogins(Notifier.browseToURL) { url ->
           viewModel.browserLogin.finish()
@@ -759,18 +772,11 @@ class MainActivity : ComponentActivity() {
         .setTitle(R.string.vpn_permission_denied)
         .setMessage(R.string.multiple_vpn_explainer)
         .setPositiveButton(R.string.go_to_settings) { _, _ ->
-          // Intent to open the VPN settings
           val intent = Intent(Settings.ACTION_VPN_SETTINGS)
           startActivity(intent)
         }
         .setNegativeButton(R.string.cancel, null)
         .show()
-  }
-
-  // Returns true if we should render a QR code instead of launching a browser
-  // for login requests
-  private fun useQRCodeLogin(): Boolean {
-    return AndroidTVUtil.isAndroidTV()
   }
 
   override fun onSaveInstanceState(outState: Bundle) {
@@ -795,7 +801,7 @@ class MainActivity : ComponentActivity() {
       if (nav != null) {
         pendingDeepLink = null
         if (!nav.handle(uri)) {
-          TSLog.d(TAG, "Deep link handler returned false for $uri")
+          TSLog.d(TAG, "Deep link not handled")
         }
       } else {
         pendingDeepLink = uri
@@ -892,25 +898,6 @@ class MainActivity : ComponentActivity() {
     }
     // Consent can be revoked while this process is cached, even with no service running.
     appViewModel.setVpnPrepared(hasVpnConsent())
-    Updater.resumed.value = true
-    Updater.onOpen(this)
-    val restrictionsManager =
-        this.getSystemService(Context.RESTRICTIONS_SERVICE) as RestrictionsManager
-    lifecycleScope.launch(Dispatchers.IO) { MDMSettings.update(App.get(), restrictionsManager) }
-  }
-
-  override fun onPause() {
-    Updater.resumed.value = false
-    super.onPause()
-  }
-
-  private fun openApplicationSettings() {
-    val intent =
-        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-          putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-        }
-    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    startActivity(intent)
   }
 
   private fun shouldSkipSetup() =
@@ -921,8 +908,8 @@ class MainActivity : ComponentActivity() {
     return !getSharedPreferences("introScreen", Context.MODE_PRIVATE).getBoolean("seen", false)
   }
 
-  private fun setIntroScreenViewed(seen: Boolean) {
-    getSharedPreferences("introScreen", Context.MODE_PRIVATE).edit { putBoolean("seen", seen) }
+  private fun markIntroSeen() {
+    getSharedPreferences("introScreen", Context.MODE_PRIVATE).edit { putBoolean("seen", true) }
   }
 }
 

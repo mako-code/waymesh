@@ -8,14 +8,14 @@ import com.tailscale.ipn.ui.model.IpnState
 import kotlinx.coroutines.CoroutineScope
 
 interface TailnetLockSetupDataSource {
-  fun loadStatus(
+  fun tailnetLockStatus(
       scope: CoroutineScope,
       callback: (Result<IpnState.NetworkLockStatus>) -> Unit,
   )
 }
 
 class TailnetLockSetupDataSourceImpl : TailnetLockSetupDataSource {
-  override fun loadStatus(
+  override fun tailnetLockStatus(
       scope: CoroutineScope,
       callback: (Result<IpnState.NetworkLockStatus>) -> Unit,
   ) {

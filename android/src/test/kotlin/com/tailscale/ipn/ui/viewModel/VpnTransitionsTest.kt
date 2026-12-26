@@ -45,7 +45,11 @@ class VpnTransitionsTest {
     assertTrue(pending.isCompleted)
     state.value = State.Stopped
     val retry = launch { awaitVpnToggle(true, state, active) }
-    advanceTimeBy(5001)
+    advanceTimeBy(4_999)
+    runCurrent()
+    assertTrue(retry.isActive)
+    advanceTimeBy(1)
+    runCurrent()
     assertTrue(retry.isCompleted)
   }
 

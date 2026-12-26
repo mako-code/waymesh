@@ -19,7 +19,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.components.*
-import com.tailscale.ipn.ui.components.Snowfall
 import com.tailscale.ipn.ui.theme.motionAllowed
 import com.tailscale.ipn.ui.theme.motionEnabled
 import kotlin.math.*

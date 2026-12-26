@@ -16,13 +16,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailscale.ipn.*
@@ -38,7 +38,7 @@ import java.util.Date
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun toolConfig(key: String): ToolsConfig {
+internal fun toolConfig(key: String): ToolsConfig? {
   val revision by Everyday.revision.collectAsStateWithLifecycle()
   return remember(key, revision) { Everyday.config(key) }
 }
@@ -71,6 +71,7 @@ internal fun PauseNotice() {
   val revision by Everyday.revision.collectAsStateWithLifecycle()
   val until = remember(revision) { Everyday.deadline() }
   if (until == 0L) return
+  val reportFailure = rememberWriteFailure()
   var overdue by remember(until) { mutableStateOf(System.currentTimeMillis() >= until) }
   LaunchedEffect(until) {
     kotlinx.coroutines.delay((until - System.currentTimeMillis()).coerceAtLeast(0))
@@ -86,7 +87,7 @@ internal fun PauseNotice() {
           ),
   )
   TextButton(
-      onClick = { Everyday.holdAutomation(true) },
+      onClick = { if (!Everyday.stayDisconnected(App.get(), until)) reportFailure() },
       modifier = Modifier.padding(horizontal = 8.dp),
   ) {
     Text(stringResource(R.string.tools_cancel_resume))
@@ -102,6 +103,7 @@ internal fun Controls(vm: MainViewModel, back: () -> Unit, health: () -> Unit, e
   val app = App.get()
   val scope = rememberCoroutineScope()
   val force by MDMSettings.forceEnabled.flow.collectAsStateWithLifecycle()
+  val managed by MDMSettings.isMDMConfiguredFlow.collectAsStateWithLifecycle()
   val reportFailure = rememberWriteFailure()
   val running = state == Ipn.State.Running && active
   SettingsPage(R.string.tools_title, back) {
@@ -139,7 +141,7 @@ internal fun Controls(vm: MainViewModel, back: () -> Unit, health: () -> Unit, e
                                   .putExtra("owner", key),
                           )
                         }
-                        if (result.isFailure) reportFailure()
+                        if (result.getOrNull() == null) reportFailure()
                       }
                     },
                 ) {
@@ -161,21 +163,19 @@ internal fun Controls(vm: MainViewModel, back: () -> Unit, health: () -> Unit, e
       }
       if (key != null) {
         item("rules:$key") { NetworkRules(key) }
-        if (running && !MDMSettings.isMDMConfigured)
-            item("routes:$key") { ProfilePanel(key, exits) }
+        if (running && !managed) item("routes:$key") { ProfilePanel(key, exits) }
         else
             item("unavailable") {
               Panel {
                 Hint(
                     stringResource(
-                        if (MDMSettings.isMDMConfigured) R.string.tools_managed
-                        else R.string.tools_connect_profiles,
+                        if (managed) R.string.tools_managed else R.string.tools_connect_profiles,
                     ),
                 )
               }
             }
       }
-      if (!MDMSettings.isMDMConfigured) item("external") { ExternalControlPanel() }
+      if (!managed) item("external") { ExternalControlPanel() }
       item("activity") { ActivityPanel() }
       item("history") { HistoryPanel() }
     }
@@ -216,25 +216,61 @@ private fun ExternalControlPanel() {
   }
 }
 
+internal enum class WifiLocationStep {
+  PRECISE,
+  BACKGROUND,
+  SETTINGS,
+  READY,
+}
+
+internal fun wifiLocationStep(
+    sdk: Int,
+    precise: Boolean,
+    canRead: Boolean,
+    preciseDenied: Boolean = false,
+    backgroundDenied: Boolean = false,
+): WifiLocationStep =
+    when {
+      canRead -> WifiLocationStep.READY
+      !precise && !preciseDenied -> WifiLocationStep.PRECISE
+      precise && sdk == 29 && !backgroundDenied -> WifiLocationStep.BACKGROUND
+      else -> WifiLocationStep.SETTINGS
+    }
+
 @Composable
 private fun NetworkRules(key: String) {
-  val config = toolConfig(key)
+  val config = toolConfig(key) ?: return Hint(stringResource(R.string.tools_read_error))
   val context = LocalContext.current
+  val launchFailed = rememberLaunchFailure()
   val last by Everyday.lastRule.collectAsStateWithLifecycle()
   var setting by remember { mutableStateOf(false) }
   // Network rules run in the background, where Android hides Wi-Fi names
   // unless location is allowed all the time.
+  var precise by remember { mutableStateOf(context.hasPreciseLocation()) }
   var canRead by remember { mutableStateOf(context.hasPlacePermissions()) }
+  var preciseDenied by rememberSaveable { mutableStateOf(false) }
+  var backgroundDenied by rememberSaveable { mutableStateOf(false) }
   var name by remember { mutableStateOf<String?>(null) }
-  LifecycleResumeEffect(setting) {
+  fun refreshAccess() {
+    precise = context.hasPreciseLocation()
     canRead = context.hasPlacePermissions()
+    if (precise) preciseDenied = false
+    if (canRead) backgroundDenied = false
     if (setting) name = Everyday.currentWifi(context)
+  }
+  LifecycleResumeEffect(context, setting) {
+    refreshAccess()
     onPauseOrDispose {}
   }
   val permission =
       rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        canRead = context.hasPlacePermissions()
-        name = Everyday.currentWifi(context)
+        if (it[Manifest.permission.ACCESS_FINE_LOCATION] == false) preciseDenied = true
+        if (
+            Build.VERSION.SDK_INT == 29 &&
+                it[Manifest.permission.ACCESS_BACKGROUND_LOCATION] == false
+        )
+            backgroundDenied = true
+        refreshAccess()
       }
   SectionLabel(R.string.tools_network)
   Panel {
@@ -260,6 +296,8 @@ private fun NetworkRules(key: String) {
   }
   if (setting) {
     var value by remember { mutableStateOf(config.exceptWifi) }
+    val step =
+        wifiLocationStep(Build.VERSION.SDK_INT, precise, canRead, preciseDenied, backgroundDenied)
     AlertDialog(
         onDismissRequest = { setting = false },
         title = { Text(stringResource(R.string.tools_except)) },
@@ -273,38 +311,40 @@ private fun NetworkRules(key: String) {
             )
             Hint(stringResource(R.string.tools_wifi_hint))
             name?.let { TextButton(onClick = { value = it }) { Text(it) } }
-            val precise = context.hasPreciseLocation()
-            if (!canRead)
-                TextButton(
-                    onClick = {
-                      when {
-                        !precise ->
-                            permission.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                ),
-                            )
-                        Build.VERSION.SDK_INT == 29 ->
+            when (step) {
+              WifiLocationStep.PRECISE ->
+                  TextButton(
+                      onClick = {
+                        permission.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                            ),
+                        )
+                      },
+                  ) {
+                    Text(stringResource(R.string.places_precise))
+                  }
+              WifiLocationStep.BACKGROUND ->
+                  TextButton(
+                      onClick = {
+                        if (Build.VERSION.SDK_INT >= 29)
                             permission.launch(
                                 arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
                             )
-                        else ->
-                            context.startActivity(
-                                Intent(
-                                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    ("package:" + context.packageName).toUri(),
-                                ),
-                            )
-                      }
-                    },
-                ) {
-                  Text(
-                      stringResource(
-                          if (precise) R.string.places_background else R.string.places_precise,
-                      ),
-                  )
+                      },
+                  ) {
+                    Text(stringResource(R.string.places_background))
+                  }
+              WifiLocationStep.SETTINGS -> {
+                if (Build.VERSION.SDK_INT >= 29)
+                    Hint(stringResource(R.string.places_background_help))
+                TextButton(onClick = { context.openAppSettings(launchFailed) }) {
+                  Text(stringResource(R.string.places_settings))
                 }
+              }
+              WifiLocationStep.READY -> Unit
+            }
           }
         },
         confirmButton = {
@@ -362,7 +402,8 @@ private fun HistoryPanel() {
     Option(R.string.tools_record, enabled, Everyday::historyEnabled)
     Hint(stringResource(R.string.tools_log_hint))
     if (enabled) {
-      history.forEach {
+      if (history == null) Hint(stringResource(R.string.tools_read_error))
+      history.orEmpty().forEach {
         val whenOccurred = Date(it.time)
         Hint(
             date.format(whenOccurred) +
@@ -372,7 +413,7 @@ private fun HistoryPanel() {
                 stringResource(eventText(it.event)),
         )
       }
-      if (history.isNotEmpty())
+      if (history == null || history.isNotEmpty())
           TextButton(
               onClick = { Everyday.historyEnabled(true) },
               modifier = Modifier.padding(horizontal = 8.dp),

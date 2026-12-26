@@ -132,7 +132,7 @@ fun TaildropBannerView(viewModel: PendingTaildropViewModel) {
         IconButton(onClick = { viewModel.dismiss(context, onlyItem) }) {
           Icon(
               imageVector = Icons.Outlined.Close,
-              contentDescription = stringResource(R.string.taildrop_dismiss),
+              contentDescription = stringResource(R.string.dismiss),
               tint = LocalContentColor.current,
           )
         }

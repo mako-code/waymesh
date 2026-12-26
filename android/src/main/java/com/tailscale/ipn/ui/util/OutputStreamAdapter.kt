@@ -6,7 +6,6 @@ package com.tailscale.ipn.ui.util
 import com.tailscale.ipn.util.TSLog
 import java.io.OutputStream
 
-// This class adapts a Java OutputStream to the libtailscale.OutputStream interface.
 class OutputStreamAdapter(private val outputStream: OutputStream) : libtailscale.OutputStream {
   // writes data to the outputStream in its entirety. Returns -1 on error.
   override fun write(data: ByteArray): Long {

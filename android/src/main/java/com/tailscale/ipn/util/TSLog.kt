@@ -18,13 +18,8 @@ object TSLog {
     libtailscaleWrapper.sendLog(tag, message)
   }
 
-  // Overloaded function without Throwable because Java does not support default parameters
   @JvmStatic
-  fun e(tag: String?, message: String) {
-    Log.e(tag, message)
-    libtailscaleWrapper.sendLog(tag, message)
-  }
-
+  @JvmOverloads
   fun e(tag: String?, message: String, throwable: Throwable? = null) {
     if (throwable == null) {
       Log.e(tag, message)

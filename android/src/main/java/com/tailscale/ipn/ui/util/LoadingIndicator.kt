@@ -3,10 +3,8 @@
 
 package com.tailscale.ipn.ui.util
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -15,7 +13,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailscale.ipn.ui.components.WaymeshProgress
@@ -48,7 +45,7 @@ object LoadingIndicator {
       content()
       val count by pending.collectAsStateWithLifecycle()
       if (count > 0) {
-        Box(Modifier.clickable {}.matchParentSize().background(Color.Gray.copy(alpha = 0.0f)))
+        Box(Modifier.clickable {}.matchParentSize())
 
         val showSpinner: State<Boolean> =
             produceState(initialValue = false) {
@@ -57,12 +54,7 @@ object LoadingIndicator {
             }
 
         if (showSpinner.value) {
-          Column(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalAlignment = Alignment.CenterHorizontally,
-          ) {
-            WaymeshProgress(Modifier.size(72.dp))
-          }
+          WaymeshProgress(Modifier.size(72.dp))
         }
       }
     }

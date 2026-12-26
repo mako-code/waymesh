@@ -167,7 +167,6 @@ func TestMultiTUNHandoverReadWrite(t *testing.T) {
 		d1 := newFakeTUN("tun1", 1280)
 		m.add(d1)
 
-		// Verify MTU and Name reflect d1.
 		if mtu, err := m.MTU(); err != nil || mtu != 1280 {
 			t.Fatalf("MTU() = (%d, %v), want (1280, nil)", mtu, err)
 		}
@@ -175,7 +174,6 @@ func TestMultiTUNHandoverReadWrite(t *testing.T) {
 			t.Fatalf("Name() = (%q, %v), want (%q, nil)", name, err, "tun1")
 		}
 
-		// Verify Write delivers to d1.
 		if n, err := m.Write([][]byte{[]byte("hello1")}, 0); err != nil || n != 1 {
 			t.Fatalf("Write(d1) = (%d, %v), want (1, nil)", n, err)
 		}
@@ -211,7 +209,6 @@ func TestMultiTUNHandoverReadWrite(t *testing.T) {
 			t.Fatalf("d1 close count = %d, want 1", got)
 		}
 
-		// MTU and Name should now reflect d2.
 		if mtu, err := m.MTU(); err != nil || mtu != 1420 {
 			t.Fatalf("MTU() = (%d, %v), want (1420, nil)", mtu, err)
 		}
@@ -226,7 +223,6 @@ func TestMultiTUNHandoverReadWrite(t *testing.T) {
 			t.Fatalf("Read across handover = (%d, %q, %v), want (1, %q, nil)", res.n, res.data, res.err, "pkt-from-d2")
 		}
 
-		// Next Write should write to d2.
 		if n, err := m.Write([][]byte{[]byte("hello2")}, 0); err != nil || n != 1 {
 			t.Fatalf("Write(d2) = (%d, %v), want (1, nil)", n, err)
 		}
@@ -234,7 +230,6 @@ func TestMultiTUNHandoverReadWrite(t *testing.T) {
 			t.Fatalf("d2 wrote %q, want %q", got, "hello2")
 		}
 
-		// After Shutdown, MTU falls back to defaultMTU and Name returns "".
 		m.Shutdown()
 		if mtu, err := m.MTU(); err != nil || mtu != defaultMTU {
 			t.Fatalf("MTU() after Shutdown = (%d, %v), want (%d, nil)", mtu, err, defaultMTU)
@@ -267,25 +262,29 @@ func TestMultiTUNMultipleRapidAdds(t *testing.T) {
 }
 
 func TestMultiTUNBlockedWriteDuringHandoverAndShutdown(t *testing.T) {
+	type writeRes struct {
+		n   int
+		err error
+	}
+	startBlockedWrite := func(m *multiTUN) <-chan writeRes {
+		d := newFakeTUN("tun1", 1280)
+		d.blockWrite = true
+		m.add(d)
+
+		done := make(chan writeRes, 1)
+		go func() {
+			n, err := m.Write([][]byte{[]byte("pkt")}, 0)
+			done <- writeRes{n, err}
+		}()
+		synctest.Wait()
+		return done
+	}
+
 	t.Run("handover retries on new device", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			m := newTUNDevices()
 			defer m.Close()
-
-			d1 := newFakeTUN("tun1", 1280)
-			d1.blockWrite = true
-			m.add(d1)
-
-			type writeRes struct {
-				n   int
-				err error
-			}
-			writeDone := make(chan writeRes, 1)
-			go func() {
-				n, err := m.Write([][]byte{[]byte("pkt")}, 0)
-				writeDone <- writeRes{n, err}
-			}()
-			synctest.Wait()
+			writeDone := startBlockedWrite(m)
 
 			d2 := newFakeTUN("tun2", 1400)
 			m.add(d2)
@@ -304,21 +303,7 @@ func TestMultiTUNBlockedWriteDuringHandoverAndShutdown(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			m := newTUNDevices()
 			defer m.Close()
-
-			d1 := newFakeTUN("tun1", 1280)
-			d1.blockWrite = true
-			m.add(d1)
-
-			type writeRes struct {
-				n   int
-				err error
-			}
-			writeDone := make(chan writeRes, 1)
-			go func() {
-				n, err := m.Write([][]byte{[]byte("pkt")}, 0)
-				writeDone <- writeRes{n, err}
-			}()
-			synctest.Wait()
+			writeDone := startBlockedWrite(m)
 
 			m.Shutdown()
 
@@ -331,32 +316,36 @@ func TestMultiTUNBlockedWriteDuringHandoverAndShutdown(t *testing.T) {
 }
 
 func TestMultiTUNMTUAndNameDuringTransitions(t *testing.T) {
+	startBlockedMTUAndName := func(t *testing.T, m *multiTUN) (<-chan int, <-chan string) {
+		d := newFakeTUN("tun1", 1280)
+		d.blockMeta = true
+		m.add(d)
+
+		mtuDone := make(chan int, 1)
+		nameDone := make(chan string, 1)
+		go func() {
+			mtu, err := m.MTU()
+			if err != nil {
+				t.Errorf("MTU() = %v", err)
+			}
+			mtuDone <- mtu
+		}()
+		go func() {
+			name, err := m.Name()
+			if err != nil {
+				t.Errorf("Name() = %v", err)
+			}
+			nameDone <- name
+		}()
+		synctest.Wait()
+		return mtuDone, nameDone
+	}
+
 	t.Run("handover", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			m := newTUNDevices()
 			defer m.Close()
-
-			d1 := newFakeTUN("tun1", 1280)
-			d1.blockMeta = true
-			m.add(d1)
-
-			mtuDone := make(chan int, 1)
-			nameDone := make(chan string, 1)
-			go func() {
-				mtu, err := m.MTU()
-				if err != nil {
-					t.Errorf("MTU() = %v", err)
-				}
-				mtuDone <- mtu
-			}()
-			go func() {
-				name, err := m.Name()
-				if err != nil {
-					t.Errorf("Name() = %v", err)
-				}
-				nameDone <- name
-			}()
-			synctest.Wait()
+			mtuDone, nameDone := startBlockedMTUAndName(t, m)
 
 			d2 := newFakeTUN("tun2", 1420)
 			m.add(d2)
@@ -374,28 +363,7 @@ func TestMultiTUNMTUAndNameDuringTransitions(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			m := newTUNDevices()
 			defer m.Close()
-
-			d1 := newFakeTUN("tun1", 1280)
-			d1.blockMeta = true
-			m.add(d1)
-
-			mtuDone := make(chan int, 1)
-			nameDone := make(chan string, 1)
-			go func() {
-				mtu, err := m.MTU()
-				if err != nil {
-					t.Errorf("MTU() = %v", err)
-				}
-				mtuDone <- mtu
-			}()
-			go func() {
-				name, err := m.Name()
-				if err != nil {
-					t.Errorf("Name() = %v", err)
-				}
-				nameDone <- name
-			}()
-			synctest.Wait()
+			mtuDone, nameDone := startBlockedMTUAndName(t, m)
 
 			m.Shutdown()
 
@@ -451,12 +419,10 @@ func TestMultiTUNWriteDropsWhenNoDevice(t *testing.T) {
 		m := newTUNDevices()
 		defer m.Close()
 
-		// Before any device is added: Write drops immediately without blocking.
 		if n, err := m.Write([][]byte{[]byte("drop-initial")}, 0); err != nil || n != 0 {
 			t.Fatalf("Write before add = (%d, %v), want (0, nil)", n, err)
 		}
 
-		// With an active device: Write delivers.
 		d1 := newFakeTUN("tun1", 1280)
 		m.add(d1)
 		if n, err := m.Write([][]byte{[]byte("deliver")}, 0); err != nil || n != 1 {
@@ -466,7 +432,6 @@ func TestMultiTUNWriteDropsWhenNoDevice(t *testing.T) {
 			t.Fatalf("d1 wrote %q, want %q", got, "deliver")
 		}
 
-		// After Shutdown: Write drops immediately without blocking.
 		m.Shutdown()
 		if n, err := m.Write([][]byte{[]byte("drop-after-shutdown")}, 0); err != nil || n != 0 {
 			t.Fatalf("Write after Shutdown = (%d, %v), want (0, nil)", n, err)
@@ -568,7 +533,6 @@ func TestMultiTUNEvents(t *testing.T) {
 			t.Fatalf("Close() = %v", err)
 		}
 
-		// m.Events() should be closed once Close() returns.
 		if _, ok := <-m.Events(); ok {
 			t.Fatal("received event after Close()")
 		}
@@ -695,14 +659,8 @@ func TestMultiTUNStressConcurrent(t *testing.T) {
 		d := newFakeTUN(fmt.Sprintf("tun%d", i), 1280+i)
 		allDevs = append(allDevs, d)
 		m.add(d)
-		select {
-		case d.readCh <- []byte("in"):
-		default:
-		}
-		select {
-		case d.events <- tun.EventUp:
-		default:
-		}
+		d.readCh <- []byte("in")
+		d.events <- tun.EventUp
 		if i%5 == 0 {
 			m.Shutdown()
 		}

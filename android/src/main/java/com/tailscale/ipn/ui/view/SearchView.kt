@@ -40,6 +40,7 @@ import com.tailscale.ipn.ui.navigation.PeerDetailsRoute
 import com.tailscale.ipn.ui.theme.off
 import com.tailscale.ipn.ui.theme.on
 import com.tailscale.ipn.ui.viewModel.MainViewModel
+import com.tailscale.ipn.ui.viewModel.peerForAction
 import kotlinx.coroutines.delay
 
 @Composable
@@ -47,7 +48,7 @@ fun SearchView(
     viewModel: MainViewModel,
     navController: NavController,
     onNavigateBack: () -> Unit,
-    autoFocus: Boolean, // Pass true if coming from the main view, false otherwise.
+    autoFocus: Boolean,
 ) {
   val listState = rememberLazyListState()
   // This is a destination, so NavHost owns the Back gesture. A collapsible
@@ -58,8 +59,7 @@ fun SearchView(
           .safeDrawingPadding()
           .imePadding(),
   ) {
-    // Cursor and composing region changes belong to the input alone. The
-    // list only needs to see results as the debounced filter publishes them.
+    // Cursor and composing region changes belong to the input alone.
     SearchInput(viewModel, listState, onNavigateBack, autoFocus)
     SearchResults(viewModel, listState, navController)
   }
@@ -151,9 +151,10 @@ private fun SearchResults(
     listState: LazyListState,
     navController: NavController,
 ) {
-  val filteredPeers by viewModel.searchViewPeers.collectAsStateWithLifecycle()
+  val results by viewModel.searchViewPeers.collectAsStateWithLifecycle()
   val self by viewModel.selfNode.collectAsStateWithLifecycle()
   val selfId = self?.StableID
+  val filteredPeers = results?.groupsFor(selfId).orEmpty()
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val focusManager = LocalFocusManager.current
   val match by viewModel.smartMatches.collectAsStateWithLifecycle()
@@ -162,14 +163,11 @@ private fun SearchResults(
   val resolved =
       match?.takeIf { connected && it.self == selfId && it.query == query }?.nodes.orEmpty()
   fun openDevice(id: String) {
-    if (
-        lifecycle.currentState == Lifecycle.State.RESUMED &&
-            viewModel.selfNode.value?.StableID == selfId
-    ) {
-      focusManager.clearFocus()
-      viewModel.disableSearchAutoFocus()
-      navController.navigate(PeerDetailsRoute(id))
-    }
+    if (lifecycle.currentState != Lifecycle.State.RESUMED) return
+    val peer = viewModel.peerForAction(selfId, id) ?: return
+    focusManager.clearFocus()
+    viewModel.disableSearchAutoFocus()
+    navController.navigate(PeerDetailsRoute(peer.StableID))
   }
   if (filteredPeers.isEmpty() && resolved.isEmpty()) {
     // The index briefly starts empty on entry and when restoring a query.
