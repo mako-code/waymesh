@@ -10,7 +10,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"reflect"
 
 	"github.com/tailscale/tailscale-android/libtailscale/internal/signout"
 	_ "golang.org/x/mobile/bind"
@@ -119,27 +118,24 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 		return a.deviceName(), nil
 	})
 
-	type configPair struct {
-		rcfg *router.Config
-		dcfg *dns.OSConfig
-	}
-	var cfg configPair
-	configs := make(chan configPair)
+	var cfg vpnConfig
+	configs := make(chan vpnConfig)
 	configErrs := make(chan error)
 	b, err := a.newBackend(a.dataDir, a.appCtx, a.store, hardwareAttestation, func(rcfg *router.Config, dcfg *dns.OSConfig) error {
 		if rcfg == nil {
 			return nil
 		}
+		proposal := vpnConfig{rcfg: rcfg, dcfg: dcfg}
 		// Start can synchronously reconfigure the VPN. There is no service
 		// yet, so save its latest settings without waiting for this loop.
 		a.backendMu.Lock()
 		if a.backend == nil {
-			cfg = configPair{rcfg, dcfg}
+			cfg = proposal
 			a.backendMu.Unlock()
 			return nil
 		}
 		a.backendMu.Unlock()
-		configs <- configPair{rcfg, dcfg}
+		configs <- proposal
 		return <-configErrs
 	})
 	if err != nil {
@@ -215,10 +211,7 @@ func (a *App) runBackend(hardwareAttestation bool) error {
 		case installTunnel:
 			refresh := pendingRefresh
 			pendingRefresh = nil
-			changed := b.isConfigNonNilAndDifferent(cfg.rcfg, cfg.dcfg)
-			if builder := refresh.builder(vpnService.service, changed); builder != nil {
-				return b.updateTUN(builder, cfg.rcfg, cfg.dcfg)
-			}
+			return cfg.install(vpnService.service, refresh, b.lastCfg, b.lastDNSCfg, b.updateTUN)
 		}
 		return nil
 	}
@@ -447,13 +440,6 @@ func (a *App) newBackend(dataDir string, appCtx AppContext, store *stateStore,
 		return nil, a.failStartup("start LocalBackend", err, closeNetstack, lb.Shutdown)
 	}
 	return b, nil
-}
-
-func (b *backend) isConfigNonNilAndDifferent(rcfg *router.Config, dcfg *dns.OSConfig) bool {
-	if reflect.DeepEqual(rcfg, b.lastCfg) && reflect.DeepEqual(dcfg, b.lastDNSCfg) {
-		return false
-	}
-	return rcfg != nil
 }
 
 func (a *App) closeVpnService(err error, b *backend) {

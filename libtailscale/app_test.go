@@ -9,14 +9,18 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
 
 	"tailscale.com/ipn"
 	"tailscale.com/logtail"
+	"tailscale.com/net/dns"
+	"tailscale.com/wgengine/router"
 )
 
 type notifications [][]byte
@@ -37,15 +41,36 @@ type testPolicy struct {
 	IPNService
 	VPNServiceBuilder
 	installed, desired string
+	checks, builders   int
+	establishErr       error
+	statuses           []bool
 }
 
-func (p *testPolicy) NewBuilder() VPNServiceBuilder { return p }
+func (p *testPolicy) NewBuilder() VPNServiceBuilder {
+	p.builders++
+	return p
+}
 
 func (p *testPolicy) NewBuilderIfNeeded() VPNServiceBuilder {
-	if p.installed == p.desired {
+	p.checks++
+	// Android can't compare package rules without an installed snapshot.
+	if p.installed == "" || p.installed == p.desired {
 		return nil
 	}
-	return p
+	return p.NewBuilder()
+}
+
+func (p *testPolicy) Establish() (ParcelFileDescriptor, error) {
+	return nil, p.establishErr
+}
+
+func (p *testPolicy) UpdateVpnStatus(active bool) {
+	p.statuses = append(p.statuses, active)
+	if active {
+		p.installed = p.desired
+	} else {
+		p.installed = ""
+	}
 }
 
 func TestQueuedVPNRefreshChecksLatestInstallation(t *testing.T) {
@@ -83,6 +108,147 @@ func TestQueuedVPNRefreshChecksLatestInstallation(t *testing.T) {
 			t.Fatal("an unconditional service refresh must always replace the tunnel")
 		}
 	})
+}
+
+func TestEstablishVPNWithoutDescriptor(t *testing.T) {
+	// Android returns null without throwing if VPN consent was revoked.
+	if fd, err := establishVPN(new(testPolicy), t.Logf); fd != nil || err != errVPNNotPrepared {
+		t.Fatalf("establishVPN = %v, %v, want nil, %v", fd, err, errVPNNotPrepared)
+	}
+}
+
+func TestVPNRefreshAfterRejectedConfig(t *testing.T) {
+	ordinary := errors.New("establish failed")
+	multipleUsers := errors.New("java.lang.SecurityException: requires android.permission.INTERACT_ACROSS_USERS")
+	for _, tt := range []struct {
+		name        string
+		err, want   error
+		firstStatus []bool
+	}{
+		{"ordinary", ordinary, ordinary, nil},
+		{"multiple users", multipleUsers, errMultipleUsers, []bool{false}},
+	} {
+		t.Run(tt.name+"/replacement", func(t *testing.T) {
+			testRejectedVPNReplacement(t, tt.err, tt.want)
+		})
+		t.Run(tt.name+"/first setup", func(t *testing.T) {
+			service := &testPolicy{desired: "A", establishErr: tt.err}
+			cfg := vpnConfig{rcfg: &router.Config{LocalAddrs: []netip.Prefix{netip.MustParsePrefix("100.64.0.1/32")}}}
+			update := func(builder VPNServiceBuilder, _ *router.Config, _ *dns.OSConfig) error {
+				_, err := establishVPN(builder, t.Logf)
+				return err
+			}
+			if err := cfg.install(service, nil, nil, nil, update); !errors.Is(err, tt.want) {
+				t.Fatalf("initial setup = %v, want %v", err, tt.want)
+			}
+			if !slices.Equal(service.statuses, tt.firstStatus) || service.installed != "" {
+				t.Fatalf("statuses = %v, installed = %q, want %v and no policy", service.statuses, service.installed, tt.firstStatus)
+			}
+		})
+	}
+}
+
+func testRejectedVPNReplacement(t *testing.T, establishErr, rejected error) {
+	old := onRefreshVPN
+	defer func() { onRefreshVPN = old }()
+	onRefreshVPN = make(chan vpnRefresh, 1)
+
+	service := &testPolicy{desired: "A", establishErr: establishErr}
+	routes := &router.Config{LocalAddrs: []netip.Prefix{netip.MustParsePrefix("100.64.0.1/32")}}
+	initial := &dns.OSConfig{Nameservers: []netip.Addr{netip.MustParseAddr("100.100.100.100")}}
+	next := &dns.OSConfig{Nameservers: []netip.Addr{netip.MustParseAddr("192.0.2.1")}}
+	var lastCfg *router.Config
+	var lastDNSCfg *dns.OSConfig
+	update := func(builder VPNServiceBuilder, rcfg *router.Config, dcfg *dns.OSConfig) error {
+		if dcfg == next {
+			_, err := establishVPN(builder, t.Logf)
+			return err
+		}
+		lastCfg, lastDNSCfg = rcfg, dcfg
+		service.UpdateVpnStatus(true)
+		return nil
+	}
+	cfg := vpnConfig{rcfg: routes, dcfg: initial}
+	install := func(refresh *vpnRefresh) error {
+		return cfg.install(service, refresh, lastCfg, lastDNSCfg, update)
+	}
+	if err := install(nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg = vpnConfig{rcfg: routes, dcfg: next}
+	if err := install(nil); !errors.Is(err, rejected) {
+		t.Fatalf("config update = %v, want rejection", err)
+	}
+	if !slices.Equal(service.statuses, []bool{true}) || service.installed != "A" {
+		t.Errorf("statuses = %v, installed = %q, want the original tunnel and policy A", service.statuses, service.installed)
+	}
+
+	// A package broadcast checks the policy on the still-working tunnel.
+	// An error here would cause the event loop to disconnect the service.
+	RefreshVPNIfNeeded("current", service)
+	req := <-onRefreshVPN
+	if err := install(&req); err != nil {
+		t.Fatalf("unrelated package change retried rejected config: %v", err)
+	}
+	if err := install(nil); err != nil {
+		t.Fatalf("state notification retried rejected config: %v", err)
+	}
+	if service.checks != 1 || service.builders != 2 || lastDNSCfg != initial {
+		t.Fatalf("checks = %d, builders = %d, installed DNS = %v, want 1, 2, original DNS", service.checks, service.builders, lastDNSCfg)
+	}
+
+	// A real edit must still be enforced. If the latest config cannot be
+	// installed, let the loop disconnect to avoid silently retaining A.
+	service.desired = "B"
+	RefreshVPNIfNeeded("current", service)
+	req = <-onRefreshVPN
+	if err := install(&req); !errors.Is(err, rejected) || service.checks != 2 || service.builders != 3 {
+		t.Fatalf("policy change = %v, checks = %d, builders = %d, want rejection, 2, 3", err, service.checks, service.builders)
+	}
+}
+
+func TestVPNConfigRequiredBuildsAfterRejection(t *testing.T) {
+	active := &router.Config{LocalAddrs: []netip.Prefix{netip.MustParsePrefix("100.64.0.1/32")}}
+	next := &router.Config{LocalAddrs: active.LocalAddrs, Routes: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}}
+	proposal := vpnConfig{rcfg: next}
+	failed := proposal
+	reject := func(VPNServiceBuilder, *router.Config, *dns.OSConfig) error {
+		return errors.New("route rejected")
+	}
+	if err := failed.install(new(testPolicy), nil, active, nil, reject); err == nil {
+		t.Fatal("expected route update to fail")
+	}
+
+	for _, tt := range []struct {
+		name    string
+		cfg     vpnConfig
+		current *router.Config
+		refresh *vpnRefresh
+	}{
+		{"replacement service", failed, active, &vpnRefresh{serviceID: "replacement"}},
+		{"tunnel released", failed, nil, nil},
+		{"explicit retry", proposal, active, nil},
+		{"policy edit", failed, active, &vpnRefresh{policy: &testPolicy{installed: "A", desired: "B"}}},
+		// During Starting, a fresh route update and an unchanged policy
+		// check can both be waiting for the engine to return to Running.
+		{"deferred route update", proposal, active, &vpnRefresh{policy: new(testPolicy)}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var installed *router.Config
+			var installs int
+			update := func(_ VPNServiceBuilder, rcfg *router.Config, _ *dns.OSConfig) error {
+				installs++
+				installed = rcfg
+				return nil
+			}
+			if err := tt.cfg.install(new(testPolicy), tt.refresh, tt.current, nil, update); err != nil {
+				t.Fatal(err)
+			}
+			if installs != 1 || installed != next {
+				t.Fatalf("installs = %d, installed = %v, want one install with the latest routes", installs, installed)
+			}
+		})
+	}
 }
 
 func TestBackendStartupFailure(t *testing.T) {

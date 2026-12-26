@@ -4,7 +4,6 @@
 package libtailscale
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"net/netip"
@@ -18,17 +17,6 @@ import (
 	"tailscale.com/util/dnsname"
 	"tailscale.com/wgengine/router"
 )
-
-// errVPNNotPrepared is used when VPNService.Builder.establish returns
-// null, either because the VPNService is not yet prepared or because
-// VPN status was revoked.
-var errVPNNotPrepared = errors.New("VPN service not prepared or was revoked")
-
-// errMultipleUsers is used when we get a "INTERACT_ACROSS_USERS" error, which
-// happens due to a bug in Android. See:
-//
-//	https://github.com/tailscale/tailscale/issues/2180
-var errMultipleUsers = errors.New("VPN cannot be created on this device due to an Android bug with multiple users")
 
 // VpnService contains the IPNService class from Android.
 type VpnService struct {
@@ -158,18 +146,9 @@ func (b *backend) updateTUN(builder VPNServiceBuilder, rcfg *router.Config, dcfg
 	}
 	b.logger.Logf("updateTUN: added %d local addrs", len(rcfg.LocalAddrs))
 
-	parcelFD, err := builder.Establish()
+	parcelFD, err := establishVPN(builder, b.logger.Logf)
 	if err != nil {
-		if strings.Contains(err.Error(), "INTERACT_ACROSS_USERS") {
-			b.logger.Logf("updateTUN: could not establish VPN because %v", err)
-			vpnService.service.UpdateVpnStatus(false)
-			return errMultipleUsers
-		}
-		return fmt.Errorf("VpnService.Builder.establish: %v", err)
-	}
-	if parcelFD == nil {
-		b.logger.Logf("updateTUN: could not establish VPN because builder.Establish returned a nil ParcelFileDescriptor")
-		return errVPNNotPrepared
+		return err
 	}
 
 	tunFD, err := parcelFD.Detach()
