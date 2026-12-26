@@ -161,12 +161,12 @@ func (app *App) callLocalAPI(timeoutMillis int, method, endpoint string, header 
 
 	resp := &Response{
 		headers:          http.Header{},
-		status:           http.StatusOK,
 		bodyReader:       pipeReader,
 		bodyWriter:       pipeWriter,
 		startWritingBody: make(chan interface{}),
 	}
 
+	resp.status.Store(http.StatusOK)
 	go func() {
 		defer logAndRepanic("CallLocalAPI.ServeHTTP")
 
@@ -190,7 +190,7 @@ func (app *App) callLocalAPI(timeoutMillis int, method, endpoint string, header 
 // The writer closes when the handler returns.
 type Response struct {
 	headers              http.Header
-	status               int
+	status               atomic.Int64
 	bodyWriter           net.Conn
 	bodyReader           net.Conn
 	startWritingBody     chan interface{}
@@ -203,15 +203,13 @@ func (r *Response) Header() http.Header {
 
 // Write blocks until the caller reads the data or the pipe fails.
 func (r *Response) Write(data []byte) (int, error) {
+	r.status.CompareAndSwap(0, http.StatusOK)
 	r.Flush()
-	if r.status == 0 {
-		r.WriteHeader(http.StatusOK)
-	}
 	return r.bodyWriter.Write(data)
 }
 
 func (r *Response) WriteHeader(statusCode int) {
-	r.status = statusCode
+	r.status.Store(int64(statusCode))
 }
 
 func (r *Response) Body() net.Conn {
@@ -227,7 +225,7 @@ func (r *Response) BodyInputStream() InputStream {
 }
 
 func (r *Response) StatusCode() int {
-	return r.status
+	return int(r.status.Load())
 }
 
 func (r *Response) Flush() {

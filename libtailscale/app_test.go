@@ -192,6 +192,33 @@ func TestLocalAPIRequest(t *testing.T) {
 	}
 }
 
+func TestLocalAPIStatusDuringWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		app := &App{ready: make(chan struct{})}
+		app.localAPIHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// A proxy can forward an unset status, then fail after starting the body.
+			w.WriteHeader(0)
+			io.WriteString(w, "part")
+			w.WriteHeader(http.StatusBadGateway)
+		})
+		app.finishStartup(nil)
+
+		res, err := app.CallLocalAPI(1000, "GET", "/status", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.StatusCode(); got != http.StatusOK {
+			t.Errorf("first body write published status %d, want 200", got)
+		}
+		if body, err := res.BodyBytes(); err != nil || string(body) != "part" {
+			t.Fatalf("body = %q, %v", body, err)
+		}
+		if got := res.StatusCode(); got != http.StatusBadGateway {
+			t.Errorf("final status = %d, want 502", got)
+		}
+	})
+}
+
 type testFileParts []*FilePart
 
 func (p testFileParts) Len() int32            { return int32(len(p)) }
