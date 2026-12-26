@@ -119,7 +119,6 @@ import com.tailscale.ipn.ui.util.PeerSet
 import com.tailscale.ipn.ui.util.PeerSet.Companion.FAVORITES_ID
 import com.tailscale.ipn.ui.util.copyText
 import com.tailscale.ipn.ui.util.itemsWithDividers
-import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import com.tailscale.ipn.ui.viewModel.LoginStatus
 import com.tailscale.ipn.ui.viewModel.MainViewModel
@@ -872,7 +871,7 @@ fun PeerList(
                       },
                       onLongClick = {
                         viewModel.peerForAction(selfId, peer.StableID)?.let {
-                          viewModel.expandedMenuPeer.set(it)
+                          viewModel.showPeerDropdownMenu(it)
                         }
                       },
                   ),

@@ -26,7 +26,6 @@ import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.util.PeerCategorizer
 import com.tailscale.ipn.ui.util.PeerSet
 import com.tailscale.ipn.ui.util.TimeUtil
-import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.ui.util.withPinnedSection
 import java.time.Duration
 import java.time.Instant
@@ -39,6 +38,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -158,7 +158,8 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
     }
   }
 
-  val stateRes: StateFlow<Int> = MutableStateFlow(R.string.placeholder)
+  private val _stateRes = MutableStateFlow(R.string.placeholder)
+  val stateRes = _stateRes.asStateFlow()
 
   private val _vpnToggleState = MutableStateFlow(false)
   val vpnToggleState: StateFlow<Boolean> = _vpnToggleState
@@ -209,7 +210,8 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
               false,
           )
 
-  var expandedMenuPeer: StateFlow<Tailcfg.Node?> = MutableStateFlow(null)
+  private val _expandedMenuPeer = MutableStateFlow<Tailcfg.Node?>(null)
+  val expandedMenuPeer = _expandedMenuPeer.asStateFlow()
 
   val pingViewModel: PingViewModel = PingViewModel()
 
@@ -220,14 +222,19 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
 
   val isVpnActive: StateFlow<Boolean> = appViewModel.vpnActive
 
-  val healthIcon: StateFlow<Int?> = MutableStateFlow(null)
+  private val _healthIcon = MutableStateFlow<Int?>(null)
+  val healthIcon = _healthIcon.asStateFlow()
 
   fun updateSearchTerm(term: String) {
     _searchTerm.value = term
   }
 
+  fun showPeerDropdownMenu(peer: Tailcfg.Node) {
+    _expandedMenuPeer.value = peer
+  }
+
   fun hidePeerDropdownMenu() {
-    expandedMenuPeer.set(null)
+    _expandedMenuPeer.value = null
   }
 
   fun togglePin(peer: Tailcfg.Node) {
@@ -300,7 +307,7 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
       var previousState: State? = null
       combine(Notifier.state, isVpnActive) { state, active -> state to active }
           .collect { (currentState, active) ->
-            stateRes.set(userStringRes(currentState, active))
+            _stateRes.value = userStringRes(currentState, active)
             val isOn =
                 when {
                   active && (currentState == State.Running || currentState == State.Starting) ->
@@ -318,7 +325,7 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
     }
 
     viewModelScope.launch {
-      App.get().healthNotifier?.currentIcon?.collect { icon -> healthIcon.set(icon) }
+      App.get().healthNotifier?.currentIcon?.collect { icon -> _healthIcon.value = icon }
     }
   }
 

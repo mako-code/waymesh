@@ -46,7 +46,6 @@ import com.tailscale.ipn.ui.model.isTailscaleControl
 import com.tailscale.ipn.ui.theme.motionAllowed
 import com.tailscale.ipn.ui.util.DisplayAddress
 import com.tailscale.ipn.ui.util.copyText
-import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.ui.viewModel.DeviceOrder
 import com.tailscale.ipn.ui.viewModel.DeviceRows
 import com.tailscale.ipn.ui.viewModel.ExitStatus
@@ -583,7 +582,7 @@ internal fun WaymeshHome(
                     if (!isSelf) selected.value = node.StableID
                     nav.onNavigateToPeerDetails(node)
                   },
-                  onLongClick = if (isSelf) null else ({ vm.expandedMenuPeer.set(node) }),
+                  onLongClick = if (isSelf) null else ({ vm.showPeerDropdownMenu(node) }),
               )
               .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
           verticalAlignment = Alignment.CenterVertically,

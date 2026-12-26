@@ -16,13 +16,13 @@ import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.model.Health
 import com.tailscale.ipn.ui.model.Health.UnhealthyState
 import com.tailscale.ipn.ui.model.Ipn
-import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.util.TSLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -58,8 +58,10 @@ class HealthNotifier(
       )
 
   // An immediate dispatcher can read both flows inside the constructor.
-  val currentWarnings: StateFlow<Set<UnhealthyState>> = MutableStateFlow(setOf())
-  val currentIcon: StateFlow<Int?> = MutableStateFlow(null)
+  private val _currentWarnings = MutableStateFlow<Set<UnhealthyState>>(setOf())
+  val currentWarnings = _currentWarnings.asStateFlow()
+  private val _currentIcon = MutableStateFlow<Int?>(null)
+  val currentIcon = _currentIcon.asStateFlow()
 
   init {
     scope.launch {
@@ -110,13 +112,13 @@ class HealthNotifier(
       if (warning.Severity == Health.Severity.high && warning != before[code])
           sendNotification(warning.Title, warning.Text, code)
     }
-    currentWarnings.set(next.values.toSet())
+    _currentWarnings.value = next.values.toSet()
     updateIcon()
   }
 
   private fun updateIcon() {
     if (currentWarnings.value.isEmpty()) {
-      this.currentIcon.set(null)
+      _currentIcon.value = null
       return
     }
     if (
@@ -124,9 +126,9 @@ class HealthNotifier(
           (it.Severity == Health.Severity.high || it.ImpactsConnectivity == true)
         }
     ) {
-      this.currentIcon.set(R.drawable.warning_rounded)
+      _currentIcon.value = R.drawable.warning_rounded
     } else {
-      this.currentIcon.set(R.drawable.info)
+      _currentIcon.value = R.drawable.info
     }
   }
 

@@ -13,7 +13,6 @@ import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.NodeID
 import com.tailscale.ipn.ui.model.StableNodeID
 import com.tailscale.ipn.ui.model.Tailcfg
-import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.util.InlineShareInboxStore
 import com.tailscale.ipn.util.PendingInlineShare
 import com.tailscale.ipn.util.TSLog
@@ -26,6 +25,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -227,10 +227,11 @@ object Notifier {
 
   // General IPN Bus State
   private val _state = MutableStateFlow(Ipn.State.NoState)
-  val state: StateFlow<Ipn.State> = _state
+  val state = _state.asStateFlow()
   private val _netmap = MutableStateFlow<Netmap.NetworkMap?>(null)
-  val netmap: StateFlow<Netmap.NetworkMap?> = _netmap
-  val prefs: StateFlow<Ipn.Prefs?> = MutableStateFlow(null)
+  val netmap = _netmap.asStateFlow()
+  private val _prefs = MutableStateFlow<Ipn.Prefs?>(null)
+  val prefs = _prefs.asStateFlow()
   internal val browseToURL = MutableStateFlow<String?>(null)
   // Startup can fail before a screen subscribes. Login errors are separate, transient events.
   private val _startupFailed = MutableStateFlow(false)
@@ -241,11 +242,14 @@ object Notifier {
           onBufferOverflow = BufferOverflow.DROP_OLDEST,
       )
   internal val errors: SharedFlow<String> = _errors
-  val health: StateFlow<Health.State?> = MutableStateFlow(null)
+  private val _health = MutableStateFlow<Health.State?>(null)
+  val health = _health.asStateFlow()
 
   // Taildrop-specific State
-  val outgoingFiles: StateFlow<List<Ipn.OutgoingFile>?> = MutableStateFlow(null)
-  val incomingFiles: StateFlow<List<Ipn.PartialFile>?> = MutableStateFlow(null)
+  private val _outgoingFiles = MutableStateFlow<List<Ipn.OutgoingFile>?>(null)
+  val outgoingFiles = _outgoingFiles.asStateFlow()
+  private val _incomingFiles = MutableStateFlow<List<Ipn.PartialFile>?>(null)
+  val incomingFiles = _incomingFiles.asStateFlow()
 
   // Seeded from disk so pending shares survive process death, e.g. if the app is killed
   // in the background before the user acts on a share that couldn't be surfaced as a
@@ -322,7 +326,7 @@ object Notifier {
                     failed.complete(Unit)
                     return@watchNotifications
                   }
-                  notify.State?.let { state.set(Ipn.State.fromInt(it)) }
+                  notify.State?.let { _state.value = Ipn.State.fromInt(it) }
                   if (BuildConfig.DEBUG) {
                     notify.InitialStatus?.let {
                       TSLog.d(
@@ -348,19 +352,19 @@ object Notifier {
                   updateNetworkMap(notify)
                   _selfNodeUpdate.update { previous -> notify.nextSelfNodeUpdate(previous) }
 
-                  notify.Prefs?.let(prefs::set)
+                  notify.Prefs?.let { _prefs.value = it }
                   // Never briefly publish a stale browser URL from a batch which
                   // already reports that login succeeded.
                   if (notify.LoginFinished != null) browseToURL.value = null
-                  else notify.BrowseToURL?.let(browseToURL::set)
+                  else notify.BrowseToURL?.let { browseToURL.value = it }
                   notify.ErrMessage?.let(_errors::tryEmit)
                   notify.OutgoingFiles?.let { files ->
-                    outgoingFiles.set(files.map { it.withUnescapedName() })
+                    _outgoingFiles.value = files.map { it.withUnescapedName() }
                   }
                   notify.IncomingFiles?.let { files ->
-                    incomingFiles.set(TaildropNotifier.inlineReceipts.filesOnly(files))
+                    _incomingFiles.value = TaildropNotifier.inlineReceipts.filesOnly(files)
                   }
-                  notify.Health?.let(health::set)
+                  notify.Health?.let { _health.value = it }
                 }
                     .onFailure {
                       TSLog.e(TAG, "failed to process IPN notification: ${it.javaClass.simpleName}")
@@ -420,7 +424,7 @@ object Notifier {
         }
 
     if (initial != null && next == null) {
-      _netmap.set(null)
+      _netmap.value = null
       if (BuildConfig.DEBUG) {
         TSLog.d(TAG, "received empty initial status; cleared network map")
       }

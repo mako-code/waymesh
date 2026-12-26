@@ -8,15 +8,15 @@ import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.App
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.localapi.Client
-import com.tailscale.ipn.ui.util.set
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 
 class BugReportViewModel(
     private val loggingEnabled: () -> Boolean = { App.get().isClientLoggingEnabled },
 ) : ViewModel() {
-  val bugReportID: StateFlow<String> = MutableStateFlow("")
+  private val _bugReportID = MutableStateFlow("")
+  val bugReportID = _bugReportID.asStateFlow()
 
   // A report ID only refers to logs that were uploaded, so it is useless while upload is off.
   val logsUploaded = MDMSettings.isMDMConfiguredFlow.map { loggingEnabled() }
@@ -31,7 +31,7 @@ class BugReportViewModel(
     Client(viewModelScope).bugReportId { result ->
       loading.value = false
       result
-          .onSuccess { if (it.isBlank()) failed.value = true else bugReportID.set(it.trim()) }
+          .onSuccess { if (it.isBlank()) failed.value = true else _bugReportID.value = it.trim() }
           .onFailure { failed.value = true }
     }
   }
