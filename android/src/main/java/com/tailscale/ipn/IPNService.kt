@@ -4,7 +4,10 @@ package com.tailscale.ipn
 
 import android.app.ActivityManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Network
 import android.net.VpnService
@@ -46,6 +49,21 @@ open class IPNService : VpnService() {
   private val tunnelRequested
     get() = tunnel != null
 
+  // Android routes by UID. A new install or removal changes the UID list even
+  // when the user or administrator has not changed the configured names.
+  private val packageChanges =
+      object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+          if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+          val current = tunnel ?: return
+          // Let the tunnel loop compare effective UIDs. Filtering on a transient
+          // edit here could lose the event if that edit is rolled back.
+          scope.launch(nativeCommands) {
+            if (tunnel === current) Libtailscale.refreshVPNIfNeeded(current.id(), current)
+          }
+        }
+      }
+
   // isAlwaysOn stays false until a tunnel exists, so remember who started this session.
   private var startedBySystem = false
   private var loginTimeout: kotlinx.coroutines.Job? = null
@@ -57,7 +75,7 @@ open class IPNService : VpnService() {
   // its own identity so a late Go callback cannot close its replacement.
   private inner class Tunnel : libtailscale.IPNService, libtailscale.VPNPolicyCheck {
     private val id = UUID.randomUUID().toString()
-    private lateinit var building: BuilderPolicy
+    private lateinit var building: InstalledPolicy
 
     override fun id() = id
 
@@ -65,17 +83,18 @@ open class IPNService : VpnService() {
 
     override fun newBuilderIfNeeded(): VPNServiceBuilder? {
       if (tunnel !== this) return null
-      val desired = app.currentBuilderPolicy()
+      val desired = app.currentBuilderPolicy().resolve(packageManager)
       if (!app.installedPolicy.needsBuilderRefresh(desired)) return null
       return createBuilder(desired)
     }
 
     // Go serializes newBuilder and updateVpnStatus on the tunnel event loop.
-    override fun newBuilder() = createBuilder(app.currentBuilderPolicy())
+    override fun newBuilder() = createBuilder(app.currentBuilderPolicy().resolve(packageManager))
 
-    private fun createBuilder(policy: BuilderPolicy): VPNServiceBuilder {
-      building = policy
-      return this@IPNService.newBuilder(building)
+    private fun createBuilder(desired: InstalledPolicy): VPNServiceBuilder {
+      val (builder, applied) = desired.applyPackages(app.installedPolicy.value, ::newAndroidBuilder)
+      building = applied
+      return VPNServiceBuilder(builder, desired.policy.inheritNamedDns)
     }
 
     override fun updateVpnStatus(status: Boolean) {
@@ -83,7 +102,7 @@ open class IPNService : VpnService() {
         if (status && tunnel !== this) return
         if (status) app.tunnelWasActive = true
         app.getAppScopedViewModel().setVpnActive(status)
-        app.installedPolicy.value = if (status) InstalledPolicy(building) else null
+        app.installedPolicy.value = if (status) building else null
         if (status) UpdateReconnect.onTunnelActive(app.toolsPrefs())
         else UpdateReconnect.onTunnelClosed()
       }
@@ -108,6 +127,13 @@ open class IPNService : VpnService() {
   override fun onCreate() {
     super.onCreate()
     app = App.get()
+    registerReceiver(
+        packageChanges,
+        IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply {
+          addAction(Intent.ACTION_PACKAGE_REMOVED)
+          addDataScheme("package")
+        },
+    )
 
     // Android copies these settings into a tunnel when it is built. Check the
     // actual installed snapshot again after establishment, including changes
@@ -339,6 +365,7 @@ open class IPNService : VpnService() {
   }
 
   override fun onDestroy() {
+    unregisterReceiver(packageChanges)
     NetworkChangeCallback.setUnderlyingNetworkListener(null)
     close()
     scope.cancel()
@@ -403,23 +430,7 @@ open class IPNService : VpnService() {
     )
   }
 
-  private fun allowApp(b: Builder, name: String) {
-    try {
-      b.addAllowedApplication(name)
-    } catch (_: PackageManager.NameNotFoundException) {
-      TSLog.e(TAG, "Failed to add an allowed application that is not installed")
-    }
-  }
-
-  private fun disallowApp(b: Builder, name: String) {
-    try {
-      b.addDisallowedApplication(name)
-    } catch (_: PackageManager.NameNotFoundException) {
-      TSLog.e(TAG, "Failed to add a disallowed application that is not installed")
-    }
-  }
-
-  private fun newBuilder(policy: BuilderPolicy): VPNServiceBuilder {
+  private fun newAndroidBuilder(): Builder {
     val b: Builder =
         Builder()
             .setConfigureIntent(configIntent())
@@ -432,15 +443,7 @@ open class IPNService : VpnService() {
     val underlyingNetwork = NetworkChangeCallback.cachedDefaultNetwork
     b.setUnderlyingNetworks(underlyingNetwork?.let { arrayOf(it) })
 
-    if (policy.include) {
-      TSLog.d(TAG, "Including ${policy.packages.size} apps")
-      for (packageName in policy.packages) allowApp(b, packageName)
-    } else {
-      TSLog.d(TAG, "Disallowing ${policy.packages.size} apps")
-      for (packageName in policy.packages) disallowApp(b, packageName)
-    }
-
-    return VPNServiceBuilder(b, policy.inheritNamedDns)
+    return b
   }
 
   companion object {
@@ -580,12 +583,26 @@ internal fun UninitializedApp.currentBuilderPolicy() =
           .withPackageDefaults(packageName, builtInDisallowedPackageNames)
     }
 
-// Compare the exact set passed to Android. Even a redundant establish() can interrupt traffic.
+// Compare the configured names as a set. Even a redundant establish() can interrupt traffic.
 internal data class BuilderPolicy(
     val packages: Set<String>,
     val include: Boolean,
     val inheritNamedDns: Boolean,
 ) {
+  fun resolve(manager: PackageManager) =
+      InstalledPolicy(
+          this,
+          buildMap {
+            for (name in packages) {
+              try {
+                put(name, manager.getPackageUid(name, 0))
+              } catch (_: PackageManager.NameNotFoundException) {
+                // Some Android versions silently accept missing names in the builder.
+              }
+            }
+          },
+      )
+
   fun withPackageDefaults(self: String, exclusions: List<String>): BuilderPolicy =
       when {
         !include -> copy(packages = packages + exclusions)
@@ -596,16 +613,69 @@ internal data class BuilderPolicy(
 
 // Identity matters here. A rebuild with the same settings can still miss a
 // second edit while the first refresh is waiting for the native event loop.
-internal class InstalledPolicy(val policy: BuilderPolicy)
+internal class InstalledPolicy(
+    val policy: BuilderPolicy,
+    val uids: Map<String, Int>,
+    val submitted: List<String> = uids.keys.toList(),
+) {
+  // AOSP Vpn.updateLinkPropertiesInPlaceIfPossible compares ordered names,
+  // but builds routes from a set of UIDs. On a rapid reinstall, change the
+  // order (or repeat a singleton) to avoid reusing stale ranges without
+  // temporarily dropping any app from its intended list.
+  private fun namesFor(previous: InstalledPolicy?): List<String> =
+      when {
+        previous == null ||
+            policy.include != previous.policy.include ||
+            uids.keys != previous.uids.keys -> submitted
+        uids == previous.uids -> previous.submitted
+        uids.size > 1 -> previous.submitted.reversed()
+        previous.submitted.size == 1 -> submitted + submitted
+        else -> submitted
+      }
+
+  fun applyPackages(
+      previous: InstalledPolicy?,
+      create: () -> VpnService.Builder,
+  ): Pair<VpnService.Builder, InstalledPolicy> {
+    var available = this
+    while (true) {
+      val names = available.namesFor(previous)
+      val builder = create()
+      val missing = mutableSetOf<String>()
+      for (name in names) {
+        try {
+          if (policy.include) builder.addAllowedApplication(name)
+          else builder.addDisallowedApplication(name)
+        } catch (_: PackageManager.NameNotFoundException) {
+          missing.add(name)
+        }
+      }
+      if (missing.isEmpty())
+          return builder to InstalledPolicy(available.policy, available.uids, names)
+      // An uninstall raced the lookup. The accepted subset could match the old
+      // list again. Each retry drops the missing names and uses a fresh builder.
+      available =
+          InstalledPolicy(
+              policy.copy(packages = available.policy.packages - missing),
+              available.uids - missing,
+          )
+    }
+  }
+}
 
 internal fun MutableStateFlow<InstalledPolicy?>.needsBuilderRefresh(
-    desired: BuilderPolicy,
+    desired: InstalledPolicy,
 ): Boolean {
   val installed = value ?: return false
-  if (installed.policy != desired) return true
+  if (
+      installed.policy.include != desired.policy.include ||
+          installed.policy.inheritNamedDns != desired.policy.inheritNamedDns ||
+          installed.uids != desired.uids
+  )
+      return true
   // The collector may miss a brief return to the installed rules while Go
   // checks them. Recheck after a skipped rebuild, unless already replaced.
-  compareAndSet(installed, InstalledPolicy(installed.policy))
+  compareAndSet(installed, InstalledPolicy(desired.policy, installed.uids, installed.submitted))
   return false
 }
 
