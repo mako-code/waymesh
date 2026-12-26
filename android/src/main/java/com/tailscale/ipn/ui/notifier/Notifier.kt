@@ -514,8 +514,6 @@ object Notifier {
             mergeDeviceUpdates(self, emptyList(), Peer?.values?.map { it.toNode(this) }.orEmpty()),
         Domain = CurrentTailnet?.Name.orEmpty(),
         UserProfiles = profiles,
-        TKAEnabled = false,
-        DNS = null,
         AllCaps = self.capabilities(),
     )
   }
@@ -530,8 +528,6 @@ object Notifier {
         Peers = emptyList(),
         Domain = suffix,
         UserProfiles = emptyMap(),
-        TKAEnabled = false,
-        DNS = null,
         AllCaps = self.capabilities(),
     )
   }

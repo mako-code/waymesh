@@ -62,7 +62,6 @@ class PeerCategorizerTest {
                   ZEKE_ID.toString() to profile(ZEKE_ID, "zeke", "zeke@example.com"),
                   TAGGED_ID.toString() to profile(TAGGED_ID, "tagged-devices", "tagged-devices"),
               ),
-          TKAEnabled = false,
       )
 
   // Used to prove the search cache is invalidated by a regeneration.

@@ -61,7 +61,7 @@ class TaildropViewModelTest {
     val self = Tailcfg.Node(StableID = "self", User = 1, Key = "nodekey:" + "a".repeat(64))
     override val netmap =
         MutableStateFlow<Netmap.NetworkMap?>(
-            Netmap.NetworkMap(self, emptyList(), "test", emptyMap(), false),
+            Netmap.NetworkMap(self, emptyList(), "test", emptyMap()),
         )
     override val requestedTransfers = MutableStateFlow(files)
     override val state = MutableStateFlow(Ipn.State.Running)

@@ -42,7 +42,7 @@ import org.mockito.kotlin.mock
 class DeviceListUpdatesTest {
   private val self = Tailcfg.Node(ID = 1, StableID = "self")
   private val peer = Tailcfg.Node(ID = 2, StableID = "peer", Name = "server", Online = true)
-  private val initial = Netmap.NetworkMap(self, listOf(peer), "test", emptyMap(), false)
+  private val initial = Netmap.NetworkMap(self, listOf(peer), "test", emptyMap())
 
   @Test
   fun homeFiltersKeepPinOrderAndExcludeThisPhoneWithoutChangingTvGroups() {

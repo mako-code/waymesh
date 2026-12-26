@@ -24,7 +24,6 @@ class WaymeshReliabilityTest {
           emptyList(),
           "test",
           emptyMap(),
-          false,
       )
 
   @Test
@@ -234,7 +233,6 @@ class WaymeshReliabilityTest {
             Peers = listOf(phone),
             Domain = "example.ts.net",
             UserProfiles = emptyMap(),
-            TKAEnabled = false,
         )
     val changes =
         flowOf(
@@ -261,7 +259,7 @@ class WaymeshReliabilityTest {
     val phone = Tailcfg.Node(StableID = "phone", Name = "old", Online = true, User = 1)
     val renamed = phone.copy(ComputedName = "new")
     val updated = renamed.copy(Hostinfo = Tailcfg.Hostinfo(OS = "Android"))
-    val map = Netmap.NetworkMap(self, listOf(phone), "test", emptyMap(), false)
+    val map = Netmap.NetworkMap(self, listOf(phone), "test", emptyMap())
     val movedPeer = map.copy(Peers = listOf(updated.copy(User = 2)))
     val changedUser = movedPeer.copy(SelfNode = self.copy(User = 2))
     val changedSelf = changedUser.copy(SelfNode = changedUser.SelfNode.copy(StableID = "new-self"))

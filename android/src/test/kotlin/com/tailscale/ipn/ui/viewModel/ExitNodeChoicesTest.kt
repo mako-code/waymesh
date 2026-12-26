@@ -29,7 +29,7 @@ class ExitNodeChoicesTest {
   private val laptop = Tailcfg.Node(StableID = "laptop", Name = "laptop", Online = true)
 
   private fun map(vararg peers: Tailcfg.Node) =
-      Netmap.NetworkMap(Tailcfg.Node(StableID = "self"), peers.toList(), "test", emptyMap(), false)
+      Netmap.NetworkMap(Tailcfg.Node(StableID = "self"), peers.toList(), "test", emptyMap())
 
   private fun mullvad(id: String, city: String, priority: Int, online: Boolean = true) =
       exit.copy(

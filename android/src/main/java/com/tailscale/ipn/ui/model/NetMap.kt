@@ -3,17 +3,12 @@
 
 package com.tailscale.ipn.ui.model
 
-import kotlinx.serialization.Serializable
-
 class Netmap {
-  @Serializable
   data class NetworkMap(
       var SelfNode: Tailcfg.Node,
       var Peers: List<Tailcfg.Node>? = null,
       var Domain: String,
       var UserProfiles: Map<String, Tailcfg.UserProfile>,
-      var TKAEnabled: Boolean,
-      var DNS: Tailcfg.DNSConfig? = null,
       var AllCaps: List<String> = emptyList(),
   ) {
     fun currentUserProfile(): Tailcfg.UserProfile? = userProfile(SelfNode.User)

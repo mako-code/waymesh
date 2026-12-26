@@ -182,7 +182,6 @@ class SettingsViewModelTest {
               SelfNode = Tailcfg.Node(StableID = id),
               Domain = "example.com",
               UserProfiles = emptyMap(),
-              TKAEnabled = false,
           )
     }
   }

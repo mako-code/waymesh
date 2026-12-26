@@ -337,7 +337,7 @@ class ClientTest {
             Key = "nodekey:" + "a".repeat(64),
         )
     val peer = Tailcfg.Node(ID = 2, StableID = "TESTCTRL00000002", User = 123, Online = true)
-    val original = Netmap.NetworkMap(self, listOf(peer), "test", emptyMap(), false)
+    val original = Netmap.NetworkMap(self, listOf(peer), "test", emptyMap())
     val other = original.copy(SelfNode = self.copy(Key = "nodekey:" + "b".repeat(64)))
     val current = MutableStateFlow<Netmap.NetworkMap?>(original)
     val sender = current.currentTaildropSender()!!

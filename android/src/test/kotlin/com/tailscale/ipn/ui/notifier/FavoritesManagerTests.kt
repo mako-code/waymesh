@@ -46,7 +46,6 @@ class FavoritesManagerTest {
           SelfNode = Tailcfg.Node(StableID = "self"),
           Domain = "example.ts.net",
           UserProfiles = emptyMap(),
-          TKAEnabled = false,
       )
   private val netmap = MutableStateFlow<Netmap.NetworkMap?>(networkMap)
   private lateinit var originalLogWrapper: TSLog.LibtailscaleWrapper
