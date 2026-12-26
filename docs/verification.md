@@ -1,5 +1,16 @@
 # Waymesh verification
 
+## In-place upgrades
+
+26 December 2026 · Android 8 and 17 emulators · local test control server · no exit node
+
+We built 1.0.1 and 1.1.2 from their tags and signed each upgrade pair with the same disposable key. With an active VPN, we sent Waymesh to the background and installed the 1.1.3 candidate over it.
+
+- From 1.1.2, a peer received an authenticated request before we reopened Waymesh.
+- From 1.0.1, the VPN stayed off in the background. Opening Waymesh restored the connection without tapping Connect or signing in again.
+- When we disconnected in 1.0.1 before updating, the VPN stayed off through installation and first launch. Tapping Connect restored peer traffic under the original account.
+- The node identity stayed the same in both cases. Reinstalling the candidate restored an active VPN and respected a manual disconnect, including after relaunch.
+
 ## Private DNS with NextDNS
 
 25 December 2026 · Emulators running Android 13 and 16 · strict Private DNS set to dns.nextdns.io · no exit node · local test control server
