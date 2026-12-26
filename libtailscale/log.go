@@ -18,7 +18,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"syscall"
 	"unsafe"
 )
@@ -72,12 +71,7 @@ func logFd(fd uintptr) {
 	}
 	go func() {
 		defer r.Close()
-		defer func() {
-			if p := recover(); p != nil {
-				log.Printf("panic in logFd %s: %s", p, debug.Stack())
-				panic(p)
-			}
-		}()
+		defer logAndRepanic("logFd")
 
 		lineBuf := bufio.NewReaderSize(r, logLineLimit)
 		// The buffer to pass to C, including the terminating '\0'.

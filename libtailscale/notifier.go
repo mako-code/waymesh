@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"log"
-	"runtime/debug"
 	"time"
 
 	"tailscale.com/ipn"
@@ -47,12 +46,7 @@ func (app *App) WatchNotifications(mask int, cb NotificationCallback) Notificati
 func (app *App) watchNotifications(ctx context.Context, opts ipn.NotifyWatchOpt, cb NotificationCallback) {
 	var sessionID string
 	app.backend.WatchNotifications(ctx, opts, func() {}, func(notify *ipn.Notify) bool {
-		defer func() {
-			if p := recover(); p != nil {
-				log.Printf("panic in WatchNotifications %s: %s", p, debug.Stack())
-				panic(p)
-			}
-		}()
+		defer logAndRepanic("WatchNotifications")
 
 		if notify.SessionID != "" {
 			sessionID = notify.SessionID

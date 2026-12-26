@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log"
 	"net/netip"
-	"runtime/debug"
 	"strings"
 
 	"github.com/tailscale/tailscale-android/libtailscale/ifaceparse"
@@ -207,12 +206,7 @@ func (b *backend) CloseTUNs() {
 
 // ifname is the interface name retrieved from LinkProperties on network change. If a network is lost, an empty string is passed in.
 func (b *backend) NetworkChanged(ifname string) {
-	defer func() {
-		if p := recover(); p != nil {
-			log.Printf("panic in NetworkChanged %s: %s", p, debug.Stack())
-			panic(p)
-		}
-	}()
+	defer logAndRepanic("NetworkChanged")
 
 	netmon.UpdateLastKnownDefaultRouteInterface(ifname)
 	b.netMon.InjectEvent()

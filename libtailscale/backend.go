@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime/debug"
 
 	"github.com/tailscale/tailscale-android/libtailscale/internal/signout"
 	_ "golang.org/x/mobile/bind"
@@ -47,12 +46,7 @@ func Start(dataDir, directFileRoot string, hwAttestationPref bool, appCtx AppCon
 }
 
 func start(dataDir string, hwAttestationPref bool, appCtx AppContext) Application {
-	defer func() {
-		if p := recover(); p != nil {
-			log.Printf("panic in Start %s: %s", p, debug.Stack())
-			panic(p)
-		}
-	}()
+	defer logAndRepanic("Start")
 
 	initLogging(appCtx)
 	// Set XDG_CACHE_HOME to make os.UserCacheDir work.

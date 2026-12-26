@@ -7,7 +7,6 @@ import (
 	"context"
 	"log"
 	"net/http"
-	"runtime/debug"
 	"time"
 
 	"tailscale.com/health"
@@ -46,12 +45,7 @@ func newApp(dataDir string, hardwareAttestationPref bool, appCtx AppContext) App
 		log.Printf("HardwareAttestationKey is not supported on this device")
 	}
 	go func() {
-		defer func() {
-			if p := recover(); p != nil {
-				log.Printf("panic in runBackend %s: %s", p, debug.Stack())
-				panic(p)
-			}
-		}()
+		defer logAndRepanic("runBackend")
 
 		if err := a.runBackend(hwAttestEnabled); err != nil {
 			fatalErr(err)

@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/textproto"
-	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,12 +35,7 @@ func (app *App) CallLocalAPI(timeoutMillis int, method, endpoint string, body In
 // generic body, it uploads a multipart/form-encoded body consisting of the
 // supplied parts.
 func (app *App) CallLocalAPIMultipart(timeoutMillis int, method, endpoint string, parts FileParts) (LocalAPIResponse, error) {
-	defer func() {
-		if p := recover(); p != nil {
-			log.Printf("panic in CallLocalAPIMultipart %s: %s", p, debug.Stack())
-			panic(p)
-		}
-	}()
+	defer logAndRepanic("CallLocalAPIMultipart")
 
 	r, w := io.Pipe()
 	mw := multipart.NewWriter(w)
@@ -128,12 +122,7 @@ func (app *App) EditPrefs(prefs ipn.MaskedPrefs) (LocalAPIResponse, error) {
 }
 
 func (app *App) callLocalAPI(timeoutMillis int, method, endpoint string, header http.Header, body io.ReadCloser) (LocalAPIResponse, error) {
-	defer func() {
-		if p := recover(); p != nil {
-			log.Printf("panic in callLocalAPI %s: %s", p, debug.Stack())
-			panic(p)
-		}
-	}()
+	defer logAndRepanic("callLocalAPI")
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(uint64(timeoutMillis)*uint64(time.Millisecond)))
 	defer cancel()
@@ -179,12 +168,7 @@ func (app *App) callLocalAPI(timeoutMillis int, method, endpoint string, header 
 	}
 
 	go func() {
-		defer func() {
-			if p := recover(); p != nil {
-				log.Printf("panic in CallLocalAPI.ServeHTTP %s: %s", p, debug.Stack())
-				panic(p)
-			}
-		}()
+		defer logAndRepanic("CallLocalAPI.ServeHTTP")
 
 		defer pipeWriter.Close()
 		app.localAPIHandler.ServeHTTP(resp, req)

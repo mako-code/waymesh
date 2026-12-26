@@ -6,8 +6,10 @@ package libtailscale
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"path/filepath"
+	"runtime/debug"
 	"sync"
 
 	"tailscale.com/ipn/ipnlocal"
@@ -68,6 +70,13 @@ func (a *App) waitReady(ctx context.Context) error {
 		return a.startErr
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+func logAndRepanic(operation string) {
+	if p := recover(); p != nil {
+		log.Printf("panic in %s %s: %s", operation, p, debug.Stack())
+		panic(p)
 	}
 }
 
