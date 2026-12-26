@@ -16,6 +16,7 @@ import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.notifier.Notifier
+import com.tailscale.ipn.ui.viewModel.AccountMutations
 import java.net.URI
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
@@ -345,6 +346,7 @@ internal class EverydayTools(
             return@collectLatest
         delay(1800)
         if (Notifier.state.value != Ipn.State.Stopped) return@collectLatest
+        val identity = AccountMutations.state.value.identity ?: return@collectLatest
         val owner = activeAccount() ?: return@collectLatest
         val c = config(owner) ?: return@collectLatest
         if (!c.cellular && !c.wifi) return@collectLatest
@@ -366,13 +368,14 @@ internal class EverydayTools(
         synchronized(this@EverydayTools) {
           if (
               held() ||
+                  identity !== AccountMutations.state.value.identity ||
                   config(owner) != c ||
                   changes.value != network ||
                   paused() ||
                   Notifier.state.value != Ipn.State.Stopped
           )
               return@collectLatest
-          requestConnection(application, action)
+          requestConnection(application, action) { application.startForNetworkRule(identity) }
         }
       }
     }
@@ -396,7 +399,9 @@ internal class EverydayTools(
   @Synchronized
   fun resumeIfCurrent(application: App, expected: Long, owner: String): Boolean {
     if (!canResume(expected, deadline(), owner, pauseOwner(), Notifier.state.value)) return false
-    return requestConnection(application, Event.RESUME, expected)
+    return requestConnection(application, Event.RESUME, expected) {
+      application.startAutomaticVPN(expected)
+    }
   }
 
   fun blocked() {
@@ -404,11 +409,16 @@ internal class EverydayTools(
     log(Event.BLOCKED)
   }
 
-  private fun requestConnection(application: App, event: Event, expected: Long = 0): Boolean {
+  private fun requestConnection(
+      application: App,
+      event: Event,
+      expected: Long = 0,
+      start: () -> Boolean,
+  ): Boolean {
     if (!allowAutomaticStart(held(), deadline(), expected)) return false
     // prepare() would disconnect the other VPN. Only the user may do that.
     if (application.isAnotherVpnActive()) return false
-    if (!application.isAbleToStartVPN() || !application.startAutomaticVPN(expected)) {
+    if (!application.isAbleToStartVPN() || !start()) {
       blocked()
       return false
     }

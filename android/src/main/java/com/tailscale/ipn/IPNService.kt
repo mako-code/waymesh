@@ -270,12 +270,11 @@ open class IPNService : VpnService() {
       }
       ACTION_RESUME_AFTER_UPDATE,
       ACTION_START_VPN -> {
-        // A queued recovery can arrive before the account change has replied.
         val update = intent.action == ACTION_RESUME_AFTER_UPDATE
         val automatic = intent.hasExtra(AUTO_DEADLINE)
         val expected = intent.getLongExtra(AUTO_DEADLINE, -1)
         if (
-            (update || expected > 0) && AccountMutations.state.value.identity == null ||
+            !intent.targetsCurrentAccount(update, expected) ||
                 update && !UpdateReconnect.pending(app.toolsPrefs()) ||
                 automatic && !allowAutomaticStart(Everyday.held(), Everyday.deadline(), expected)
         ) {
@@ -474,6 +473,7 @@ open class IPNService : VpnService() {
     private const val CONFIGURE_REQUEST_CODE = 5
     const val ACTION_PAUSE = "app.waymesh.android.PAUSE"
     const val AUTO_DEADLINE = "automaticDeadline"
+    const val NETWORK_RULE_ACCOUNT = "networkRuleAccount"
     const val ACTION_START_VPN = "app.waymesh.android.START_VPN"
     const val ACTION_RESUME_AFTER_UPDATE = "app.waymesh.android.RESUME_AFTER_UPDATE"
     const val ACTION_STOP_AT_PLACE = "app.waymesh.android.STOP_AT_PLACE"
@@ -481,6 +481,18 @@ open class IPNService : VpnService() {
     const val ACTION_STOP_VPN = "app.waymesh.android.STOP_VPN"
     const val ACTION_RESTART_VPN = "app.waymesh.android.RESTART_VPN"
     const val ACTION_START_FOREGROUND_ONLY = "app.waymesh.android.START_FOREGROUND_ONLY"
+  }
+}
+
+// Recovery has a durable marker that the switch retires. Network rules have
+// no marker, so their original account must still own the request at delivery.
+internal fun Intent.targetsCurrentAccount(update: Boolean, deadline: Long): Boolean {
+  val identity = AccountMutations.state.value.identity
+  val rule = getStringExtra(IPNService.NETWORK_RULE_ACCOUNT)
+  return when {
+    rule != null -> rule == identity?.toString()
+    update || deadline > 0 -> identity != null
+    else -> true // Includes the reconnect requested by the switch itself.
   }
 }
 

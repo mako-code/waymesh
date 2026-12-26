@@ -13,15 +13,21 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.VpnService
+import com.tailscale.ipn.ui.viewModel.AccountMutations
 import com.tailscale.ipn.update.UpdateReconnect
 import com.tailscale.ipn.util.TSLog
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.CALLS_REAL_METHODS
 import org.mockito.Mockito.mockConstruction
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
@@ -104,6 +110,56 @@ class VpnConsentTest {
       verify(pending, times(if (ready && consent) 1 else 0)).send()
       verify(context, times(if (accepted) 0 else 1)).startActivity(any())
     }
+  }
+
+  @Test
+  fun delayedNetworkRuleCannotStartAnotherAccount() = runTest {
+    val owner = checkNotNull(AccountMutations.state.value.identity)
+    val app = mock<UninitializedApp>()
+    whenever(app.startForNetworkRule(owner)).thenCallRealMethod()
+    val pending = mock<PendingIntent>()
+    val token = argumentCaptor<String>()
+    mockStatic(VpnService::class.java).use {
+      mockStatic(PendingIntent::class.java).use { intents ->
+        intents
+            .`when`<PendingIntent> {
+              PendingIntent.getForegroundService(eq(app), eq(2), any(), any())
+            }
+            .thenReturn(pending)
+        mockConstruction(Intent::class.java).use { issued ->
+          assertTrue(app.startForNetworkRule(owner))
+          verify(pending).send()
+          verify(issued.constructed().single())
+              .putExtra(eq(IPNService.NETWORK_RULE_ACCOUNT), token.capture())
+        }
+      }
+    }
+
+    val rule =
+        mock<Intent> {
+          on { getStringExtra(IPNService.NETWORK_RULE_ACCOUNT) } doReturn token.firstValue
+        }
+    val reconnect = mock<Intent>()
+    assertTrue(rule.targetsCurrentAccount(false, 0))
+    val finish = CompletableDeferred<Unit>()
+    val change =
+        checkNotNull(
+            AccountMutations.start(backgroundScope) {
+              finish.await()
+              Result.success(Unit)
+            },
+        )
+    try {
+      assertFalse(rule.targetsCurrentAccount(false, 0))
+      assertFalse(reconnect.targetsCurrentAccount(true, 0))
+      assertFalse(reconnect.targetsCurrentAccount(false, 55))
+      assertTrue(reconnect.targetsCurrentAccount(false, 0))
+    } finally {
+      finish.complete(Unit)
+      change.await().getOrThrow()
+    }
+    assertFalse(rule.targetsCurrentAccount(false, 0))
+    assertTrue(reconnect.targetsCurrentAccount(true, 0))
   }
 
   @Test

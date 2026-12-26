@@ -48,6 +48,7 @@ import java.net.NetworkInterface
 import java.security.GeneralSecurityException
 import java.util.Collections
 import java.util.Locale
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -679,6 +680,8 @@ open class UninitializedApp : Application() {
 
   internal fun startAutomaticVPN(deadline: Long = 0) = sendVpnStart(deadline)
 
+  internal fun startForNetworkRule(identity: UUID) = sendVpnStart(0, networkRuleAccount = identity)
+
   internal fun startAfterUpdate() = sendVpnStart(0, IPNService.ACTION_RESUME_AFTER_UPDATE)
 
   // Success means Android accepted the command. The service and the engine
@@ -686,6 +689,7 @@ open class UninitializedApp : Application() {
   private fun sendVpnStart(
       deadline: Long?,
       command: String = IPNService.ACTION_START_VPN,
+      networkRuleAccount: UUID? = null,
   ): Boolean {
     try {
       if (android.net.VpnService.prepare(this) == null) {
@@ -693,11 +697,20 @@ open class UninitializedApp : Application() {
             Intent(this, IPNService::class.java).apply {
               action = command
               if (deadline != null) putExtra(IPNService.AUTO_DEADLINE, deadline)
+              if (networkRuleAccount != null)
+                  putExtra(IPNService.NETWORK_RULE_ACCOUNT, networkRuleAccount.toString())
             }
-        // Automatic requests carry a deadline. They must never replace a manual start.
+        // PendingIntent ignores extras when matching. A rule must never replace
+        // an explicit start or the reconnect requested by an account switch.
+        val requestCode =
+            when {
+              deadline == null -> 0
+              networkRuleAccount != null -> 2
+              else -> 1
+            }
         PendingIntent.getForegroundService(
                 this,
-                if (deadline == null) 0 else 1,
+                requestCode,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )

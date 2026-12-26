@@ -16,6 +16,7 @@ import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.util.LoadingIndicator
 import com.tailscale.ipn.ui.view.ErrorDialogType
 import com.tailscale.ipn.util.TSLog
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -66,7 +67,8 @@ internal sealed interface AccountProfiles {
 internal object AccountMutations {
   // A transfer can keep using the current sender while another, inactive account is removed.
   // Every mutation still publishes fresh State instances to invalidate profile lists.
-  class State(val busy: Boolean, val identity: Any? = if (busy) null else Any())
+  // The token can travel through Android without exposing a profile ID or control URL.
+  class State(val busy: Boolean, val identity: UUID? = if (busy) null else UUID.randomUUID())
 
   private val _state = MutableStateFlow(State(false))
   val state = _state.asStateFlow()
@@ -81,7 +83,7 @@ internal object AccountMutations {
     // A previous operation may have finished before the screen saw the refresh.
     val identity = if (preserveIdentity) expected.identity else null
     if (expected.busy || !_state.compareAndSet(expected, State(true, identity))) return null
-    val idle = State(false, identity ?: Any())
+    val idle = State(false, identity ?: UUID.randomUUID())
     // Record a deliberate sign-in before yielding to a later Disconnect. Once
     // the first request suspends, the application scope owns the rest.
     return scope
