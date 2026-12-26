@@ -13,6 +13,16 @@ tsandroid=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )/.." &> /dev/null && pwd 
 # Allow TOOLCHAINDIR to be overridden, as a special case for the fdroid build
 if [[ -z "${TOOLCHAINDIR}" ]]; then
     toolchain="$HOME/.cache/tailscale-go"
+    # Parallel Make recipes share one download and extraction directory.
+    # Release the lock before running Go, which may call this wrapper again.
+    mkdir -p "$HOME/.cache"
+    exec 9>"$toolchain.lock"
+    if command -v flock >/dev/null; then
+        flock 9
+    else
+        # macOS has no flock command.
+        python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+    fi
 
     if [[ -d "$toolchain" ]]; then
         want_go_minor=$(grep -E '^go ' "$tsandroid/go.mod" | cut -f2 -d'.')
@@ -35,8 +45,6 @@ if [[ -z "${TOOLCHAINDIR}" ]]; then
     [[ -f "$toolchain.extracted" ]] && EREV=$(<"$toolchain.extracted")
 
     if [[ ! -d "$toolchain" || "$EREV" != "$REV" ]]; then
-        mkdir -p "$HOME/.cache"
-
         case "$REV" in
         /*)
             toolchain="$REV"
@@ -80,6 +88,7 @@ if [[ -z "${TOOLCHAINDIR}" ]]; then
             ;;
         esac
     fi
+    exec 9>&-
 else
     # fdroid supplies its own toolchain, rather than using ours.
     toolchain="${TOOLCHAINDIR}"

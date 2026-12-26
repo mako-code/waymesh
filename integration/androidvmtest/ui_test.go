@@ -211,8 +211,10 @@ func pollUIFor(t *testing.T, adb adbRunner, what string, timeout time.Duration, 
 		} else {
 			last = s
 			title, action, err := adb.recovery.action(s, adb.serial, func() string {
-				win := adb.shellOutput(t, "dumpsys", "window")
-				return focusedWindow.FindString(win)
+				if !isTestEmulator(t, adb) {
+					t.Fatal("refusing to handle an Android error dialog on a non-emulator")
+				}
+				return adb.shellOutput(t, "dumpsys", "window")
 			})
 			if err != nil {
 				logUIDiagnostics(t, adb, s, lastErr)
@@ -223,9 +225,6 @@ func pollUIFor(t *testing.T, adb adbRunner, what string, timeout time.Duration, 
 					return
 				}
 			} else if action.ResourceID != "" {
-				if !isTestEmulator(t, adb) {
-					t.Fatalf("refusing to handle %q on a non-emulator", title)
-				}
 				t.Logf("tapping %q on %q", action.Text, title)
 				tap(t, adb, action)
 			}
@@ -243,7 +242,29 @@ type anrRecovery struct {
 	launcherClosed bool
 }
 
-var focusedWindow = regexp.MustCompile(`mCurrentFocus=Window\{[0-9a-f]+\b`)
+var anrWindow = regexp.MustCompile(`^mCurrentFocus=Window\{[0-9a-f]+ u0 Application Not Responding: ([^ }]+)\}$`)
+
+func focusedANR(dump, process string) string {
+	// The full dump can start with a saved copy of the previous ANR's focus.
+	// Live focus is in "windows" on Android 8 and "displays" on 13 and 17.
+	if strings.Contains(dump, "WINDOW MANAGER LAST ANR") {
+		_, dump, _ = strings.Cut(dump, "WINDOW MANAGER POLICY STATE")
+	}
+	var window string
+	for line := range strings.Lines(dump) {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "mCurrentFocus=") {
+			continue
+		}
+		// Never guess which display an input tap would reach.
+		m := anrWindow.FindStringSubmatch(line)
+		if window != "" || m == nil || m[1] != process {
+			return ""
+		}
+		window = line
+	}
+	return window
+}
 
 // Detect incomplete or foreign error dialogs too, so no normal UI action
 // (including BACK) can dismiss them. Only act on Android's own controls.
@@ -268,18 +289,24 @@ func (r *anrRecovery) action(s uiScreen, serial string, focus func() string) (st
 	if r == nil || serial == "" || serial != r.serial {
 		return "", uiNode{}, fmt.Errorf("refusing to handle %q outside the selected test emulator", title)
 	}
-	if title != "System UI isn't responding" && title != "Pixel Launcher isn't responding" {
+	const systemUI = "System UI isn't responding"
+	var process string
+	switch title {
+	case systemUI:
+		process = "com.android.systemui"
+	case "Pixel Launcher isn't responding":
+		process = "com.google.android.apps.nexuslauncher"
+	default:
 		return "", uiNode{}, fmt.Errorf("Android shows %q", title)
 	}
-	// Dismissal is asynchronous. Multiple dumps of the same window are one
-	// incident, even if it takes several seconds to disappear.
-	window := focus()
+	// The dialog may have gone away since the XML dump. Retry stale or
+	// repeated dumps within the original poll deadline without spending a tap.
+	window := focusedANR(focus(), process)
 	if window == "" || window == r.lastWindow {
 		return title, uiNode{}, nil
 	}
 	r.lastWindow = window
-	switch title {
-	case "System UI isn't responding":
+	if title == systemUI {
 		r.systemUI++
 		switch r.systemUI {
 		case 1:
@@ -287,12 +314,10 @@ func (r *anrRecovery) action(s uiScreen, serial string, focus func() string) (st
 		case 2:
 			return title, closeApp, nil
 		}
-	case "Pixel Launcher isn't responding":
+	} else if !r.launcherClosed {
 		// Wait lets a hung launcher repeatedly interrupt login.
-		if !r.launcherClosed {
-			r.launcherClosed = true
-			return title, closeApp, nil
-		}
+		r.launcherClosed = true
+		return title, closeApp, nil
 	}
 	return "", uiNode{}, fmt.Errorf("Android still shows %q after recovery", title)
 }
@@ -580,21 +605,21 @@ func TestUIRow(t *testing.T) {
 	}
 }
 
-func TestANRRecovery(t *testing.T) {
-	const serial = "emulator-5554"
-	// Relevant nodes from Android 13, including the package on each control.
-	s, err := parseUIDump(`<hierarchy><node package="android" enabled="true" bounds="[28,703][1052,1217]">
+// Relevant nodes from Android 13, including the package on each control.
+const systemUIANRDump = `<hierarchy><node package="android" enabled="true" bounds="[28,703][1052,1217]">
 		<node package="android" resource-id="android:id/alertTitle" text="System UI isn't responding" bounds="[133,792][947,863]"/>
 		<node package="android" resource-id="android:id/aerr_close" text="Close app" enabled="true" clickable="true" bounds="[70,902][1010,1028]"/>
 		<node package="android" resource-id="android:id/aerr_wait" text="Wait" enabled="true" clickable="true" bounds="[70,1028][1010,1154]"/>
-	</node></hierarchy>`)
+	</node></hierarchy>`
+
+func TestANRRecovery(t *testing.T) {
+	const serial = "emulator-5554"
+	s, err := parseUIDump(systemUIANRDump)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var window string
-	focus := func() string {
-		return focusedWindow.FindString("mCurrentFocus=Window{" + window + " u0 Application Not Responding}")
-	}
+	focus := func() string { return window }
 	r := anrRecovery{serial: serial}
 	if _, _, err := (adbRunner{serial: serial}).recovery.action(s, serial, focus); err == nil {
 		t.Fatal("handled a system dialog without a verified smoke-test emulator")
@@ -631,27 +656,49 @@ func TestANRRecovery(t *testing.T) {
 	}
 	launcher := uiScreen{nodes: slices.Clone(s.nodes)}
 	launcher.nodes[1].Text = "Pixel Launcher isn't responding"
+	const system = "com.android.systemui"
+	const pixel = "com.google.android.apps.nexuslauncher"
+	anr := func(id, process string) string {
+		return "  mCurrentFocus=Window{" + id + " u0 Application Not Responding: " + process + "}\n"
+	}
+	for _, dump := range []string{
+		"",
+		"mCurrentFocus=null",
+		"mCurrentFocus=Window{ab12 u0 Application Not Responding}",
+		"mCurrentFocus=Window{ab12 u10 Application Not Responding: com.android.systemui}",
+		anr("ab12", system+"other"),
+		anr("ab12", system+" EXITING"),
+		anr("ab12", androidPackage),
+		anr("ab12", pixel),
+		anr("ab12", system) + "  mCurrentFocus=Window{cb01 u0 " + mainActivity + "}",
+		"WINDOW MANAGER LAST ANR (dumpsys window lastanr)\n" + anr("ab12", system),
+	} {
+		window = dump
+		title, action, err := r.action(s, serial, focus)
+		if title == "" || action.ResourceID != "" || err != nil || r != (anrRecovery{serial: serial}) {
+			t.Errorf("stale focus %q: title=%q action=%q err=%v recovery=%+v", dump, title, action.Text, err, r)
+		}
+	}
 	for _, tt := range []struct {
 		screen uiScreen
-		id     string
+		focus  string
 		want   string
 	}{
-		{s, "", ""},
-		{s, "ab12", "Wait"},
-		{s, "ab12", ""},
-		{normal, "7f8", ""},
-		{launcher, "cc12", "Close app"},
-		{launcher, "cc12", ""},
-		{s, "ee23", "Close app"},
-		{s, "ee23", ""},
+		{s, anr("ab12", system), "Wait"},
+		{s, anr("ab12", system), ""},
+		{normal, "", ""},
+		{launcher, anr("cc12", pixel), "Close app"},
+		{launcher, anr("cc12", pixel), ""},
+		{s, anr("ee23", system), "Close app"},
+		{s, anr("ee23", system), ""},
 	} {
-		window = tt.id
+		window = tt.focus
 		if _, action, err := r.action(tt.screen, serial, focus); err != nil || action.Text != tt.want {
 			t.Fatalf("got action %q, %v; want %q", action.Text, err, tt.want)
 		}
 	}
-	for i, screen := range []uiScreen{s, launcher} {
-		window = strconv.Itoa(i + 1)
+	for dump, screen := range map[string]uiScreen{anr("ff34", system): s, anr("ab56", pixel): launcher} {
+		window = dump
 		if _, action, err := r.action(screen, serial, focus); err == nil || action.ResourceID != "" {
 			t.Errorf("continued recovery for %q", screen.nodes[1].Text)
 		}

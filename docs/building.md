@@ -112,12 +112,12 @@ The script reports additional frames, frames Android marked janky, cumulative pr
 
 - `make docker-shell` provides the containerized toolchain. Docker helper targets retain a local Android directory across runs.
 - `nix develop` provides the Nix toolchain with an SDK under `./android-sdk`. Install the SDK components before the first build.
-- `make android-smoke-test` and `make android-integration-test` build a debug APK and run the Docker emulator suites. Run each suite separately because they share an emulator and results directory. Append `-run` to either target to use an existing APK. Set `DEBUG_APK` to a checkout-relative filename to override `tailscale-debug.apk`. The CI smoke workflow builds a minified x86-64 APK from the checkout with a disposable key. The current [verification report](verification.md) distinguishes manual tests from these suites.
+- `make android-smoke-test` and `make android-integration-test` build a debug APK and run the Docker emulator suites. Use each suite as the only Make goal. The suites share an emulator and results directory, and another target can overwrite the APK. Pass Go test flags directly, without `-args` or `--`. Append `-run` to either target to use an existing APK. Set `DEBUG_APK` to a checkout-relative filename to override `tailscale-debug.apk`. The CI smoke workflow builds a minified x86-64 APK from the checkout with a disposable key. The current [verification report](verification.md) distinguishes manual tests from these suites.
 - `cd android && ./gradlew lintDebug` runs full lint for the debug variant.
 
 ### Run the emulator tests directly
 
-Use a disposable emulator. The tests clear Waymesh app data and change device settings. Supply its serial with `-android.serial` or `ANDROID_SERIAL`. The harness verifies that the target is an emulator and checks the APK package before installing either app.
+Use a disposable emulator with user 0 unlocked and no other user accounts or work profiles. The tests clear Waymesh app data and change device settings. Supply its serial with `-android.serial` or `ANDROID_SERIAL`. Before installing either app, the harness checks the emulator, users and APK package. Installing for user 0 still replaces the device-wide APK.
 
 Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` to the SDK directory. In addition to the packages from `make androidsdk`, the test probe needs `sdkmanager 'build-tools;34.0.0' 'platforms;android-34'`. Put `kotlinc`, `keytool`, `zip` and `adb` on your PATH, or supply the path to `adb` with `-android.adb`.
 

@@ -1,8 +1,11 @@
 # Copyright (c) Waymesh contributors
 # SPDX-License-Identifier: BSD-3-Clause
 """Exercise the build helpers in a temporary checkout without an SDK or toolchain."""
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import os
 from pathlib import Path
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -79,33 +82,41 @@ class BuildTest(unittest.TestCase):
                 self.assertFalse((self.root / "calls").exists())
 
     def test_emulator_goals_cannot_share_a_device_or_race_a_build(self):
+        (self.root / "existing.apk").write_text("stale")
         self.script("bin/docker", "touch calls")
         for goals in (
             ("android-smoke-test", "android-integration-test"),
             ("android-smoke-test-run", "android-smoke-test"),
             ("android-smoke-test-run", "android-integration-test-run"),
             ("android-smoke-test-run", "docker-tailscale-debug"),
+            ("DEBUG_APK=./existing.apk", "existing.apk", "android-smoke-test-run"),
+            ("docker-waymesh-smoke", "android-smoke-test", "DEBUG_APK=waymesh-smoke.apk"),
         ):
             with self.subTest(goals=goals):
-                result = self.command("make", "-j4", *goals)
+                (self.root / "calls").unlink(missing_ok=True)
+                result = self.command("make", "-j4", "-k", *goals)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse((self.root / "calls").exists())
 
-    def test_custom_debug_apk_is_built_before_use(self):
-        (self.root / "custom.apk").write_text("stale")
+    def test_smoke_uses_the_requested_debug_build_or_prebuilt_release(self):
         self.script("bin/docker", """
             case "$*" in
                 "images "*) echo cached ;;
-                *" make tailscale-debug "*"DEBUG_APK=custom.apk"*) echo fresh > custom.apk ;;
-                *" make tailscale-debug "*) echo fresh > tailscale-debug.apk ;;
-                *" /usr/local/bin/run-android-integration-test /workspace/custom.apk "*)
-                    cat custom.apk > tested ;;
+                *" make tailscale-debug "*"DEBUG_APK=$DEBUG_APK"*) echo fresh > "$DEBUG_APK" ;;
+                *" /usr/local/bin/run-android-integration-test /workspace/$DEBUG_APK "*"-android.quick")
+                    cat "$DEBUG_APK" > tested ;;
                 *) exit 2 ;;
             esac
         """)
-        result = self.command("make", "android-smoke-test", "DEBUG_APK=custom.apk")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.root / "tested").read_text().strip(), "fresh")
+        for goal, apk, expected in (
+            ("android-smoke-test", "./custom.apk", "fresh"),
+            ("android-smoke-test-run", "waymesh-smoke.apk", "release"),
+        ):
+            with self.subTest(goal=goal):
+                (self.root / apk).write_text("release")
+                result = self.command("make", "-j4", goal, f"DEBUG_APK={apk}", "SMOKE_SCOPE=quick")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((self.root / "tested").read_text().strip(), expected)
 
     def launch_emulator(self, *args, **env):
         runner = ROOT / "scripts/run-android-integration-test-docker.sh"
@@ -245,7 +256,7 @@ class BuildTest(unittest.TestCase):
         for delay, status, extra in (
             ("get-state", "0", ()),
             ("shell pm path android", "7", ("--android.serial=emulator-5554",)),
-            ("shell cmd activity get-current-user", "0", ("-args", "-android.serial", "emulator-5554")),
+            ("shell cmd activity get-current-user", "0", ("-android.serial", "emulator-5554")),
             ("shell cmd activity get-started-user-state 0", "0", ()),
         ):
             with self.subTest(delay=delay, status=status):
@@ -293,12 +304,23 @@ class BuildTest(unittest.TestCase):
                     self.assertIn("Timed out waiting for emulator boot after 300s", result.stderr)
                     self.assertEqual(calls[-1], "terminated")
 
+    def test_emulator_rejects_argument_separators_before_launch(self):
+        # testwrapper appends -json, which go test must see as its own flag.
+        for separator in ("-args", "--args", "--"):
+            with self.subTest(separator=separator):
+                result, calls = self.launch_emulator(
+                    "-run", "^TestAndroidSmoke$", "-android.quick", separator, "-android.serial", "emulator-5554"
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Pass test flags directly", result.stderr)
+                self.assertEqual(calls, [])
+
     def test_emulator_rejects_apk_overrides_and_conflicting_serial_before_launch(self):
         for args in (
             ("-android.apk=",), ("--android.apk", "other.apk"),
-            ("-args", "--android.apk=other.apk"), ("-args", "-android.apk", "app.apk"),
+            ("--android.apk=other.apk",), ("-android.apk", "app.apk"),
             ("-android.serial=foreign",), ("--android.serial", "foreign"),
-            ("-args", "--android.serial=foreign"), ("-android.serial", "foreign"),
+            ("--android.serial=foreign",), ("-android.serial", "foreign"),
             ("-android.serial=emulator-5554", "-android.serial="), ("--android.serial",),
         ):
             with self.subTest(args=args):
@@ -357,6 +379,7 @@ class BuildTest(unittest.TestCase):
         source = self.root / "source tree"
         source.mkdir()
         (source / "app.config.ts").write_text("excluded\n")
+        (source / "empty.go").touch()
         for owner in ("Tailscale Inc & AUTHORS", "Waymesh contributors"):
             (source / f"{owner}.go").write_text(
                 f"// Copyright (c) {owner}\n// SPDX-License-Identifier: BSD-3-Clause\n"
@@ -366,10 +389,12 @@ class BuildTest(unittest.TestCase):
         result = self.command("sh", checker.name, source)
         self.assertEqual(result.returncode, 0, result.stderr)
         bad = source / "file name\n[1].kt"
-        bad.write_text("missing license\n")
-        result = self.command(checker, source)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(bad.name, result.stdout)
+        for contents in ("missing license\n", "\n\nclass MissingLicense\n"):
+            with self.subTest(contents=contents):
+                bad.write_text(contents)
+                result = self.command(checker, source)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(bad.name, result.stdout)
 
     def test_license_read_error_fails(self):
         (self.root / "source.java").write_text("unreadable\n")
@@ -392,6 +417,45 @@ class BuildTest(unittest.TestCase):
         result = self.command("../tool/go", "version", cwd=subdir)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), f"{subdir} version")
+
+    def test_parallel_go_bootstrap_uses_one_verified_archive(self):
+        (self.root / "tool").mkdir()
+        shutil.copy(ROOT / "tool/go", self.root / "tool/go")
+        (self.root / "go.mod").write_text("go 1.24.0\n")
+        (self.root / "go.toolchain.rev").write_text("pinned\n")
+        self.script("go/bin/go", 'echo "$1"')
+        (self.root / "go/VERSION").write_text("go1.24.0\n")
+        archive = self.root / "go.tar.gz"
+        subprocess.run(["tar", "-czf", archive, "go"], cwd=self.root, check=True)
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        self.script("bin/uname", 'if [ "$1" = -m ]; then echo x86_64; else echo Linux; fi')
+        (self.root / "go.toolchain.sha256").write_text(f"{digest}  build-pinned/linux-amd64.tar.gz\n")
+        self.script("bin/curl", """
+            while [ "$1" != -o ]; do shift; done
+            echo download >> calls
+            sleep 0.2
+            cp go.tar.gz "$2"
+        """)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda arg: self.command("./tool/go", arg), ["version", "env"]))
+        for result, arg in zip(results, ["version", "env"]):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), arg)
+        self.assertEqual((self.root / "calls").read_text().splitlines(), ["download"])
+
+    def test_release_revision_is_the_clean_android_stamp(self):
+        verify = runpy.run_path(str(ROOT / "scripts/check-release-apk.py"))["verify_engine"]
+        engine, app = b"a" * 40, b"b" * 40
+        data = (b"\ndep\ttailscale.com\tv1.2.3\th1:example\n"
+                b"1.2.3-t" + engine[:9] + b"-g" + app[:9] + b"\0" +
+                engine + b"\0" + app + b"\0" + b"0" * 40 + b"\0")
+        args = ("libgojni.so", "v1.2.3", "h1:example")
+        verify(data, *args, app.decode())
+        for wrong in (engine, b"0" * 40, app[:9] + b"c" * 31):
+            with self.assertRaisesRegex(ValueError, "revision"):
+                verify(data, *args, wrong.decode())
+        with self.assertRaisesRegex(ValueError, "revision"):
+            verify(data.replace(app, app + b"-dirty"), *args, app.decode())
 
 
 if __name__ == "__main__":

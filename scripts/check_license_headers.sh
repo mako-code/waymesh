@@ -37,7 +37,7 @@ shift 2
 fail=0
 for file do
 	header=$(head -n 2 < "$file") || { fail=1; continue; }
-	if [ -n "$header" ] && ! check_file "$header"; then
+	if [ -s "$file" ] && ! check_file "$header"; then
 		fail=1
 		printf "%s doesn't have the right copyright header:\n" "${file#"$root"/}"
 		printf '%s\n' "$header" | sed -e 's/^/    /g'

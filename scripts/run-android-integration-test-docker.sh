@@ -26,10 +26,13 @@ end_section() {
     fi
 }
 
-# Go flags can override the runner's APK and serial even after -args.
+# Keep the selected APK and serial fixed and testwrapper's -json visible to go test.
 check_test_args() {
     while (( $# )); do
         case "$1" in
+            -args|--args|--)
+                echo "Pass test flags directly. $1 hides testwrapper's trailing -json from go test." >&2
+                exit 1 ;;
             -android.apk|--android.apk|-android.apk=*|--android.apk=*) return 1 ;;
             -android.serial|--android.serial) [[ ${2-} == "$ANDROID_SERIAL" ]] || return 1 ;;
             -android.serial=*|--android.serial=*) [[ ${1#*=} == "$ANDROID_SERIAL" ]] || return 1 ;;

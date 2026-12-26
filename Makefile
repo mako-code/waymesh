@@ -14,7 +14,7 @@ DOCKER_IMAGE := waymesh-android-build-amd64-20261221-1
 # The integration image includes the emulator, system image, SDK, build tools,
 # NDK and adb. Bump this tag when docker/Dockerfile.android-integration,
 # the bundled test runner or the required tool versions change.
-ANDROID_INTEGRATION_DOCKER_IMAGE := waymesh-android-integration-amd64-20261226-4
+ANDROID_INTEGRATION_DOCKER_IMAGE := waymesh-android-integration-amd64-20261226-5
 export TS_USE_TOOLCHAIN=1
 
 # If set, additional comma-separated build tags passed to the libtailscale Go
@@ -413,13 +413,12 @@ sign-smoke:
 			--ks "$$temp/test.p12" --ks-pass pass:android --v4-signing-enabled false \
 			--out waymesh-smoke.apk android/build/outputs/apk/release/android-release-unsigned.apk
 
-# Each suite owns the same AVD and results. Its build must also be the only APK writer.
+# Suites share the AVD and results. Another goal can replace the APK even
+# when its name differs from DEBUG_APK, so run each suite on its own.
 VM_SUITES := android-integration-test android-smoke-test
-VM_GOALS := $(filter $(VM_SUITES) $(addsuffix -run,$(VM_SUITES)),$(MAKECMDGOALS))
-ifneq ($(VM_GOALS),)
-DEBUG_BUILD_GOALS := $(filter docker-tailscale-debug apk tailscale-debug $(DEBUG_APK) install run,$(MAKECMDGOALS))
-ifneq ($(words $(VM_GOALS) $(DEBUG_BUILD_GOALS)),1)
-$(error Run one Android emulator suite per invocation, separately from explicit debug builds)
+ifneq ($(filter $(VM_SUITES) $(addsuffix -run,$(VM_SUITES)),$(MAKECMDGOALS)),)
+ifneq ($(words $(MAKECMDGOALS)),1)
+$(error Run each Android emulator suite as the only Make goal)
 endif
 ifneq ($(filter /%,$(DEBUG_APK))$(filter ..,$(subst /, ,$(DEBUG_APK))),)
 $(error DEBUG_APK must be a path relative to the checkout)

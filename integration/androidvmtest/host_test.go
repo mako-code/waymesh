@@ -116,6 +116,8 @@ func TestExplicitAndroidRunRejectsInvalidSetup(t *testing.T) {
 	}
 	root := t.TempDir()
 	t.Setenv("ANDROID_HOME", root)
+	t.Setenv("ANDROID_NDK_HOME", "")
+	t.Setenv("ANDROID_CC", "")
 	t.Setenv("WAYMESH_SMOKE_RELEASE", "0")
 	tools := filepath.Join(root, "build-tools", "34.0.0")
 	if err := os.MkdirAll(tools, 0700); err != nil {
@@ -128,6 +130,8 @@ case "$*" in
     "-s emulator-5554 shell getprop sys.boot_completed") echo "$BOOTED" ;;
     "-s emulator-5554 shell pm path android") echo "$FRAMEWORK" ;;
     "-s emulator-5554 shell cmd activity get-current-user") echo "$CURRENT_USER" ;;
+    "-s emulator-5554 shell cmd activity get-started-user-state 0") echo "$OWNER_STATE" ;;
+    "-s emulator-5554 shell cmd user list -v") printf '%s\n' "$USERS" ;;
     *) exit 1 ;;
 esac`
 	for path, script := range map[string]string{
@@ -174,6 +178,70 @@ esac`
 	t.Setenv("FRAMEWORK", "package:/system/framework/framework-res.apk")
 	t.Setenv("CURRENT_USER", "10")
 	run("adb", debugPackage, `expected user 0, got "10"`)
+	t.Setenv("CURRENT_USER", "0")
+	t.Setenv("OWNER_STATE", "RUNNING_LOCKED")
+	run("adb", debugPackage, "user 0 is not unlocked")
+	t.Setenv("OWNER_STATE", "RUNNING_UNLOCKED\nError: unavailable")
+	run("adb", debugPackage, "user 0 is not unlocked")
+	t.Setenv("OWNER_STATE", "RUNNING_UNLOCKED")
+	t.Setenv("USERS", "2 users:\n\n"+ownerRow+"\n1: id=10, name=Work, type=profile.MANAGED, flags=MANAGED_PROFILE (parentId=0)")
+	run("adb", debugPackage, "single-user emulator")
+}
+
+const ownerRow = "0: id=0, name=Owner, type=full.SYSTEM, flags=ADMIN|INITIALIZED|FULL|SYSTEM (running) (current)"
+
+func TestSingleUserEmulator(t *testing.T) {
+	const legacy = "Users:\n\tUserInfo{0:Owner:13} running\n"
+	const two = "2 users:\n\n" + ownerRow + "\n"
+	const communal = "1: id=10, name=null, type=profile.COMMUNAL, flags=INITIALIZED|PROFILE (running)"
+	for _, tt := range []struct {
+		name, list string
+		ok         bool
+	}{
+		{"Android 8", legacy, true},
+		{"Android 8 secondary", legacy + "\tUserInfo{10:Guest:14}\n", false},
+		{"Android 12", "1 users:\n\n0: id=0, name=Owner, flags=PRIMARY|ADMIN (running) (current)", true},
+		{"Android 13", "1 users:\n\n" + ownerRow + "\n", true},
+		{"Android 17 communal", strings.ReplaceAll(two+communal, "\n", "\r\n"), true},
+		{"supervising", two + "1: id=12, name=null, type=profile.SUPERVISING, flags=PROFILE", true},
+		{"secondary", two + "1: id=10, name=Guest, type=full.SECONDARY, flags=FULL", false},
+		{"private", two + "1: id=11, name=Private, type=profile.PRIVATE, flags=PROFILE", false},
+		{"misleading name", two + "1: id=10, name=null, type=profile.COMMUNAL, flags=PROFILE, type=profile.MANAGED, flags=PROFILE", false},
+		{"truncated", two, false},
+		{"no owner", "1 users:\n\n" + communal, false},
+		{"unavailable", "Error: couldn't get users", false},
+	} {
+		if got := singleUserEmulator(tt.list); got != tt.ok {
+			t.Errorf("%s: singleUserEmulator = %t, want %t", tt.name, got, tt.ok)
+		}
+	}
+}
+
+func TestEmulatorAppCommandsAreOwnerOnly(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("requires a POSIX shell")
+	}
+	path := filepath.Join(t.TempDir(), "adb")
+	const stub = `#!/bin/sh
+printf '%s\n' "$*" >> "$0.log"
+`
+	if err := os.WriteFile(path, []byte(stub), 0700); err != nil {
+		t.Fatal(err)
+	}
+	adb := adbRunner{path: path, serial: "emulator-5554"}
+	t.Run("install and clear", func(t *testing.T) {
+		adb.installTestApps(t, "app.apk", "probe.apk")
+		adb.clearApp(t)
+	})
+	want := `-s emulator-5554 install --user 0 -r -t app.apk
+-s emulator-5554 install --user 0 -r -t probe.apk
+-s emulator-5554 shell am force-stop --user 0 ` + androidPackage + `
+-s emulator-5554 shell pm clear --user 0 ` + androidPackage + `
+-s emulator-5554 shell am force-stop --user 0 ` + androidPackage + `
+-s emulator-5554 uninstall --user 0 ` + probePackage + "\n"
+	if got, err := os.ReadFile(path + ".log"); err != nil || string(got) != want {
+		t.Errorf("adb commands including cleanup (%v):\n%s\nwant:\n%s", err, got, want)
+	}
 }
 
 func TestEmulatorProperties(t *testing.T) {
@@ -206,6 +274,63 @@ esac
 		if got := isTestEmulator(t, adbRunner{path: path, serial: "emulator-5554"}); got != tt.emulator {
 			t.Errorf("boot=%q kernel=%q: emulator=%v, want %v", tt.boot, tt.kernel, got, tt.emulator)
 		}
+	}
+}
+
+func TestPollUIRechecksANRFocus(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("requires a POSIX shell")
+	}
+	// Android can dismiss a dialog after uiautomator has captured its buttons.
+	// Only the third dump still has a focused ANR. Accept its Close app tap
+	// and only then return a screen to the ordinary UI callback.
+	path := filepath.Join(t.TempDir(), "adb")
+	t.Setenv("SYSTEM_UI", systemUIANRDump)
+	t.Setenv("LAUNCHER", strings.Replace(systemUIANRDump, "System UI", "Pixel Launcher", 1))
+	const stub = `#!/bin/sh
+case "$*" in
+    "-s emulator-5554 shell rm -f "*) ;;
+    "-s emulator-5554 shell uiautomator dump "*) echo "UI hierchary dumped to: test" ;;
+    "-s emulator-5554 exec-out cat "*)
+        if [ -f "$0.closed" ]; then
+            echo '<hierarchy><node package="com.android.vpndialogs"/></hierarchy>'
+        elif [ -f "$0.waymesh" ]; then
+            echo "$LAUNCHER"
+        else
+            echo "$SYSTEM_UI"
+        fi ;;
+    "-s emulator-5554 shell getprop ro.boot.qemu") echo 1 ;;
+    "-s emulator-5554 shell dumpsys window")
+        echo "WINDOW MANAGER LAST ANR (dumpsys window lastanr)"
+        echo "  mCurrentFocus=Window{203 u0 Application Not Responding: com.google.android.apps.nexuslauncher}"
+        echo "WINDOW MANAGER POLICY STATE (dumpsys window policy)"
+        if [ ! -f "$0.waymesh" ]; then
+            touch "$0.waymesh"
+            echo "  mCurrentFocus=Window{102 u0 app.waymesh.android/com.tailscale.ipn.MainActivity}"
+        elif [ ! -f "$0.consent" ]; then
+            touch "$0.consent"
+            echo "  mCurrentFocus=Window{304 u0 com.android.vpndialogs/.ConfirmDialog}"
+        else
+            touch "$0.focused"
+            echo "  mCurrentFocus=Window{405 u0 Application Not Responding: com.google.android.apps.nexuslauncher}"
+        fi ;;
+    "-s emulator-5554 shell input tap 540 965") [ -f "$0.focused" ] && touch "$0.closed" ;;
+    *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(path, []byte(stub), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const serial = "emulator-5554"
+	r := &anrRecovery{serial: serial}
+	pollUIFor(t, adbRunner{path: path, serial: serial, recovery: r}, "VPN consent", 5*time.Second, func(s uiScreen) bool {
+		if s.pkg() != vpnDialogsPackage {
+			t.Fatalf("ordinary UI action on stale %q dump", s.pkg())
+		}
+		return true
+	})
+	if r.systemUI != 0 || !r.launcherClosed {
+		t.Fatalf("expected only a launcher recovery: %+v", r)
 	}
 }
 

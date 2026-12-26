@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -125,6 +126,32 @@ func (suite androidSuite) checkTarget(serial, apkPackage, expectedPackage string
 	return nil
 }
 
+var (
+	legacyOwner   = regexp.MustCompile(`^Users:\s+UserInfo\{0:.*:[0-9a-f]+\} running$`)
+	verboseOwner  = regexp.MustCompile(`^0: id=0, name=.*, flags=[^,]+$`)
+	systemProfile = regexp.MustCompile(`^[1-9]\d*: id=[1-9]\d*, name=.*, type=profile\.(COMMUNAL|SUPERVISING), flags=[^,]+$`)
+)
+
+// Android 8 ignores -v. Newer releases identify system profiles by type.
+// Check the count too, so a truncated list can't hide another user.
+func singleUserEmulator(list string) bool {
+	list = strings.ReplaceAll(strings.TrimSpace(list), "\r\n", "\n")
+	if legacyOwner.MatchString(list) {
+		return true
+	}
+	header, body, ok := strings.Cut(list, "\n\n")
+	users := strings.Split(body, "\n")
+	if !ok || header != fmt.Sprintf("%d users:", len(users)) || !verboseOwner.MatchString(users[0]) {
+		return false
+	}
+	for _, row := range users[1:] {
+		if !systemProfile.MatchString(row) {
+			return false
+		}
+	}
+	return true
+}
+
 func newAndroidEnv(t *testing.T, suite androidSuite) *androidEnv {
 	t.Helper()
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
@@ -165,6 +192,13 @@ func newAndroidEnv(t *testing.T, suite androidSuite) *androidEnv {
 	}
 	if user := strings.TrimSpace(adb.shellOutput(t, "cmd", "activity", "get-current-user")); user != "0" {
 		t.Fatalf("refusing to install or clear apps on %q: expected user 0, got %q", adb.serial, user)
+	}
+	if state := strings.TrimSpace(adb.shellOutput(t, "cmd", "activity", "get-started-user-state", "0")); state != "RUNNING_UNLOCKED" {
+		t.Fatalf("emulator %q user 0 is not unlocked (state %q)", adb.serial, state)
+	}
+	// Even a user-scoped replacement updates the APK shared by other users.
+	if !singleUserEmulator(adb.shellOutput(t, "cmd", "user", "list", "-v")) {
+		t.Fatalf("refusing to install or clear apps on %q: use a disposable single-user emulator (check cmd user list -v)", adb.serial)
 	}
 	if suite == smokeSuite {
 		// A system dialog can recur several UI waits after startup.
@@ -246,14 +280,25 @@ func newAndroidEnv(t *testing.T, suite androidSuite) *androidEnv {
 		fmt.Fprint(w, wantBody)
 	}))
 
-	adb.run(t, "install", "-r", "-t", apk)
 	probePath := buildAndroidProbe(t)
 	probeAPKPath := buildProbeAPK(t, probePath)
-	adb.run(t, "install", "-r", "-t", probeAPKPath)
-	t.Cleanup(func() { adb.runAllowError(t, "uninstall", probePackage) })
-	t.Cleanup(func() { adb.runAllowError(t, "shell", "am", "force-stop", androidPackage) })
+	adb.installTestApps(t, apk, probeAPKPath)
 	e.controlURL, e.peer, e.peerIP = controlURL, peer, peerIP
 	return e
+}
+
+func (adb adbRunner) installTestApps(t *testing.T, apk, probeAPKPath string) {
+	t.Helper()
+	adb.run(t, "install", "--user", "0", "-r", "-t", apk)
+	adb.run(t, "install", "--user", "0", "-r", "-t", probeAPKPath)
+	t.Cleanup(func() { adb.runAllowError(t, "uninstall", "--user", "0", probePackage) })
+	t.Cleanup(func() { adb.runAllowError(t, "shell", "am", "force-stop", "--user", "0", androidPackage) })
+}
+
+func (adb adbRunner) clearApp(t *testing.T) {
+	t.Helper()
+	adb.shell(t, "am", "force-stop", "--user", "0", androidPackage)
+	adb.shell(t, "pm", "clear", "--user", "0", androidPackage)
 }
 
 // startAuthenticatedPeer starts an additional peer on the primary peer's control server.
@@ -280,8 +325,7 @@ func (e *androidEnv) startAuthenticatedPeer(t *testing.T, hostname, label string
 
 func (e *androidEnv) loginWithDebugBroadcast(t *testing.T) {
 	t.Helper()
-	e.adb.shell(t, "am", "force-stop", androidPackage)
-	e.adb.shell(t, "pm", "clear", androidPackage)
+	e.adb.clearApp(t)
 	// Clear data before granting VPN access. Boot completion alone does not
 	// guarantee that the emulator can reach the test server.
 	e.adb.shell(t, "appops", "set", androidPackage, "ACTIVATE_VPN", "allow")
@@ -310,8 +354,7 @@ func (e *androidEnv) loginWithDebugBroadcast(t *testing.T) {
 func (e *androidEnv) resetApp(t *testing.T) {
 	t.Helper()
 	e.adb.shell(t, "appops", "set", androidPackage, "ACTIVATE_VPN", "default")
-	e.adb.shell(t, "am", "force-stop", androidPackage)
-	e.adb.shell(t, "pm", "clear", androidPackage)
+	e.adb.clearApp(t)
 	if out, err := e.adb.runOutputAllowError("shell", "pm", "revoke", androidPackage, "android.permission.POST_NOTIFICATIONS"); err != nil {
 		t.Logf("pm revoke POST_NOTIFICATIONS: %v\n%s", err, out)
 	}
