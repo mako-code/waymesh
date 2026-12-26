@@ -301,23 +301,47 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
   @android.annotation.SuppressLint("UseKtx") // The KTX editor discards the commit result.
   @Throws(IOException::class, GeneralSecurityException::class)
   override fun encryptToPref(prefKey: String?, plaintext: String?) {
-    // Native state writes must be durable before returning across the bridge.
-    if (!getEncryptedPrefs().edit().putString(prefKey, plaintext).commit()) {
-      throw IOException("Could not persist engine state")
+    val prefs = getEncryptedPrefs()
+    // Another editor can flush the whole file, including a failed deletion.
+    synchronized(prefs) {
+      // Go encodes deletion as an empty string. It keeps the profile or machine key
+      // on failure, but applies ordinary edits (including manual stops) in memory.
+      val previous =
+          if (plaintext == "") {
+            try {
+              prefs.getString(prefKey, null)
+            } catch (_: RuntimeException) {
+              // Explicit removal must still work for an unreadable profile.
+              null
+            }
+          } else null
+      val editor = prefs.edit().putString(prefKey, plaintext)
+      try {
+        if (!editor.commit()) throw IOException("Could not persist engine state")
+      } catch (failure: Exception) {
+        if (!previous.isNullOrEmpty()) {
+          try {
+            prefs.edit { putString(prefKey, previous) }
+          } catch (e: Exception) {
+            failure.addSuppressed(e)
+          }
+        }
+        throw failure
+      }
     }
   }
 
   @Throws(IOException::class, GeneralSecurityException::class)
   override fun decryptFromPref(prefKey: String?): String? {
-    return getEncryptedPrefs().getString(prefKey, null)
+    val prefs = getEncryptedPrefs()
+    return synchronized(prefs) { prefs.getString(prefKey, null) }
   }
 
   override fun getStateStoreKeysJSON(): String {
     val prefix = "statestore-"
+    val prefs = getEncryptedPrefs()
     val keys =
-        getEncryptedPrefs()
-            .getAll()
-            .keys
+        synchronized(prefs) { prefs.all.keys }
             .filter { it.startsWith(prefix) }
             .map { it.removePrefix(prefix) }
     return org.json.JSONArray(keys).toString()

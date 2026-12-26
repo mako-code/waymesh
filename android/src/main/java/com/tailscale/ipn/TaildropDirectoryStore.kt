@@ -40,7 +40,8 @@ object TaildropDirectoryStore {
     val path: String
     try {
       path = directoryUri.toString()
-      saveFileDirectory(app.getEncryptedPrefs(), path)
+      val prefs = app.getEncryptedPrefs()
+      synchronized(prefs) { saveFileDirectory(prefs, path) }
     } catch (e: Exception) {
       ShareFileHelper.cancelDirectoryPicker()
       TSLog.e("TaildropDirectoryStore", "Failed to save Taildrop folder: ${e.javaClass.simpleName}")

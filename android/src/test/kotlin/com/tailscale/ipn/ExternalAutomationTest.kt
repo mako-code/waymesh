@@ -47,6 +47,7 @@ class ExternalAutomationTest {
 internal class MemoryPreferences : SharedPreferences {
   private val values = mutableMapOf<String, Any?>()
   var commitResult = true
+  var commitError: RuntimeException? = null
 
   override fun getAll(): Map<String, *> = values.toMap()
 
@@ -96,6 +97,7 @@ internal class MemoryPreferences : SharedPreferences {
     override fun commit(): Boolean {
       // Android updates the in-memory values even if the disk write fails.
       apply()
+      commitError?.let { throw it }
       return commitResult
     }
 

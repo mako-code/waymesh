@@ -22,7 +22,10 @@ object InlineShareInboxStore {
   // apply(), not commit(): the saved file is the durable record, this is just UI state.
   fun save(inbox: List<PendingInlineShare>) {
     val encoded = json.encodeToString(inbox)
-    runCatching { encryptedPrefs().edit { putString(PREF_KEY_INBOX, encoded) } }
+    runCatching {
+      val prefs = encryptedPrefs()
+      synchronized(prefs) { prefs.edit { putString(PREF_KEY_INBOX, encoded) } }
+    }
         .onFailure { TSLog.w("InlineShareInboxStore", "save failed: $it") }
   }
 
@@ -32,7 +35,7 @@ object InlineShareInboxStore {
       json.decodeFromString(raw)
     } catch (e: Exception) {
       TSLog.w("InlineShareInboxStore", "load: invalid inbox in prefs; clearing")
-      prefs.edit { remove(PREF_KEY_INBOX) }
+      synchronized(prefs) { prefs.edit { remove(PREF_KEY_INBOX) } }
       emptyList()
     }
   }
