@@ -24,9 +24,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNot
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 data class UserSwitcherNav(
@@ -112,35 +111,43 @@ class UserSwitcherViewModel(
   val errorDialog: StateFlow<ErrorDialogType?> = _errorDialog.asStateFlow()
 
   private var profileRequest = 0L
-  private var loadedFor = AccountMutations.state.value
+  private var loadedFor: CurrentProfile? = null
   private val _switchingTo = MutableStateFlow<String?>(null)
   val switchingTo = _switchingTo.asStateFlow()
 
   init {
     viewModelScope.launch {
-      combine(dataSource.state, dataSource.netmap, AccountMutations.state.filterNot { it.busy }) {
-              state,
-              map,
-              mutation ->
-            Triple(state, map?.SelfNode?.profileIdentity(), mutation)
-          }
-          .distinctUntilChanged()
+      profileChanges(
+              dataSource.state,
+              netmap.map { it?.SelfNode },
+              dataSource.prefs,
+              AccountMutations.state.filterNot { it.busy },
+          )
           .collect { loadProfiles() }
     }
   }
 
+  private fun CurrentProfile.isCurrent() =
+      matches(dataSource.state.value, netmap.value?.SelfNode, dataSource.prefs.value?.ControlURL)
+
   fun loadProfiles() {
     val request = ++profileRequest
     _profiles.value = AccountProfiles.Loading
-    val mutation = AccountMutations.state.value
-    if (mutation.busy) return
+    val owner =
+        CurrentProfile(
+            dataSource.state.value,
+            netmap.value?.SelfNode?.profileIdentity(),
+            AccountMutations.state.value,
+            dataSource.prefs.value?.ControlURL,
+        )
+    if (owner.mutation.busy) return
     // Both replies must belong to this refresh. A blank current profile is a valid reply.
     var users: List<IpnLocal.LoginProfile>? = null
     var current: IpnLocal.LoginProfile? = null
     fun publish(error: Throwable?) {
       if (
           request != profileRequest ||
-              mutation !== AccountMutations.state.value ||
+              !owner.isCurrent() ||
               _profiles.value != AccountProfiles.Loading
       )
           return
@@ -149,7 +156,7 @@ class UserSwitcherViewModel(
         _profiles.value = AccountProfiles.Failed
       } else {
         val ready = AccountProfiles.Ready(users ?: return, current ?: return)
-        loadedFor = mutation
+        loadedFor = owner
         _profiles.value = ready
       }
     }
@@ -180,7 +187,9 @@ class UserSwitcherViewModel(
             if (profiles.value !is AccountProfiles.Ready) {
               Result.failure(IllegalStateException("Accounts unavailable"))
             } else {
-              val operation = AccountMutations.start(appScope(), loadedFor, action) ?: return@launch
+              val owner = loadedFor?.takeIf { it.isCurrent() } ?: return@launch
+              val operation =
+                  AccountMutations.start(appScope(), owner.mutation, action) ?: return@launch
               _switchingTo.value = profileId
               operation.awaitAccountResult()
             }

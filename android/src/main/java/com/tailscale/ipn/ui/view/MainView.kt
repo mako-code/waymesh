@@ -306,8 +306,11 @@ fun MainView(
                 self,
                 {
                   if (
-                      current.matches(viewModel.ipnState.value, viewModel.selfNode.value) &&
-                          !context.isAnotherVpnActive()
+                      current.matches(
+                          viewModel.ipnState.value,
+                          viewModel.selfNode.value,
+                          viewModel.prefs.value?.ControlURL,
+                      ) && !context.isAnotherVpnActive()
                   )
                       viewModel.showVPNPermissionLauncherIfUnauthorized()
                 },

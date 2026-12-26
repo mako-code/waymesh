@@ -22,6 +22,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 interface UserSwitcherDataSource {
   val state: StateFlow<Ipn.State>
+  val prefs: StateFlow<Ipn.Prefs?>
   val netmap: StateFlow<Netmap.NetworkMap?>
 
   fun loadProfiles(
@@ -51,6 +52,7 @@ class UserSwitcherDataSourceImpl : UserSwitcherDataSource {
   private val tag = "AndroidUserSwitcherDataSource"
 
   override val state = Notifier.state
+  override val prefs = Notifier.prefs
   override val netmap = Notifier.netmap
 
   override fun loadProfiles(

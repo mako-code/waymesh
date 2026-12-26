@@ -73,7 +73,7 @@ open class IpnViewModel(
   // returning to a tool never exposes another account's saved settings.
   internal val currentProfile: StateFlow<CurrentProfile?> by lazy {
     val client = Client(viewModelScope)
-    currentProfileUpdates(Notifier.state, selfNode) {
+    currentProfileUpdates(Notifier.state, selfNode, prefs) {
           awaitSingleCallback(client::currentProfile).onFailure {
             TSLog.e(TAG, "Error loading current profile: ${it.message}")
           }
@@ -95,7 +95,7 @@ open class IpnViewModel(
   internal fun isCurrent(profile: CurrentProfile): Boolean {
     val state = Notifier.state.value
     val self = if (state > Ipn.State.NeedsLogin) netmap.value?.SelfNode else null
-    return currentProfile.value == profile && profile.matches(state, self)
+    return currentProfile.value == profile && profile.matches(state, self, prefs.value?.ControlURL)
   }
 
   enum class NodeState {
@@ -193,18 +193,37 @@ internal fun Tailcfg.Node.profileIdentity() = Triple(ID, StableID, User)
 internal data class CurrentProfile(
     val state: Ipn.State,
     private val identity: Triple<Long, String, Long>?,
-    private val mutation: AccountMutations.State,
+    val mutation: AccountMutations.State,
+    private val controlURL: String?,
     val profile: IpnLocal.LoginProfile? = null,
 ) {
   val user = profile?.takeUnless { it.isEmpty() }
   val needsLogin = state == Ipn.State.NeedsLogin || profile?.isEmpty() == true
 
-  fun matches(state: Ipn.State, self: Tailcfg.Node?): Boolean =
+  fun matches(state: Ipn.State, self: Tailcfg.Node?, server: String?): Boolean =
       this.state == state &&
+          controlURL == server &&
           identity == self?.profileIdentity() &&
           mutation === AccountMutations.state.value &&
           !mutation.busy
 }
+
+// A managed server can change while the tunnel, node and account ID stay the same.
+internal fun profileChanges(
+    state: Flow<Ipn.State>,
+    selfNode: Flow<Tailcfg.Node?>,
+    prefs: Flow<Ipn.Prefs?>,
+    mutations: Flow<AccountMutations.State>,
+): Flow<CurrentProfile> =
+    combine(
+            state,
+            selfNode.map { it?.profileIdentity() }.distinctUntilChanged(),
+            mutations,
+            prefs.map { it?.ControlURL }.distinctUntilChanged(),
+        ) { state, identity, mutation, server ->
+          CurrentProfile(state, identity, mutation, server)
+        }
+        .distinctUntilChanged()
 
 // An account change suspends actions until it finishes. While the read is pending or retrying,
 // an explicit Connect is still possible. A successful blank profile stops the retries.
@@ -212,26 +231,20 @@ internal data class CurrentProfile(
 internal fun currentProfileUpdates(
     state: Flow<Ipn.State>,
     selfNode: Flow<Tailcfg.Node?>,
+    prefs: Flow<Ipn.Prefs?>,
     read: suspend () -> Result<IpnLocal.LoginProfile>,
 ): Flow<CurrentProfile?> =
-    combine(
-            state,
-            selfNode.map { it?.profileIdentity() }.distinctUntilChanged(),
-            AccountMutations.state,
-            ::Triple,
-        )
-        .distinctUntilChanged()
-        .transformLatest { (state, identity, mutation) ->
-          if (mutation.busy) {
+    profileChanges(state, selfNode, prefs, AccountMutations.state)
+        .transformLatest { checking ->
+          if (checking.mutation.busy) {
             emit(null)
             return@transformLatest
           }
-          val checking = CurrentProfile(state, identity, mutation)
           emit(checking)
           var backoff = 1_000L
           while (true) {
             val profile = read().getOrNull()
-            if (mutation !== AccountMutations.state.value) return@transformLatest
+            if (checking.mutation !== AccountMutations.state.value) return@transformLatest
             if (profile != null) {
               emit(checking.copy(profile = profile))
               return@transformLatest

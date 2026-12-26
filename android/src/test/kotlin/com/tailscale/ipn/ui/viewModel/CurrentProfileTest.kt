@@ -28,13 +28,39 @@ class CurrentProfileTest {
   private val blank = first.copy(ID = "", ControlURL = "https://control.example")
   private val state = MutableStateFlow(Ipn.State.Running)
   private val self = MutableStateFlow<Tailcfg.Node?>(Tailcfg.Node(StableID = "self"))
+  private val prefs = MutableStateFlow<Ipn.Prefs?>(null)
   private val requests = mutableListOf<(Result<LoginProfile>) -> Unit>()
 
   private fun TestScope.observe() =
-      currentProfileUpdates(state, self) { awaitSingleCallback { requests.add(it) } }
+      currentProfileUpdates(state, self, prefs) { awaitSingleCallback { requests.add(it) } }
           .stateIn(backgroundScope, SharingStarted.Eagerly, null)
 
   private fun CurrentProfile.setup() = setupStep(true, true, state, false, needsLogin)
+
+  @Test
+  fun aServerChangeInvalidatesTheRenderedProfileBeforeTheNextRead() = runTest {
+    val old = Ipn.Prefs(ControlURL = "https://one.example")
+    prefs.value = old
+    val current = observe()
+    runCurrent()
+    requests.single()(Result.success(first.copy(ControlURL = old.ControlURL)))
+    runCurrent()
+    val rendered = requireNotNull(current.value)
+    prefs.value = old.copy(ShieldsUp = true)
+    runCurrent()
+    assertEquals(1, requests.size)
+    assertTrue(rendered.matches(state.value, self.value, prefs.value?.ControlURL))
+
+    prefs.value = old.copy(ControlURL = "https://two.example")
+    assertFalse(rendered.matches(state.value, self.value, prefs.value?.ControlURL))
+    runCurrent()
+    assertNull(current.value?.user)
+    assertEquals(2, requests.size)
+    val updated = first.copy(ControlURL = prefs.value?.ControlURL)
+    requests.last()(Result.success(updated))
+    runCurrent()
+    assertEquals(updated, current.value?.user)
+  }
 
   @Test
   fun stoppedOffersConnectDuringAReadAndAfterFailureUntilABlankIsConfirmed() = runTest {
@@ -43,7 +69,7 @@ class CurrentProfileTest {
     val current = observe()
     runCurrent()
     val checking = requireNotNull(current.value)
-    assertTrue(checking.matches(state.value, self.value))
+    assertTrue(checking.matches(state.value, self.value, prefs.value?.ControlURL))
     assertNull(checking.user)
     assertFalse(checking.needsLogin)
     assertEquals(SetupStep.Paused, checking.setup())
@@ -89,15 +115,17 @@ class CurrentProfileTest {
     runCurrent()
     val rendered = requireNotNull(current.value)
     assertTrue(rendered.needsLogin)
-    assertTrue(rendered.matches(state.value, self.value))
-    assertFalse(rendered.matches(Ipn.State.Running, self.value))
-    assertFalse(rendered.matches(state.value, Tailcfg.Node(StableID = "new")))
+    assertTrue(rendered.matches(state.value, self.value, prefs.value?.ControlURL))
+    assertFalse(rendered.matches(Ipn.State.Running, self.value, prefs.value?.ControlURL))
+    assertFalse(
+        rendered.matches(state.value, Tailcfg.Node(StableID = "new"), prefs.value?.ControlURL),
+    )
 
     val reply = CompletableDeferred<Result<String>>()
     AccountMutations.start(backgroundScope) { reply.await() }
     // The collector has not yet handled the invalidation.
     assertSame(rendered, current.value)
-    assertFalse(rendered.matches(state.value, self.value))
+    assertFalse(rendered.matches(state.value, self.value, prefs.value?.ControlURL))
     state.value = Ipn.State.NeedsLogin
     runCurrent()
     assertNull(current.value)
@@ -107,7 +135,7 @@ class CurrentProfileTest {
     assertEquals(1, requests.size)
     reply.complete(Result.success("switched"))
     runCurrent()
-    assertFalse(rendered.matches(state.value, self.value))
+    assertFalse(rendered.matches(state.value, self.value, prefs.value?.ControlURL))
     assertEquals(SetupStep.Paused, current.value?.setup())
     requests.last()(Result.success(second))
     runCurrent()

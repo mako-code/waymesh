@@ -46,6 +46,7 @@ class AccountActionTest {
 
   private class Source : UserSwitcherDataSource by mock<UserSwitcherDataSource>() {
     override val state = MutableStateFlow(Ipn.State.Running)
+    override val prefs = MutableStateFlow<Ipn.Prefs?>(null)
     override val netmap = MutableStateFlow<Netmap.NetworkMap?>(null)
     val listReads = mutableListOf<(Result<List<LoginProfile>>) -> Unit>()
     val profileReads = mutableListOf<(Result<LoginProfile>) -> Unit>()
@@ -212,6 +213,52 @@ class AccountActionTest {
       assertEquals(1, source.logouts)
     } finally {
       retained.viewModelScope.cancel()
+    }
+  }
+
+  @Test
+  fun changingServersInvalidatesQueuedActionsAndLateReads() = runTest {
+    val source = Source()
+    val old = Ipn.Prefs(ControlURL = "https://one.example")
+    source.prefs.value = old
+    val vm = UserSwitcherViewModel(source, mock()) { backgroundScope }
+    try {
+      runCurrent()
+      source.resolve(first)
+      source.prefs.value = old.copy(CorpDNS = true)
+      runCurrent()
+      assertEquals(1, source.profileReads.size)
+
+      vm.logout { fail("stale logout completed") }
+      source.prefs.value = old.copy(ControlURL = "https://two.example")
+      runCurrent()
+      assertEquals(0, source.logouts)
+      assertEquals(AccountProfiles.Loading, vm.profiles.value)
+      val delayed = source.profileReads.last()
+      source.listReads.last()(Result.success(listOf(first)))
+      val server = "https://three.example"
+      source.prefs.value = old.copy(ControlURL = server)
+      runCurrent()
+      assertEquals(3, source.profileReads.size)
+      val updated = first.copy(ControlURL = server)
+      source.profileReads.last()(Result.success(updated))
+      source.listReads.last()(Result.success(listOf(updated)))
+      delayed(Result.success(first))
+      assertEquals(AccountProfiles.Ready(listOf(updated), updated), vm.profiles.value)
+
+      vm.switchProfile(second) { assertEquals("done", it.getOrThrow()) }
+      runCurrent()
+      source.prefs.value = old
+      runCurrent()
+      assertEquals(AccountProfiles.Loading, vm.profiles.value)
+      assertEquals(3, source.profileReads.size)
+      source.switches.single()(Result.success("done"))
+      runCurrent()
+      assertEquals(4, source.profileReads.size)
+      source.resolve(second)
+      assertEquals(second, (vm.profiles.value as AccountProfiles.Ready).current)
+    } finally {
+      vm.viewModelScope.cancel()
     }
   }
 
