@@ -140,9 +140,35 @@ class PendingFileQueueTest {
   }
 
   @Test
+  fun delayedCompletionsConsumeOneInlineReceiptPerTransferAtTheSameUri() {
+    val receipts = InlineReceipts()
+    val first = file.copy(Name = "0".repeat(32) + ".url", FinalPath = "content://files/link")
+    val second = first.copy(Started = "2026-03-01T10:01:00Z")
+    val ordinary = first.copy(Started = "2026-03-01T10:02:00Z")
+    receipts.register(link(first.FinalPath))
+    receipts.register(link(second.FinalPath))
+
+    // Neither repeated rows nor an overlapping snapshot should spend the second receipt.
+    assertTrue(receipts.filesOnly(listOf(first, first)).isEmpty())
+    assertTrue(receipts.filesOnly(listOf(first, second)).isEmpty())
+    assertEquals(listOf(ordinary), receipts.filesOnly(listOf(second, ordinary)))
+  }
+
+  @Test
+  fun repeatedUrisCountTowardsThePendingReceiptLimit() {
+    val receipts = InlineReceipts()
+    val oldest = file.copy(Name = "0".repeat(32) + ".url", FinalPath = "content://files/old")
+    val repeated = oldest.copy(PartialPath = "link.partial", FinalPath = "content://files/link")
+    receipts.register(link(oldest.FinalPath))
+    repeat(128) { receipts.register(link(repeated.FinalPath)) }
+    assertEquals(listOf(oldest), receipts.filesOnly(listOf(oldest, repeated)))
+  }
+
+  @Test
   fun aMissingBusCompletionCannotHideAnOrdinaryFileReusingItsUri() {
     val receipts = InlineReceipts()
     val uri = file.FinalPath!!
+    receipts.register(link(uri))
     receipts.register(link(uri))
     receipts.receivedFile(uri)
     queue.observe(receipts.filesOnly(listOf(file)))

@@ -458,11 +458,31 @@ class ClientTest {
     }
   }
 
+  private enum class CancelAt {
+    OPEN,
+    BACKEND,
+    SENDER_CHECK,
+  }
+
   @Test
-  fun cancellingDuringOpenClosesTheStreamWithoutDispatch() = runBlocking {
+  fun cancellingDuringOpenClosesTheStreamWithoutDispatch() = assertCancelledUpload(CancelAt.OPEN)
+
+  @Test
+  fun cancellingDuringBackendResolutionClosesTheStreamWithoutDispatch() =
+      assertCancelledUpload(CancelAt.BACKEND)
+
+  @Test
+  fun cancellingDuringTheSenderCheckClosesTheStreamWithoutDispatch() =
+      assertCancelledUpload(CancelAt.SENDER_CHECK)
+
+  private fun assertCancelledUpload(cancelAt: CancelAt) = runBlocking {
     val upload = Job()
     val app = mock<libtailscale.Application>()
-    val client = Client(CoroutineScope(upload)) { app }
+    val client =
+        Client(CoroutineScope(upload)) {
+          if (cancelAt == CancelAt.BACKEND) upload.cancel()
+          app
+        }
     val resolver = mock<ContentResolver>()
     val context = mock<Context> { on { contentResolver } doReturn resolver }
     val file = Ipn.OutgoingFile(Name = "a.txt", DeclaredSize = 1).apply { uri = mock() }
@@ -470,16 +490,23 @@ class ClientTest {
     val closed = CompletableDeferred<Unit>()
     whenever(stream.close()).thenAnswer { closed.complete(Unit) }
     whenever(resolver.openInputStream(file.uri)).thenAnswer {
-      upload.cancel()
+      if (cancelAt == CancelAt.OPEN) upload.cancel()
       stream
+    }
+    fun isCurrentSender(): Boolean {
+      if (cancelAt == CancelAt.SENDER_CHECK) upload.cancel()
+      return true
     }
     Mockito.mockStatic(Uri::class.java).use { uris ->
       uris.`when`<String> { Uri.encode(file.Name) }.thenReturn(file.Name)
-      client.putTaildropFiles(context, "peer", listOf(file), { true }) {
+      client.putTaildropFiles(context, "peer", listOf(file), ::isCurrentSender) {
         error("Unexpected callback after cancellation")
       }
     }
-    withTimeout(5_000) { closed.await() }
+    withTimeout(5_000) {
+      closed.await()
+      upload.join()
+    }
     verify(stream).close()
     verifyNoInteractions(app)
   }

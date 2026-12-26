@@ -11,11 +11,14 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.provider.DocumentsContract
+import android.system.Os
+import android.system.StructStat
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
-import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileDescriptor
 import java.io.IOException
 import java.io.RandomAccessFile
 import kotlinx.coroutines.CoroutineScope
@@ -44,10 +47,12 @@ import org.mockito.MockedStatic
 import org.mockito.Mockito.mockConstruction
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
@@ -74,34 +79,41 @@ class ShareFileHelperTest {
   private val other = directory(otherPartial)
   private val log = mock<TSLog.LibtailscaleWrapper>()
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  private val storage = mutableMapOf<Uri, File>()
+  private val descriptors = mutableMapOf<FileDescriptor, File>()
+  private val inodes = mutableMapOf<File, Long>()
+  private val devices = mutableMapOf<FileDescriptor, Long>()
+  private var metadataChange = 0L
+  private val openFiles = mutableListOf<RandomAccessFile>()
+  private lateinit var writerDescriptor: ParcelFileDescriptor
+  private var providerBytes: ByteArray? = null
+  private var afterWriteClose: (() -> Unit)? = null
+  private var now = 0L
+  private val hour = 3_600_000L
 
   @Test(timeout = 10_000)
   fun transferWaitingForDirectoryUsesPickedDirectory() =
       withHelper(internalDir) {
-        whenever(dir.findFile("a.partial")).thenReturn(null)
-        whenever(dir.createFile("application/octet-stream", "a.partial")).thenReturn(partial)
-        withDescriptor {
-          // Static mocks are thread-local. Only the picker runs on another thread.
-          var rootAtWake: Any? = null
-          val picker = scope.async {
-            try {
-              withTimeout(5_000) { ShareFileHelper.taildropPrompt.first() }
-              // Completion handlers run inside complete(), so this sees the root at wake-up.
-              (getStatic("directoryReady") as Job).invokeOnCompletion {
-                rootAtWake = getStatic("savedUri")
-              }
-              ShareFileHelper.setUri(pickedDir)
-            } catch (failure: Throwable) {
-              ShareFileHelper.cancelDirectoryPicker()
-              throw failure
+        // Static mocks are thread-local. Only the picker runs on another thread.
+        var rootAtWake: Any? = null
+        val picker = scope.async {
+          try {
+            withTimeout(5_000) { ShareFileHelper.taildropPrompt.first() }
+            // Completion handlers run inside complete(), so this sees the root at wake-up.
+            (getStatic("directoryReady") as Job).invokeOnCompletion {
+              rootAtWake = getStatic("savedUri")
             }
+            ShareFileHelper.setUri(pickedDir)
+          } catch (failure: Throwable) {
+            ShareFileHelper.cancelDirectoryPicker()
+            throw failure
           }
-
-          val result = runCatching { ShareFileHelper.openFileWriter("a.partial", 0).close() }
-          runBlocking { picker.await() }
-          result.getOrThrow()
-          assertEquals(pickedDir, rootAtWake)
         }
+
+        val result = runCatching { ShareFileHelper.openFileWriter("a.partial", 0).close() }
+        runBlocking { picker.await() }
+        result.getOrThrow()
+        assertEquals(pickedDir, rootAtWake)
       }
 
   @Test
@@ -126,14 +138,14 @@ class ShareFileHelperTest {
   fun resumePastEndOfDescriptorFailsWithoutChangingThePartial() = withHelper {
     // Metadata can be stale by the time the transfer opens the descriptor.
     whenever(partial.length()).thenReturn(100L)
-    withDescriptor("abc") { file ->
-      assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 4) }
-      assertEquals("abc", file.readText())
+    receive("abc")
+    val file = stored()
+    assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 4) }
+    assertEquals("abc", file.readText())
 
-      // The failed open must not leave a pending URI that blocks a legitimate retry.
-      withWriter(3) { writer -> assertEquals(1L, writer.write("d".toByteArray())) }
-      assertEquals("abcd", file.readText())
-    }
+    // The failed open must not leave a pending URI that blocks a legitimate retry.
+    withWriter(3) { writer -> assertEquals(1L, writer.write("d".toByteArray())) }
+    assertEquals("abcd", file.readText())
   }
 
   @Test
@@ -143,55 +155,351 @@ class ShareFileHelperTest {
   }
 
   @Test
+  fun existingUserPartialCannotBeResumedOrOverwritten() = withHelper { contract ->
+    val fresh = fakeUri("$pickedDir/document/fresh.partial")
+    val created = regularFile(fresh)
+    whenever(dir.findFile("a.partial")).thenReturn(partial)
+    whenever(dir.createFile(any(), any())).thenReturn(created)
+    val original = stored().apply { writeText("user") }
+    assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 2) }
+    receive("ab")
+    assertEquals("ab", readPartial())
+    receive("cd", 2)
+    assertEquals("user", original.readText())
+    assertEquals("abcd", stored(fresh).readText())
+    verify(resolver, never()).openFileDescriptor(src, "rw")
+    // The provider exposes both the user's original and our temporary file.
+    // Only ours maps back to the logical name used by Go for resume/removal.
+    val cursor = listing()
+    whenever(cursor.moveToNext()).thenReturn(true, true, false)
+    whenever(cursor.getString(0)).thenReturn("a.partial", "fresh.partial")
+    whenever(cursor.getString(2)).thenReturn("a.partial", "fresh-id")
+    contract
+        .`when`<Uri> { DocumentsContract.buildDocumentUriUsingTree(tree, "fresh-id") }
+        .thenReturn(fresh)
+    assertEquals(listOf("a.partial"), ShareFileHelper.listPartialFiles("a.partial").toList())
+    assertEquals(fresh.toString(), ShareFileHelper.getFileURI("a.partial"))
+  }
+
+  @Test
+  fun providerCannotReturnAnExistingEmptyDocumentForANewPartial() = withHelper {
+    whenever(dir.findFile("a.partial")).thenReturn(partial)
+    whenever(dir.createFile(any(), any())).thenReturn(partial)
+    assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 0) }
+    verify(resolver, never()).openFileDescriptor(any(), any())
+    verify(partial, never()).delete()
+  }
+
+  @Test
+  fun startupListingDoesNotGrantOwnershipOfAnUnrelatedPartial() = withHelper {
+    listOnePartial(children)
+    listOnePartial(children, "a.partial")
+    whenever(partial.delete()).thenReturn(true)
+    ShareFileHelper.deleteFile(src.toString())
+    verify(partial, never()).delete()
+    verify(resolver, never()).openFileDescriptor(src, "rw")
+  }
+
+  @Test
   fun hashOfOnePartialCannotResumeAnotherOfTheSameLength() = withHelper {
-    whenever(resolver.openInputStream(src)).thenReturn("abc".byteInputStream())
-    whenever(resolver.openInputStream(replacement)).thenReturn("xyz".byteInputStream())
+    receive("abc")
     assertEquals("abc", readPartial())
+    verify(resolver, never()).openInputStream(src)
     ShareFileHelper.setUri(otherDir)
 
-    withDescriptor("xyz", replacement) { file ->
-      assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 3) }
-      verify(resolver, never()).openFileDescriptor(replacement, "rw")
-      assertEquals("xyz", file.readText())
+    assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 3) }
+    verify(resolver, never()).openFileDescriptor(replacement, "rw")
+    assertThrows(IOException::class.java) { readPartial() }
 
-      // Recomputing the checksums in the new folder enables a valid retry.
-      assertEquals("xyz", readPartial())
-      withWriter(3) { writer -> assertEquals(1L, writer.write("d".toByteArray())) }
-      assertEquals("xyzd", file.readText())
-    }
+    // Receiving and checksumming a new partial in this folder enables a valid retry.
+    receive("xyz")
+    assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 3) }
+    assertEquals("xyz", readPartial())
+    withWriter(3) { writer -> assertEquals(1L, writer.write("d".toByteArray())) }
+    assertEquals("xyzd", stored(replacement).readText())
   }
 
   @Test
   fun statCannotBeUsedToResumeAReplacementInTheSameFolder() = withHelper {
+    receive("abc")
     mockStatic(org.json.JSONObject::class.java).use { ShareFileHelper.getFileInfo("a.partial") }
-    val replacement = fakeUri("$pickedDir/document/new-partial")
-    val newFile = regularFile(replacement)
-    whenever(dir.findFile("a.partial")).thenReturn(newFile)
-    withDescriptor("xyz", replacement) {
-      assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 3) }
-      verify(resolver, never()).openFileDescriptor(replacement, "rw")
-    }
+    // SAF providers with path-based IDs can reuse the exact same URI.
+    storage[src] = files.newFile().apply { writeText("xyz") }
+    assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 3) }
+    assertThrows(IOException::class.java) { readPartial() }
+    assertTrue(openFiles.all { !it.fd.valid() })
+    assertEquals("xyz", stored().readText())
   }
 
   @Test
   fun writerSurvivesDuplicateAndCleanupAfterUriHandoff() = withHelper {
-    withDescriptor { file ->
-      withWriter(0) { writer ->
-        val uri = ShareFileHelper.getFileURI("a.partial")
-        assertEquals(3L, writer.write("abc".toByteArray()))
-        assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 0) }
-        assertThrows(IOException::class.java) { ShareFileHelper.deleteFile(uri) }
-        verify(partial, never()).delete()
-        assertEquals("abc", file.readText())
-        assertEquals(1L, writer.write("d".toByteArray()))
-      }
-      assertEquals("abcd", file.readText())
+    val file = stored()
+    withWriter(0) { writer ->
+      val uri = ShareFileHelper.getFileURI("a.partial")
+      assertEquals(3L, writer.write("abc".toByteArray()))
+      assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 0) }
+      assertThrows(IOException::class.java) { ShareFileHelper.deleteFile(uri) }
+      verify(partial, never()).delete()
+      assertEquals("abc", file.readText())
+      assertEquals(1L, writer.write("d".toByteArray()))
     }
+    assertEquals("abcd", file.readText())
   }
 
   @Test
   fun duplicateOpeningAfterCloseCannotShortenTheWinnersFile() =
       finishAfterSecondOpen("abcd", 0, firstWins = true, expected = "abcd")
+
+  @Test
+  fun duplicateStillOpenAtRenameCannotBlockTheWinner() = withHelper { contract ->
+    val winner = receive("abcd")
+    contract
+        .`when`<Uri> { DocumentsContract.renameDocument(resolver, src, "a.pdf") }
+        .thenReturn(src)
+    // Go opens a duplicate and fetches its handle before checking incomingFiles.
+    // The winner can reach Rename before the rejected duplicate's deferred Close.
+    withWriter(2) { duplicate ->
+      ShareFileHelper.getFileURI("a.partial")
+      assertTrue(openFiles.all { !it.fd.valid() })
+      withNotificationFailure {
+        assertEquals(src.toString(), ShareFileHelper.renameFile(winner, "a.pdf"))
+      }
+      assertEquals(-1L, duplicate.write("!".toByteArray()))
+    }
+    assertEquals("abcd", stored().readText())
+    assertTrue(openFiles.all { !it.fd.valid() })
+  }
+
+  @Test
+  fun winnerCanRenameDuringTheDuplicatesFirstProviderQuery() = withHelper { contract ->
+    val winner = receive("abcd")
+    contract
+        .`when`<Uri> { DocumentsContract.renameDocument(resolver, src, "a.pdf") }
+        .thenReturn(src)
+    var opening = true
+    doAnswer {
+          if (opening) {
+            opening = false
+            withNotificationFailure { ShareFileHelper.renameFile(winner, "a.pdf") }
+          }
+          openDescriptor(src, "rw")
+        }
+        .whenever(resolver)
+        .openFileDescriptor(src, "rw")
+
+    assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 2) }
+    contract.verify { DocumentsContract.renameDocument(resolver, src, "a.pdf") }
+    assertEquals("abcd", stored().readText())
+  }
+
+  @Test
+  fun resumedWriterSupersedesAnInterruptedBodyEvenBeforeClose() = withHelper { contract ->
+    val interrupted = receive("ab")
+    val retry =
+        withWriter(2) { writer ->
+          val handle = ShareFileHelper.getFileURI("a.partial")
+          assertEquals(2L, writer.write("cd".toByteArray()))
+          assertThrows(IOException::class.java) { ShareFileHelper.renameFile(interrupted, "a.pdf") }
+          handle
+        }
+    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(interrupted, "a.pdf") }
+    val dest = copyTarget(-1, "abcd")
+    contract.`when`<Boolean> { DocumentsContract.deleteDocument(resolver, src) }.thenReturn(true)
+    withNotificationFailure {
+      assertEquals(dest.uri.toString(), ShareFileHelper.renameFile(retry, "a.pdf"))
+    }
+    assertEquals("abcd", stored().readText())
+  }
+
+  @Test
+  fun changedDescriptorBetweenResumeAndFirstWriteCannotBeTruncated() = withHelper { contract ->
+    receive("data")
+    val handle =
+        withWriter(2) { writer ->
+          val handle = ShareFileHelper.getFileURI("a.partial")
+          storage[src] = files.newFile().apply { writeText("user") }
+          assertEquals(-1L, writer.write("!".toByteArray()))
+          handle
+        }
+    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(handle, "a.pdf") }
+    contract.verify({ DocumentsContract.renameDocument(any(), any(), any()) }, never())
+    assertEquals("user", stored().readText())
+  }
+
+  @Test
+  fun aShortWriteAtCloseCannotBePublishedOrUsedAsProofForCleanup() = withHelper { contract ->
+    val writer = ShareFileHelper.openFileWriter("a.partial", 0)
+    val handle = ShareFileHelper.getFileURI("a.partial")
+    assertEquals(4L, writer.write("data".toByteArray()))
+    RandomAccessFile(stored(), "rw").use { it.setLength(2) }
+    assertThrows(IOException::class.java) { writer.close() }
+    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(handle, "a.pdf") }
+    now += hour
+    ShareFileHelper.deleteFile(src.toString())
+    verify(partial, never()).delete()
+    contract.verify({ DocumentsContract.renameDocument(any(), any(), any()) }, never())
+  }
+
+  @Test
+  fun changingMetadataAtCloseDoesNotInvalidateAnUnchangedFile() = withHelper { contract ->
+    afterWriteClose = { metadataChange++ }
+    val handle = receive("data")
+    contract
+        .`when`<Uri> { DocumentsContract.renameDocument(resolver, src, "a.pdf") }
+        .thenReturn(src)
+    withNotificationFailure { ShareFileHelper.renameFile(handle, "a.pdf") }
+    assertEquals("data", stored().readText())
+  }
+
+  @Test
+  fun replacementAtWriterCloseIsNotAdoptedEvenWithIdenticalLength() = withHelper { contract ->
+    afterWriteClose = { storage[src] = files.newFile().apply { writeText("user") } }
+    assertThrows(IOException::class.java) {
+      val handle = receive("data")
+      ShareFileHelper.renameFile(handle, "a.pdf")
+    }
+    contract.verify({ DocumentsContract.renameDocument(any(), any(), any()) }, never())
+    now += hour
+    ShareFileHelper.deleteFile(src.toString())
+    verify(partial, never()).delete()
+    assertEquals("user", stored().readText())
+  }
+
+  @Test
+  fun laterEditsOfTheSameFileAreProtectedEvenWhenTheSizeIsUnchanged() = withHelper {
+    receive("data")
+    val file = stored()
+    val altered = file.lastModified() + 10_000
+    file.writeText("user")
+    assertTrue(file.setLastModified(altered))
+    assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 2) }
+    now += hour
+    ShareFileHelper.deleteFile(src.toString())
+    verify(partial, never()).delete()
+    assertEquals("user", file.readText())
+  }
+
+  @Test
+  fun rawDocumentUriIsNeverACompletedWriterHandle() = withHelper { contract ->
+    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(src.toString(), "a.pdf") }
+    receive("data")
+    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(src.toString(), "a.pdf") }
+    contract.verify({ DocumentsContract.renameDocument(any(), any(), any()) }, never())
+    assertEquals("data", stored().readText())
+  }
+
+  @Test
+  fun aSecondLogicalNameCannotClaimAnAlreadyOpenDocument() = withHelper {
+    whenever(dir.createFile("application/octet-stream", "b.partial")).thenReturn(partial)
+    withWriter(0) { writer ->
+      assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("b.partial", 0) }
+      verify(resolver, times(1)).openFileDescriptor(src, "rw")
+      assertEquals(4L, writer.write("data".toByteArray()))
+    }
+    assertEquals("data", stored().readText())
+  }
+
+  @Test
+  fun oldTimerDoesNotDeleteAnEmptyResumeBetweenCloseAndRename() = withHelper { contract ->
+    receive("abcd")
+    now += hour
+    val handle = receive("", 2)
+    assertThrows(IOException::class.java) {
+      ShareFileHelper.deleteFile(ShareFileHelper.getFileURI("a.partial"))
+    }
+    val dest = copyTarget(-1, "ab")
+    contract.`when`<Boolean> { DocumentsContract.deleteDocument(resolver, src) }.thenReturn(true)
+    withNotificationFailure {
+      assertEquals(dest.uri.toString(), ShareFileHelper.renameFile(handle, "a.pdf"))
+    }
+    verify(partial, never()).delete()
+    assertEquals("ab", stored().readText())
+  }
+
+  @Test
+  fun copyCannotDeleteARegularFileThatReplacedTheSource() = withHelper { contract ->
+    val handle = receive("data")
+    val dest = copyTarget(-1, "data")
+    afterWriteClose = { storage[src] = files.newFile().apply { writeText("user") } }
+    withNotificationFailure { ShareFileHelper.renameFile(handle, "a.pdf") }
+    contract.verify({ DocumentsContract.deleteDocument(resolver, src) }, never())
+    assertEquals("data", stored(dest.uri).readText())
+    assertEquals("user", stored().readText())
+  }
+
+  @Test
+  fun silentDestinationTruncationPreservesTheCompleteSource() = withHelper { contract ->
+    val handle = resumeTwoMoreBytes()
+    val dest = copyTarget(-1, "abcd")
+    afterWriteClose = { stored(dest.uri).writeText("ab") }
+    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(handle, "a.pdf") }
+    contract.verify({ DocumentsContract.deleteDocument(resolver, src) }, never())
+    assertEquals("abcd", stored().readText())
+    // The destination changed externally after close, so cleanup must leave it alone.
+    verify(dest, never()).delete()
+  }
+
+  @Test
+  fun aReplacementAtTheDestinationSurvivesFailedCopyCleanup() = withHelper { contract ->
+    val handle = receive("abcd")
+    val dest = copyTarget(-1, "ab")
+    afterWriteClose = { storage[dest.uri] = files.newFile().apply { writeText("user") } }
+    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(handle, "a.pdf") }
+    verify(dest, never()).delete()
+    contract.verify({ DocumentsContract.deleteDocument(resolver, src) }, never())
+    assertEquals("user", stored(dest.uri).readText())
+  }
+
+  @Test
+  fun replacementBetweenDestinationCheckAndOpenCannotBeOverwritten() = withHelper { contract ->
+    val handle = receive("data")
+    val dest = copyTarget(-1, "data")
+    val uri = dest.uri
+    val userFile = files.newFile().apply { writeText("user") }
+    doAnswer {
+          val checked = openDescriptor(uri, "rw")
+          storage[uri] = userFile
+          checked
+        }
+        .whenever(resolver)
+        .openFileDescriptor(uri, "rw")
+    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(handle, "a.pdf") }
+    assertEquals("user", userFile.readText())
+    verify(dest, never()).delete()
+    contract.verify({ DocumentsContract.deleteDocument(resolver, src) }, never())
+  }
+
+  @Test
+  fun aFailedRenameCannotCopyAReplacementAtTheOriginalUri() = withHelper { contract ->
+    val handle = receive("data")
+    val dest = copyTarget(-1, "user")
+    contract
+        .`when`<Uri> { DocumentsContract.renameDocument(resolver, src, "a.pdf") }
+        .thenAnswer {
+          storage[src] = files.newFile().apply { writeText("user") }
+          null
+        }
+    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(handle, "a.pdf") }
+    assertEquals("user", stored().readText())
+    assertEquals(0L, stored(dest.uri).length())
+    contract.verify({ DocumentsContract.deleteDocument(resolver, src) }, never())
+  }
+
+  @Test
+  fun abandonedAttemptsReleaseDescriptorsAndKeepBoundedState() = withHelper { contract ->
+    receive("data")
+    var last = ""
+    repeat(300) { last = receive("", 2) }
+    assertTrue(openFiles.all { !it.fd.valid() })
+    assertTrue((getStatic("active") as Map<*, *>).isEmpty())
+    assertTrue((getStatic("closedWriters") as Map<*, *>).size < 300)
+    contract
+        .`when`<Uri> { DocumentsContract.renameDocument(resolver, src, "a.pdf") }
+        .thenReturn(src)
+    withNotificationFailure { ShareFileHelper.renameFile(last, "a.pdf") }
+    assertTrue((getStatic("partials") as Map<*, *>).isEmpty())
+    assertTrue((getStatic("closedWriters") as Map<*, *>).isEmpty())
+  }
 
   @Test
   fun emptyRetryCanReplaceAFailedTransferAtTheSameOffset() =
@@ -215,45 +523,32 @@ class ShareFileHelperTest {
       firstWins: Boolean,
       expected: String,
   ) = withHelper { contract ->
-    val file = files.newFile().apply { writeText("original") }
-    val owners = mutableListOf<RandomAccessFile>()
-    whenever(resolver.openFileDescriptor(src, "rw")).thenAnswer {
-      val owner = RandomAccessFile(file, "rw")
-      owners.add(owner)
-      mock<ParcelFileDescriptor> { on { fileDescriptor } doReturn owner.fd }
+    receive("original")
+    // Go opens a duplicate before rejecting it. Only the successful request calls rename.
+    val first = receive(data)
+    val second = receive("", offset)
+    assertEquals(data.ifEmpty { "original" }, stored().readText())
+    contract
+        .`when`<Uri> { DocumentsContract.renameDocument(resolver, src, "a.pdf") }
+        .thenReturn(src)
+    withNotificationFailure {
+      val result = ShareFileHelper.renameFile(if (firstWins) first else second, "a.pdf")
+      assertEquals(src.toString(), result)
     }
-    fun attempt(at: Long, body: String) =
-        withWriter(at) { writer ->
-          val uri = ShareFileHelper.getFileURI("a.partial")
-          if (body.isNotEmpty())
-              assertEquals(body.length.toLong(), writer.write(body.toByteArray()))
-          uri
-        }
-    try {
-      // Go opens a duplicate before rejecting it. Only the successful request calls rename.
-      val first = attempt(0, data)
-      val second = attempt(offset, "")
-      assertEquals(data.ifEmpty { "original" }, file.readText())
-      contract
-          .`when`<Uri> { DocumentsContract.renameDocument(resolver, src, "a.pdf") }
-          .thenReturn(src)
-      withNotificationFailure {
-        val result = ShareFileHelper.renameFile(if (firstWins) first else second, "a.pdf")
-        assertEquals(src.toString(), result)
-      }
-      assertEquals(expected, file.readText())
-    } finally {
-      owners.forEach { it.close() }
-    }
+    assertEquals(expected, stored().readText())
   }
 
   @Test
   fun providerErrorsSentToGoDoNotIncludeTheDocumentPath() = withHelper {
+    receive("data")
+    ShareFileHelper.setUri(otherDir)
     val failure = SecurityException("Access denied for $src")
-    whenever(resolver.openFileDescriptor(src, "rw")).thenThrow(failure)
-    whenever(resolver.openInputStream(src)).thenThrow(failure)
+    doThrow(failure).whenever(resolver).openFileDescriptor(src, "rw")
+    doThrow(failure).whenever(resolver).openFileDescriptor(replacement, "rw")
+    whenever(other.createFile("application/octet-stream", "b.partial")).thenReturn(otherPartial)
     val write =
-        assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 0) }
+        assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("b.partial", 0) }
+    ShareFileHelper.setUri(pickedDir)
     val read = assertThrows(IOException::class.java) { ShareFileHelper.openFileReader("a.partial") }
     for (error in listOf(write, read)) {
       assertFalse(error.message.orEmpty().contains(pickedDir))
@@ -266,83 +561,100 @@ class ShareFileHelperTest {
 
   @Test
   fun changingFoldersBetweenBridgeCallsKeepsTheOpenedDocument() = withHelper {
-    withDescriptor {
-      withWriter(0) {
-        ShareFileHelper.setUri(otherDir)
-        assertEquals(src.toString(), ShareFileHelper.getFileURI("a.partial"))
-      }
+    withWriter(0) {
+      ShareFileHelper.setUri(otherDir)
+      assertTrue(ShareFileHelper.getFileURI("a.partial").startsWith("$src#"))
     }
-    // Only the writer's lookup was pinned. A fresh lookup uses the new folder.
-    assertEquals(replacement.toString(), ShareFileHelper.getFileURI("a.partial"))
+    // No writer owns the namesake in the new folder.
+    assertThrows(IOException::class.java) { ShareFileHelper.getFileURI("a.partial") }
   }
 
   @Test
   fun delayedCleanupNeverFollowsAFailedUploadIntoAnotherFolder() = withHelper {
-    withDescriptor {
-      // A failed receive closes the writer without renaming.
-      withWriter(0) { ShareFileHelper.getFileURI("a.partial") }
-    }
+    receive("failed")
+    now += hour - 1
     ShareFileHelper.setUri(otherDir)
     listOnePartial(otherChildren, "a.partial")
-    withDescriptor("new", replacement) { file ->
-      withWriter(3) { writer ->
-        // Maintenance can run between OpenFileWriter and GetFileURI.
-        val uri = ShareFileHelper.getFileURI("a.partial")
-        assertThrows(IOException::class.java) { ShareFileHelper.deleteFile(uri) }
-        ShareFileHelper.setUri(pickedDir)
-        assertEquals(replacement.toString(), ShareFileHelper.getFileURI("a.partial"))
-        assertEquals(1L, writer.write("!".toByteArray()))
-      }
-      assertEquals("new!", file.readText())
-    }
+    val handle =
+        withWriter(0) { writer ->
+          val uri = ShareFileHelper.getFileURI("a.partial")
+          assertThrows(IOException::class.java) { ShareFileHelper.deleteFile(uri) }
+          ShareFileHelper.setUri(pickedDir)
+          assertEquals(uri, ShareFileHelper.getFileURI("a.partial"))
+          assertEquals(4L, writer.write("new!".toByteArray()))
+          uri
+        }
+    assertEquals("new!", stored(replacement).readText())
     ShareFileHelper.setUri(otherDir)
-    ShareFileHelper.deleteFile(ShareFileHelper.getFileURI("a.partial"))
+    now++
+    // The old timer can run after a new upload of the same name has started.
+    assertThrows(IOException::class.java) {
+      ShareFileHelper.deleteFile(ShareFileHelper.getFileURI("a.partial"))
+    }
+    assertThrows(IOException::class.java) { ShareFileHelper.deleteFile(handle) }
     verify(otherPartial, never()).delete()
     verify(partial, never()).delete()
   }
 
   @Test
-  fun coldStartCleanupIsBoundToTheFirstListedPartial() = withHelper {
+  fun coldStartCleanupCannotClaimAPartialInEitherFolder() = withHelper {
     listOnePartial(children)
     ShareFileHelper.setUri(otherDir)
     listOnePartial(otherChildren)
-    ShareFileHelper.deleteFile(ShareFileHelper.getFileURI("a.partial"))
+    now += hour
+    ShareFileHelper.deleteFile(replacement.toString())
     verify(otherPartial, never()).delete()
   }
 
   @Test
   fun staleCleanupAfterSuccessfulRetryCannotClaimAReplacement() = withHelper { contract ->
-    listOnePartial(children)
-    withDescriptor {
-      val uri = withWriter(0) { ShareFileHelper.getFileURI("a.partial") }
-      contract
-          .`when`<Uri> { DocumentsContract.renameDocument(resolver, src, "a.pdf") }
-          .thenReturn(src)
-      withNotificationFailure { ShareFileHelper.renameFile(uri, "a.pdf") }
-    }
+    receive("failed")
+    listOnePartial(children, known = true)
+    val uri = receive("data")
+    contract
+        .`when`<Uri> { DocumentsContract.renameDocument(resolver, src, "a.pdf") }
+        .thenReturn(src)
+    withNotificationFailure { ShareFileHelper.renameFile(uri, "a.pdf") }
 
+    now += hour
     ShareFileHelper.setUri(otherDir)
+    // PartialFiles also calls ListFiles with an empty suffix before filtering by sender.
+    listOnePartial(otherChildren)
     listOnePartial(otherChildren, "a.partial")
-    ShareFileHelper.deleteFile(ShareFileHelper.getFileURI("a.partial"))
+    ShareFileHelper.deleteFile(replacement.toString())
     verify(otherPartial, never()).delete()
   }
 
   @Test
   fun cleanupRemovesAnIdleKnownPartial() = withHelper {
-    listOnePartial(children)
+    receive("failed")
+    listOnePartial(children, known = true)
+    now += hour
     whenever(partial.delete()).thenReturn(true)
     ShareFileHelper.deleteFile(ShareFileHelper.getFileURI("a.partial"))
     verify(partial).delete()
   }
 
   @Test
+  fun cleanupPreservesAReplacementEvenIfItsUriAndLengthAreIdentical() = withHelper {
+    receive("data")
+    val uri = ShareFileHelper.getFileURI("a.partial")
+    storage[src] = files.newFile().apply { writeText("user") }
+    now += hour
+    ShareFileHelper.deleteFile(uri)
+    verify(partial, never()).delete()
+    assertEquals("user", stored().readText())
+  }
+
+  @Test
   fun activeRenameBlocksDuplicateWriterAndDeletion() = withHelper { contract ->
-    whenever(partial.name).thenAnswer {
+    val handle = receive("data")
+    whenever(partial.isFile).thenAnswer {
       // Even the first provider query can block before the name is known.
       assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 0) }
       assertThrows(IOException::class.java) { ShareFileHelper.deleteFile(src.toString()) }
-      verify(resolver, never()).openFileDescriptor(any(), any())
-      "a.partial"
+      verify(resolver, times(1)).openFileDescriptor(src, "rw")
+      true
     }
     contract
         .`when`<Uri> { DocumentsContract.renameDocument(resolver, src, "a.pdf") }
@@ -352,32 +664,29 @@ class ShareFileHelperTest {
           ShareFileHelper.setUri(otherDir)
           assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 0) }
           verify(partial, never()).delete()
-          verify(resolver, never()).openFileDescriptor(any(), any())
+          assertTrue(openFiles.all { !it.fd.valid() })
           src
         }
     withNotificationFailure {
-      assertEquals(src.toString(), ShareFileHelper.renameFile(src.toString(), "a.pdf"))
+      assertEquals(src.toString(), ShareFileHelper.renameFile(handle, "a.pdf"))
     }
   }
 
   @Test
   fun failedCloseReleasesThePartialForImmediateRetry() = withHelper {
-    withDescriptor {
-      val pfd = checkNotNull(resolver.openFileDescriptor(src, "rw"))
-      doThrow(IOException("provider close failed")).whenever(pfd).close()
-      val writer = ShareFileHelper.openFileWriter("a.partial", 0)
-      assertEquals(src.toString(), ShareFileHelper.getFileURI("a.partial"))
-      assertEquals(3L, writer.write("abc".toByteArray()))
-      assertThrows(IOException::class.java) { writer.close() }
-    }
-    withDescriptor("abc") { file ->
-      withWriter(3) { retry -> assertEquals(1L, retry.write("d".toByteArray())) }
-      assertEquals("abcd", file.readText())
-    }
+    val writer = ShareFileHelper.openFileWriter("a.partial", 0)
+    val handle = ShareFileHelper.getFileURI("a.partial")
+    doThrow(IOException("provider close failed")).whenever(writerDescriptor).close()
+    assertEquals(3L, writer.write("abc".toByteArray()))
+    assertThrows(IOException::class.java) { writer.close() }
+    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(handle, "a.pdf") }
+    withWriter(3) { retry -> assertEquals(1L, retry.write("d".toByteArray())) }
+    assertEquals("abcd", stored().readText())
   }
 
   @Test
   fun emptyDestinationIsPreservedEvenWhenTheProviderRenamesInPlace() = withHelper { contract ->
+    val handle = receive("")
     val existingUri = fakeUri("$pickedDir/document/a.pdf")
     val existing = mock<DocumentFile> { on { uri } doReturn existingUri }
     val empty = mock<AssetFileDescriptor> { on { length } doReturn 0L }
@@ -392,22 +701,21 @@ class ShareFileHelperTest {
         }
 
     withNotificationFailure {
-      assertEquals(src.toString(), ShareFileHelper.renameFile(src.toString(), "a.pdf"))
+      assertEquals(src.toString(), ShareFileHelper.renameFile(handle, "a.pdf"))
     }
     assertTrue(finalName.startsWith("a-") && finalName.endsWith(".pdf"))
     verify(existing, never()).delete()
-    verify(dir, never()).createFile(any(), any())
+    verify(dir).createFile(any(), any())
     contract.verify({ DocumentsContract.deleteDocument(resolver, src) }, never())
   }
 
   @Test
   fun copyFallbackAfterFolderChangeStaysInTheOriginalTreeAndReportsFailedCleanup() =
       withHelper { contract ->
+        val handle = receive("data")
         val destUri = fakeUri("$pickedDir/document/a.pdf")
         val dest = regularFile(destUri)
-        val saved = ByteArrayOutputStream()
-        whenever(resolver.openInputStream(src)).thenReturn("data".byteInputStream())
-        whenever(resolver.openOutputStream(destUri, "w")).thenReturn(saved)
+        val saved = stored(destUri)
         whenever(dir.createFile("application/octet-stream", "a.pdf")).thenReturn(dest)
         contract
             .`when`<Uri> { DocumentsContract.renameDocument(any(), any(), any()) }
@@ -422,9 +730,9 @@ class ShareFileHelperTest {
 
         ShareFileHelper.setUri(otherDir)
         withNotificationFailure {
-          assertEquals(destUri.toString(), ShareFileHelper.renameFile(src.toString(), "a.pdf"))
+          assertEquals(destUri.toString(), ShareFileHelper.renameFile(handle, "a.pdf"))
         }
-        assertEquals("data", saved.toString())
+        assertEquals("data", saved.readText())
         verify(dir).findFile("a.pdf")
         verifyNoInteractions(other)
         contract.verify { DocumentsContract.deleteDocument(resolver, src) }
@@ -434,19 +742,60 @@ class ShareFileHelperTest {
 
   @Test
   fun shortFallbackCopyOnlyDeletesTheIncompleteDestination() = withHelper { contract ->
+    val handle = receive("data")
     val dest = copyTarget(4, "ab")
     whenever(dest.delete()).thenReturn(true)
-    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(src.toString(), "a.pdf") }
+    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(handle, "a.pdf") }
     verify(dest).delete()
     contract.verify({ DocumentsContract.deleteDocument(resolver, src) }, never())
     verifyNoInteractions(log)
   }
 
   @Test
-  fun shortCopyUsesDocumentSizeWhenTheDescriptorHasNoLength() = withHelper { contract ->
+  fun resumedCopyUsesTheCompletedLengthWhenTheProviderStillReportsTheOffset() =
+      withHelper { contract ->
+        val handle = resumeTwoMoreBytes()
+        val dest = copyTarget(-1, "abcd")
+        whenever(partial.length()).thenReturn(2L)
+        contract
+            .`when`<Boolean> { DocumentsContract.deleteDocument(resolver, src) }
+            .thenReturn(true)
+        withNotificationFailure {
+          assertEquals(dest.uri.toString(), ShareFileHelper.renameFile(handle, "a.pdf"))
+        }
+        verify(dest, never()).delete()
+        contract.verify { DocumentsContract.deleteDocument(resolver, src) }
+      }
+
+  @Test
+  fun shortResumedCopyWithUnknownLengthsPreservesTheSource() = withHelper { contract ->
+    val handle = resumeTwoMoreBytes()
+    val dest = copyTarget(-1, "ab")
+    whenever(dest.delete()).thenReturn(true)
+    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(handle, "a.pdf") }
+    verify(dest).delete()
+    contract.verify({ DocumentsContract.deleteDocument(resolver, src) }, never())
+  }
+
+  private fun resumeTwoMoreBytes(): String {
+    receive("ab")
+    val handle =
+        withWriter(2) { writer ->
+          val handle = ShareFileHelper.getFileURI("a.partial")
+          assertEquals(1L, writer.write("c".toByteArray()))
+          assertEquals(1L, writer.write("d".toByteArray()))
+          handle
+        }
+    assertEquals("abcd", stored().readText())
+    return handle
+  }
+
+  @Test
+  fun shortCopyIsRejectedEvenWithAnUnknownDescriptorLength() = withHelper { contract ->
+    val handle = receive("data")
     val dest = copyTarget(-1, "ab")
     whenever(partial.length()).thenReturn(4L)
-    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(src.toString(), "a.pdf") }
+    assertThrows(IOException::class.java) { ShareFileHelper.renameFile(handle, "a.pdf") }
     verify(dest).delete()
     verify(log).sendLog("renameFile", "Could not delete incomplete Taildrop destination")
     contract.verify({ DocumentsContract.deleteDocument(resolver, src) }, never())
@@ -454,10 +803,11 @@ class ShareFileHelperTest {
 
   @Test
   fun emptyFallbackCopyIsComplete() = withHelper { contract ->
+    val handle = receive("")
     val dest = copyTarget(0, "")
     contract.`when`<Boolean> { DocumentsContract.deleteDocument(resolver, src) }.thenReturn(true)
     withNotificationFailure {
-      assertEquals(dest.uri.toString(), ShareFileHelper.renameFile(src.toString(), "a.pdf"))
+      assertEquals(dest.uri.toString(), ShareFileHelper.renameFile(handle, "a.pdf"))
     }
     verify(dest, never()).delete()
     contract.verify { DocumentsContract.deleteDocument(resolver, src) }
@@ -465,10 +815,11 @@ class ShareFileHelperTest {
 
   @Test
   fun fallbackDoesNotDeleteADirectoryThatReplacedTheSource() = withHelper { contract ->
+    val handle = receive("data")
     val dest = copyTarget(4, "data")
     whenever(partial.isFile).thenReturn(true, false)
     withNotificationFailure {
-      assertEquals(dest.uri.toString(), ShareFileHelper.renameFile(src.toString(), "a.pdf"))
+      assertEquals(dest.uri.toString(), ShareFileHelper.renameFile(handle, "a.pdf"))
     }
     contract.verify({ DocumentsContract.deleteDocument(resolver, src) }, never())
     verify(log).sendLog("renameFile", "Could not delete Taildrop partial")
@@ -487,6 +838,7 @@ class ShareFileHelperTest {
 
   @Test
   fun listingFiltersBySuffixAndClosesTheCursor() = withHelper {
+    receive("data")
     val cursor = listing()
     whenever(cursor.moveToNext()).thenReturn(true, true, false)
     whenever(cursor.getString(0)).thenReturn("a.pdf", "a.partial")
@@ -496,6 +848,7 @@ class ShareFileHelperTest {
 
   @Test
   fun listingExcludesDirectoriesAndUnknownTypesEvenIfTheirNamesMatch() = withHelper {
+    receive("data")
     val cursor = listing()
     whenever(cursor.moveToNext()).thenReturn(true, true, true, false)
     whenever(cursor.getString(0)).thenReturn("archive.partial", "unknown.partial", "a.partial")
@@ -509,7 +862,7 @@ class ShareFileHelperTest {
   fun directoryOrUnknownDocumentCannotBeWrittenOrDeleted() = withHelper {
     whenever(partial.isFile).thenReturn(false)
     assertThrows(IOException::class.java) { ShareFileHelper.openFileWriter("a.partial", 0) }
-    assertThrows(IOException::class.java) { ShareFileHelper.deleteFile(src.toString()) }
+    ShareFileHelper.deleteFile(src.toString())
     verify(partial, never()).delete()
     verify(resolver, never()).openFileDescriptor(any(), any())
   }
@@ -553,7 +906,7 @@ class ShareFileHelperTest {
   private fun directory(partial: DocumentFile): DocumentFile = mock {
     on { exists() } doReturn true
     on { canWrite() } doReturn true
-    on { findFile("a.partial") } doReturn partial
+    on { createFile("application/octet-stream", "a.partial") } doReturn partial
   }
 
   private fun readPartial(): String {
@@ -570,17 +923,17 @@ class ShareFileHelperTest {
     val dest = regularFile(destUri)
     val afd = mock<AssetFileDescriptor> { on { length } doReturn size }
     whenever(resolver.openAssetFileDescriptor(src, "r")).thenReturn(afd)
-    whenever(resolver.openInputStream(src)).thenReturn(contents.byteInputStream())
-    whenever(resolver.openOutputStream(destUri, "w")).thenReturn(ByteArrayOutputStream())
+    providerBytes = contents.toByteArray()
     whenever(dir.createFile("application/octet-stream", "a.pdf")).thenReturn(dest)
     return dest
   }
 
-  private fun listOnePartial(location: Uri, suffix: String = "") {
+  private fun listOnePartial(location: Uri, suffix: String = "", known: Boolean = false) {
     val cursor = listing(location = location)
     whenever(cursor.moveToNext()).thenReturn(true, false)
     whenever(cursor.getString(0)).thenReturn("a.partial")
-    assertEquals(listOf("a.partial"), ShareFileHelper.listPartialFiles(suffix).toList())
+    val expected = if (known) listOf("a.partial") else emptyList()
+    assertEquals(expected, ShareFileHelper.listPartialFiles(suffix).toList())
   }
 
   private fun queryChildren(location: Uri = children): Cursor? =
@@ -617,12 +970,70 @@ class ShareFileHelperTest {
     }
   }
 
-  private fun withDescriptor(contents: String = "", location: Uri = src, test: (File) -> Unit) {
-    val file = files.newFile().apply { writeText(contents) }
-    RandomAccessFile(file, "rw").use { owner ->
-      val pfd = mock<ParcelFileDescriptor> { on { fileDescriptor } doReturn owner.fd }
-      whenever(resolver.openFileDescriptor(location, "rw")).thenReturn(pfd)
-      test(file)
+  private fun stored(location: Uri = src): File = storage.getOrPut(location) { files.newFile() }
+
+  private fun receive(data: String, offset: Long = 0): String =
+      withWriter(offset) { writer ->
+        val handle = ShareFileHelper.getFileURI("a.partial")
+        if (data.isNotEmpty()) assertEquals(data.length.toLong(), writer.write(data.toByteArray()))
+        handle
+      }
+
+  private fun openDescriptor(location: Uri, mode: String): ParcelFileDescriptor {
+    val file = stored(location)
+    val before = file.length()
+    val owner = RandomAccessFile(file, mode)
+    openFiles.add(owner)
+    descriptors[owner.fd] = file
+    // ExternalStorageProvider exposed different mounts on API 33 and 37.
+    devices[owner.fd] = if (mode == "rw") 95L else 65058L
+    val pfd = mock<ParcelFileDescriptor> { on { fileDescriptor } doReturn owner.fd }
+    doAnswer {
+          owner.close()
+          if (mode == "rw" && file.length() != before) afterWriteClose?.invoke()
+          Unit
+        }
+        .whenever(pfd)
+        .close()
+    if (mode == "rw") writerDescriptor = pfd
+    return pfd
+  }
+
+  private fun stat(fd: FileDescriptor): StructStat {
+    val file = descriptors.getValue(fd)
+    val result = mock<StructStat>()
+    // Android's stub constructors don't set these public final fields on the JVM.
+    fun field(name: String, value: Long) =
+        StructStat::class.java.getField(name).apply { isAccessible = true }.setLong(result, value)
+    field("st_dev", devices.getValue(fd))
+    field("st_ino", inodes.getOrPut(file) { inodes.size + 1L })
+    field("st_ctime", file.lastModified() + metadataChange)
+    field("st_mtime", file.lastModified())
+    field("st_size", file.length())
+    return result
+  }
+
+  private fun withPlatformMocks(test: () -> Unit) {
+    whenever(resolver.openFileDescriptor(any(), any())).thenAnswer {
+      openDescriptor(it.getArgument(0), it.getArgument(1))
+    }
+    mockStatic(Os::class.java).use { os ->
+      os.`when`<StructStat> { Os.fstat(any()) }.thenAnswer { stat(it.getArgument(0)) }
+      mockStatic(SystemClock::class.java).use { clock ->
+        clock.`when`<Long> { SystemClock.elapsedRealtime() }.thenAnswer { now }
+        mockStatic(Log::class.java).use {
+          mockConstruction(ParcelFileDescriptor.AutoCloseInputStream::class.java) { input, ctor ->
+                val pfd = ctor.arguments().single() as ParcelFileDescriptor
+                val file = descriptors.getValue(pfd.fileDescriptor)
+                val bytes = (providerBytes ?: file.readBytes()).inputStream()
+                whenever(input.read(any<ByteArray>())).thenAnswer {
+                  bytes.read(it.getArgument<ByteArray>(0))
+                }
+                doAnswer { pfd.close() }.whenever(input).close()
+              }
+              .use { test() }
+        }
+      }
     }
   }
 
@@ -637,12 +1048,10 @@ class ShareFileHelperTest {
     val replay = prompt.replayCache
     @Suppress("UNCHECKED_CAST")
     val caches =
-        listOf("currentUri", "resumeUri", "cleanupUri", "writtenRestart").map {
-          val cache = getStatic(it) as MutableMap<String, String>
+        listOf("active", "partials", "observed", "closedWriters").map {
+          val cache = getStatic(it) as MutableMap<String, Any>
           cache to cache.toMap()
         }
-    @Suppress("UNCHECKED_CAST") val busy = getStatic("busyDocuments") as MutableSet<String>
-    val originalBusy = busy.toSet()
     try {
       TSLog.libtailscaleWrapper = log
       setStatic("appContext", ctx)
@@ -651,8 +1060,7 @@ class ShareFileHelperTest {
       setStatic("directoryReady", null)
       prompt.resetReplayCache()
       caches.forEach { (cache, _) -> cache.clear() }
-      busy.clear()
-      mockStatic(Log::class.java).use {
+      withPlatformMocks {
         mockStatic(Uri::class.java).use { uris ->
           uris
               .`when`<Uri> { Uri.parse(any()) }
@@ -686,30 +1094,27 @@ class ShareFileHelperTest {
                     .`when`<Uri> { DocumentsContract.buildChildDocumentsUriUsingTree(tree, id) }
                     .thenReturn(children)
                 contract
-                    .`when`<Uri> { DocumentsContract.buildDocumentUriUsingTree(tree, "a.partial") }
+                    .`when`<Uri> {
+                      DocumentsContract.buildDocumentUriUsingTree(tree, "a.partial")
+                    }
                     .thenReturn(document)
               }
               val id = "primary:Download"
               stubTree(tree, id, children, src)
               stubTree(otherTree, "primary:Other", otherChildren, replacement)
-              contract.`when`<String> { DocumentsContract.getTreeDocumentId(src) }.thenReturn(id)
-              contract
-                  .`when`<Uri> { DocumentsContract.buildTreeDocumentUri(authority, id) }
-                  .thenReturn(tree)
               test(contract)
             }
           }
         }
       }
     } finally {
+      openFiles.forEach { it.close() }
       runBlocking { scope.coroutineContext.job.cancelAndJoin() }
       original.forEach(::setStatic)
       caches.forEach { (cache, cached) ->
         cache.clear()
         cache.putAll(cached)
       }
-      busy.clear()
-      busy.addAll(originalBusy)
       prompt.resetReplayCache()
       replay.forEach { prompt.tryEmit(it) }
       TSLog.libtailscaleWrapper = logWrapper

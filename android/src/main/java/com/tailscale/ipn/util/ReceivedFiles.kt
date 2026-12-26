@@ -36,35 +36,46 @@ object ReceivedFiles {
       true
     } catch (e: Exception) {
       TSLog.w(TAG, "open fallback to folder: ${e.javaClass.simpleName}")
-      openFolder(context)
+      openFolder(context, uri)
       false
     }
   }
 
-  fun openFolder(context: Context) {
-    val treeUri =
-        runCatching { TaildropDirectoryStore.loadSavedDir() }.getOrNull()
+  private fun treeRoot(uri: Uri): Uri? =
+      try {
+        if (
+            uri.scheme == "content" &&
+                !uri.authority.isNullOrBlank() &&
+                DocumentsContract.isTreeUri(uri)
+        ) {
+          DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
+        } else null
+      } catch (_: RuntimeException) {
+        null
+      }
+
+  fun openFolder(context: Context) = openFolder(context, null)
+
+  private fun openFolder(context: Context, file: Uri?) {
+    // The user may have picked a different Taildrop folder since this file arrived.
+    val docUri =
+        file?.let(::treeRoot)
+            ?: runCatching { TaildropDirectoryStore.loadSavedDir() }
+                .getOrNull()
+                ?.let { treeRoot(it) ?: it }
             ?: run {
               TSLog.w(TAG, "openFolder: no saved Taildrop dir")
               return
             }
-    val docUri =
-        runCatching {
-          DocumentsContract.buildDocumentUriUsingTree(
-              treeUri,
-              DocumentsContract.getTreeDocumentId(treeUri),
-          )
-        }
-            .getOrNull() ?: treeUri
     val intent =
         Intent(Intent.ACTION_VIEW).apply {
-          setDataAndType(docUri, "vnd.android.document/directory")
+          setDataAndType(docUri, DocumentsContract.Document.MIME_TYPE_DIR)
           addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     try {
       context.startActivity(intent)
     } catch (e: Exception) {
-      TSLog.w(TAG, "openFolder failed: $e")
+      TSLog.w(TAG, "openFolder failed: ${e.javaClass.simpleName}")
     }
   }
 

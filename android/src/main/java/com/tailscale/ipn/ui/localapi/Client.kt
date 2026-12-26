@@ -21,6 +21,7 @@ import kotlin.reflect.typeOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.MissingFieldException
@@ -279,10 +280,11 @@ private class Request<T>(
                   scope.launch { responseHandler(Result.failure(e)) }
                   return@launch
                 }
+            // Opening the provider, dispatching to IO and obtaining the app can all block.
+            if (parts != null) check(parts.isCurrentSender())
+            if (!isActive) return@launch
             val resp =
                 if (parts != null) {
-                  // Opening the provider, dispatching to IO and obtaining the app can all block.
-                  check(parts.isCurrentSender())
                   app.callLocalAPIMultipart(timeoutMillis, method, fullPath, parts)
                 } else
                     app.callLocalAPI(

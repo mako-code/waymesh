@@ -4,8 +4,11 @@ package com.tailscale.ipn.util
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.provider.DocumentsContract
+import android.system.Os
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import com.tailscale.ipn.ui.notifier.Notifier
@@ -13,12 +16,13 @@ import com.tailscale.ipn.ui.notifier.TaildropNotifier
 import com.tailscale.ipn.ui.util.InputStreamAdapter
 import com.tailscale.ipn.ui.util.OutputStreamAdapter
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.FileDescriptor
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -123,158 +127,304 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
     return result ?: throw IOException(message)
   }
 
-  @Throws(IOException::class)
-  private fun openWriterFD(
-      ctx: Context,
-      uri: Uri,
-      offset: Long,
-      onClose: () -> Unit,
-  ): SeekableOutputStream {
-    val pfd =
-        providerResult("Failed to open Taildrop file descriptor") {
-          ctx.contentResolver.openFileDescriptor(uri, "rw")
+  // Go opens a writer, fetches its handle, and only then checks for a duplicate.
+  // Never hold this lock across a provider call. A previous winner may reclaim the
+  // name from an idle retry until that retry actually starts writing.
+  private class Reservation {
+    var handle: String? = null
+    val documents = mutableSetOf<Uri>()
+    var exclusive = false
+  }
+
+  private val active = mutableMapOf<String, Reservation>()
+
+  // Android's external storage provider may return different mounts (and
+  // different device IDs) for "r" and "rw" on the very same document. Use
+  // the writer's non-truncating view for every identity check and read.
+  private const val DOCUMENT_MODE = "rw"
+
+  // Only files created here are ours. SAF document IDs can be paths and can be
+  // reused, so also compare the underlying open file before modifying it again.
+  private data class FileVersion(
+      val device: Long,
+      val inode: Long,
+      val modified: Long,
+      val nanos: Long,
+      val size: Long,
+  )
+
+  private fun fileVersion(fd: FileDescriptor): FileVersion =
+      providerResult("Cannot identify Taildrop file") {
+        val stat = Os.fstat(fd)
+        // Indexing can update ctime after a successful sync without changing data.
+        val nanos = if (Build.VERSION.SDK_INT >= 27) stat.st_mtim.tv_nsec else 0L
+        FileVersion(stat.st_dev, stat.st_ino, stat.st_mtime, nanos, stat.st_size)
+      }
+
+  private fun fileVersion(ctx: Context, uri: Uri): FileVersion =
+      providerResult("Cannot check Taildrop file") {
+        ctx.contentResolver.openFileDescriptor(uri, DOCUMENT_MODE)?.use {
+          fileVersion(it.fileDescriptor)
         }
-    try {
-      val fos = FileOutputStream(pfd.fileDescriptor)
-      val size = fos.channel.size()
-      if (offset > size) throw IOException("Resume offset exceeds partial file length")
-      fos.channel.position(offset)
-      // Go can open and immediately close a duplicate after the winner has closed but before
-      // rename. Only a write or the winning rename authorizes shortening an existing partial.
-      val path = uri.toString()
-      val handle = if (size > offset) "$path$RESTART$offset:${UUID.randomUUID()}" else path
-      return SeekableOutputStream(fos, pfd, path, handle, onClose)
-    } catch (e: Exception) {
-      pfd.close()
-      throw e
+      }
+
+  private data class Partial(
+      val tree: String,
+      val uri: Uri,
+      val version: FileVersion,
+      val idleSince: Long = SystemClock.elapsedRealtime(),
+  ) {
+    fun matches(ctx: Context): Boolean = version.inode != 0L && version == fileVersion(ctx, uri)
+
+    fun sameVersion(other: Partial): Boolean = uri == other.uri && version == other.version
+  }
+
+  private data class ClosedWriter(
+      val name: String,
+      val tree: String,
+      val partial: Partial?,
+      val length: Long,
+  )
+
+  // An interrupted body also closes successfully but never calls Rename. Retain
+  // only bounded metadata, never a descriptor or stream. Eviction or process
+  // death leaves uncertain files alone and forces a fresh transfer.
+  private class IdleFiles<T> : LinkedHashMap<String, T>() {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, T>): Boolean = size > 256
+  }
+
+  private val partials = IdleFiles<Partial>()
+  private val observed = IdleFiles<Partial>()
+  private val closedWriters = IdleFiles<ClosedWriter>()
+
+  private fun reserve(name: String, finalizing: Boolean = false): Reservation =
+      synchronized(active) {
+        val current = active[name]
+        if (current != null && (!finalizing || current.exclusive)) {
+          throw IOException("Taildrop file is in use")
+        }
+        Reservation().also {
+          it.exclusive = finalizing
+          active[name] = it
+        }
+      }
+
+  private fun claim(name: String, reservation: Reservation) {
+    synchronized(active) {
+      if (active[name] !== reservation) throw IOException("Taildrop transfer superseded")
+      reservation.exclusive = true
     }
   }
 
-  // Only the in-flight partial path carries this fragment. Strip it before calling SAF.
-  private const val RESTART = "#waymesh-restart="
-  private val writtenRestart = ConcurrentHashMap<String, String>()
-
-  // Go opens the partial before it checks for a duplicate transfer. Reserve the name before
-  // touching the provider and keep it through close, including across GetFileURI calls.
-  private val currentUri = ConcurrentHashMap<String, String>()
-  private val busyDocuments = ConcurrentHashMap.newKeySet<String>()
-  private val resumeUri = ConcurrentHashMap<String, String>()
-  private val cleanupUri = ConcurrentHashMap<String, String>()
-
-  private fun reserveName(name: String) {
-    if (currentUri.putIfAbsent(name, "") != null) throw IOException("Taildrop file is in use")
-  }
-
-  private fun reserveDocument(uri: String) {
-    if (!busyDocuments.add(uri)) throw IOException("Taildrop document is in use")
-  }
-
-  private fun root(ctx: Context): DocumentFile {
-    val uri = savedUri ?: throw IOException("No Taildrop directory")
-    return providerResult("Invalid Taildrop directory") {
-      DocumentFile.fromTreeUri(ctx, uri.toUri())
+  private fun claimDocument(name: String, uri: Uri) {
+    synchronized(active) {
+      if (
+          active.any { it.key != name && uri in it.value.documents } ||
+              partials.any { it.key != name && it.value.uri == uri }
+      ) {
+        throw IOException("Taildrop document is in use")
+      }
+      active.getValue(name).documents.add(uri)
     }
   }
+
+  private fun root(ctx: Context, tree: String): DocumentFile =
+      providerResult("Invalid Taildrop directory") { DocumentFile.fromTreeUri(ctx, tree.toUri()) }
 
   private fun DocumentFile.regularFile(): DocumentFile {
     if (!isFile) throw IOException("Not a regular Taildrop file")
     return this
   }
 
-  private fun findFile(ctx: Context, name: String): DocumentFile =
-      root(ctx).findFile(name)?.regularFile() ?: throw IOException("Taildrop file not found")
+  private fun document(ctx: Context, uri: Uri): DocumentFile =
+      providerResult("Cannot resolve Taildrop document") { DocumentFile.fromSingleUri(ctx, uri) }
+          .regularFile()
 
-  @Throws(IOException::class)
-  override fun openFileWriter(fileName: String, offset: Long): libtailscale.OutputStream {
-    val ctx = appContext ?: throw IOException("App context not initialized")
-    if (offset < 0) throw IOException("Invalid Taildrop resume offset")
-    reserveName(fileName)
-    try {
-      runBlocking { waitUntilTaildropDirReady() }
-      val dir = root(ctx)
-      val existing = dir.findFile(fileName)
-      if (existing == null && offset > 0) throw IOException("Cannot resume a missing partial file")
-      val file =
-          existing
-              ?: dir.createFile("application/octet-stream", fileName)
-              ?: throw IOException("Failed to create Taildrop file")
-      val uri = file.regularFile().uri
-      val path = uri.toString()
-      // The sender computed its offset against the particular document read for checksums.
-      // A file of the same name and length in a different folder is not interchangeable.
-      val observed = resumeUri[fileName]
-      if (offset > 0 && observed != null && observed != path) {
-        throw IOException("Taildrop partial changed before resume")
+  private fun ownedPartial(name: String): Partial {
+    val partial = synchronized(active) { partials[name] }
+    if (partial == null || partial.tree != savedUri) {
+      throw IOException("Taildrop partial not found")
+    }
+    return partial
+  }
+
+  private fun createPartial(ctx: Context, tree: String, name: String): Uri {
+    val dir = root(ctx, tree)
+    val existing = dir.findFile(name)
+    // An identically named file, even an empty one, may belong to the user.
+    val actual = if (existing == null) name else "${UUID.randomUUID()}.partial"
+    val created =
+        dir.createFile("application/octet-stream", actual)?.regularFile()
+            ?: throw IOException("Failed to create Taildrop file")
+    if (created.uri == existing?.uri) throw IOException("Taildrop file already exists")
+    return created.uri
+  }
+
+  private class OpenFile(val uri: Uri, private val descriptor: ParcelFileDescriptor) : Closeable {
+    val output = FileOutputStream(descriptor.fileDescriptor)
+    var finished: FileVersion? = null
+      private set
+
+    override fun close() {
+      descriptor.use {
+        output.use { stream ->
+          stream.flush()
+          stream.fd.sync()
+          finished = fileVersion(stream.fd)
+        }
       }
-      reserveDocument(path)
-      val stream =
-          try {
-            openWriterFD(ctx, uri, offset) {
-              busyDocuments.remove(path)
-              currentUri.remove(fileName)
-            }
-          } catch (e: Exception) {
-            busyDocuments.remove(path)
-            throw e
-          }
-      currentUri[fileName] = stream.handle
-      cleanupUri.putIfAbsent(fileName, path)
-      resumeUri.remove(fileName, path)
-      return OutputStreamAdapter(stream)
+    }
+  }
+
+  private fun openPartial(
+      ctx: Context,
+      tree: String,
+      name: String,
+      previous: Partial?,
+      offset: Long,
+  ): OpenFile {
+    val uri = previous?.uri ?: createPartial(ctx, tree, name)
+    claimDocument(name, uri)
+    return openWriterFD(ctx, uri, previous?.version, offset)
+  }
+
+  private fun openWriterFD(
+      ctx: Context,
+      uri: Uri,
+      expected: FileVersion?,
+      offset: Long,
+  ): OpenFile {
+    val pfd =
+        providerResult("Failed to open Taildrop file descriptor") {
+          ctx.contentResolver.openFileDescriptor(uri, DOCUMENT_MODE)
+        }
+    try {
+      val actual = fileVersion(pfd.fileDescriptor)
+      val valid = if (expected == null) actual.size == 0L else actual == expected
+      if (!valid || actual.inode == 0L) {
+        throw IOException("Taildrop partial changed before write")
+      }
+      if (offset > actual.size) throw IOException("Resume offset exceeds partial file length")
+      return OpenFile(uri, pfd).also {
+        it.output.channel.position(offset)
+        if (actual.size > offset) it.output.channel.truncate(offset)
+      }
     } catch (e: Exception) {
-      currentUri.remove(fileName)
+      pfd.close()
       throw e
     }
   }
 
   @Throws(IOException::class)
-  override fun getFileURI(fileName: String): String {
-    currentUri[fileName]?.let {
-      if (it.isEmpty()) throw IOException("Taildrop file is in use")
-      return it
-    }
+  override fun openFileWriter(fileName: String, offset: Long): libtailscale.OutputStream {
     val ctx = appContext ?: throw IOException("App context not initialized")
-    return findFile(ctx, fileName).uri.toString()
+    if (offset < 0) throw IOException("Invalid Taildrop resume offset")
+    val reservation = reserve(fileName)
+    try {
+      runBlocking { waitUntilTaildropDirReady() }
+      val tree = savedUri ?: throw IOException("No Taildrop directory")
+      val owned = synchronized(active) { partials[fileName] }
+      val previous =
+          try {
+            owned?.takeIf { it.tree == tree && it.matches(ctx) }
+          } catch (_: IOException) {
+            // A missing file must not prevent a new transfer at offset zero.
+            null
+          }
+      if (offset > 0) {
+        // The sender calculated this offset against a particular file. Another
+        // upload may have replaced it since the last stat or checksum request.
+        val checked = synchronized(active) { observed[fileName] }
+        if (
+            previous == null ||
+                offset > previous.version.size ||
+                (checked != null && !previous.sameVersion(checked))
+        ) {
+          throw IOException("Cannot resume Taildrop partial")
+        }
+      }
+
+      // Reopening a closed writer could be either a retry or a duplicate. Defer
+      // its writable descriptor (including truncation) to the first write, or
+      // to Rename if Go accepts an empty body.
+      val fresh =
+          if (owned == null) {
+            claim(fileName, reservation)
+            openPartial(ctx, tree, fileName, null, 0)
+          } else null
+      val path = fresh?.uri ?: previous?.uri ?: tree
+      val handle = "$path#waymesh-writer=${UUID.randomUUID()}"
+      synchronized(active) {
+        if (active[fileName] !== reservation) throw IOException("Taildrop transfer superseded")
+        reservation.handle = handle
+      }
+      return OutputStreamAdapter(
+          Writer(ctx, tree, fileName, previous, offset, reservation, handle, fresh),
+      )
+    } catch (e: Exception) {
+      synchronized(active) { active.remove(fileName, reservation) }
+      throw e
+    }
   }
 
   @Throws(IOException::class)
-  override fun renameFile(oldPath: String, targetName: String): String {
-    val path = oldPath.substringBeforeLast(RESTART)
-    return withDocument(path) { ctx, doc, name ->
-      if (path != oldPath && writtenRestart[path] != oldPath) {
-        // A successful empty body never called write. Use its own offset, even if a
-        // subsequent duplicate opened the same document with a different offset.
-        val offset =
-            oldPath.substringAfterLast(RESTART).substringBefore(':').toLongOrNull()?.takeIf {
-              it >= 0
-            } ?: throw IOException("Invalid Taildrop resume offset")
-        openWriterFD(ctx, doc.uri, offset) {}.use { it.startWrite() }
+  override fun getFileURI(fileName: String): String =
+      synchronized(active) {
+        active[fileName]?.let {
+          return it.handle ?: throw IOException("Taildrop file is in use")
+        }
+        partials[fileName]?.takeIf { it.tree == savedUri }?.uri?.toString()
+            ?: throw IOException("Taildrop partial not found")
       }
-      val result = finishFile(ctx, doc, targetName)
-      cleanupUri.remove(name, path)
-      resumeUri.remove(name, path)
-      writtenRestart.remove(path)
-      result
+
+  @Throws(IOException::class)
+  override fun renameFile(oldPath: String, targetName: String): String {
+    val ctx = appContext ?: throw IOException("App context not initialized")
+    val writer: ClosedWriter
+    val reservation: Reservation
+    synchronized(active) {
+      writer = closedWriters[oldPath] ?: throw IOException("Unknown Taildrop writer")
+      reservation = reserve(writer.name, finalizing = true)
+      closedWriters.values.removeAll { it.name == writer.name }
+    }
+    try {
+      var partial = writer.partial
+      if (partial == null || partial.version.size != writer.length) {
+        // Only a successful empty retry can reach here. Honor its own offset.
+        val file = openPartial(ctx, writer.tree, writer.name, partial, writer.length)
+        file.close()
+        partial = Partial(writer.tree, file.uri, checkNotNull(file.finished))
+        synchronized(active) { partials[writer.name] = partial }
+      }
+      if (partial.version.size != writer.length) {
+        throw IOException("Taildrop partial changed before rename")
+      }
+      claimDocument(writer.name, partial.uri)
+      val result = finishFile(ctx, partial, targetName, writer)
+      synchronized(active) {
+        partials.remove(writer.name)
+        observed.remove(writer.name)
+      }
+      return result
+    } finally {
+      synchronized(active) { active.remove(writer.name, reservation) }
     }
   }
 
-  private fun finishFile(ctx: Context, source: DocumentFile, targetName: String): String {
-    val srcUri = source.uri
-    // The destination and collision check belong to the partial's tree, even if the user
-    // picked another folder while the file was being written.
-    val dirUri =
-        providerResult("Invalid Taildrop source") {
-          DocumentsContract.buildTreeDocumentUri(
-              requireNotNull(srcUri.authority),
-              DocumentsContract.getTreeDocumentId(srcUri),
-          )
-        }
-    val dir =
-        providerResult("Cannot open Taildrop folder") { DocumentFile.fromTreeUri(ctx, dirUri) }
+  private fun finishFile(
+      ctx: Context,
+      partial: Partial,
+      targetName: String,
+      writer: ClosedWriter,
+  ): String {
+    val srcUri = partial.uri
+    val source = document(ctx, srcUri)
+    val dir = root(ctx, partial.tree)
 
     // Even an empty destination can be a user's file.
-    val finalName =
-        if (dir.findFile(targetName) == null) targetName else generateNewFilename(targetName)
+    val existing = dir.findFile(targetName)
+    val finalName = if (existing == null) targetName else generateNewFilename(targetName)
+    if (!partial.matches(ctx)) throw IOException("Taildrop partial changed before rename")
 
     // A provider can rename in place and return the same URI. Deleting the
     // old URI after a successful rename would then delete the received file.
@@ -290,27 +440,42 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
       return renamed.toString()
     }
 
-    // DocumentFile.length() conflates zero and unknown. A descriptor can distinguish them.
-    val size =
-        runCatching { lengthOfUri(ctx, srcUri) }.getOrNull()?.takeIf { it >= 0 }
-            ?: source.length().takeIf { it > 0 }
     val dest =
         dir.createFile("application/octet-stream", finalName)?.regularFile()
             ?: throw IOException("Failed to create Taildrop destination")
-    if (dest.uri == srcUri) throw IOException("Invalid Taildrop destination")
+    if (dest.uri == srcUri || dest.uri == existing?.uri) {
+      throw IOException("Invalid Taildrop destination")
+    }
 
+    claimDocument(writer.name, dest.uri)
+    val empty = fileVersion(ctx, dest.uri)
+    if (empty.size != 0L) throw IOException("Taildrop destination is not empty")
+    var output: OpenFile? = null
     try {
-      ctx.contentResolver.openInputStream(srcUri).use { inp ->
-        ctx.contentResolver.openOutputStream(dest.uri, "w").use { out ->
-          if (inp == null || out == null) {
-            throw IOException("Unable to open Taildrop copy streams")
-          }
-          val copied = inp.copyTo(out)
-          if (size != null && copied != size) throw IOException("Incomplete Taildrop copy")
+      partial.openReader(ctx).use { input ->
+        // "w" may truncate a replacement on open. Verify the actual writable
+        // descriptor against the newly created file before copying any bytes.
+        val target = openWriterFD(ctx, dest.uri, empty, 0)
+        output = target
+        target.use {
+          if (input.copyTo(it.output) != writer.length)
+              throw IOException("Incomplete Taildrop copy")
+        }
+        // Check what the provider actually kept before removing the source.
+        val saved = checkNotNull(target.finished)
+        if (saved.size != writer.length || saved != fileVersion(ctx, dest.uri)) {
+          throw IOException("Incomplete Taildrop destination")
         }
       }
     } catch (e: Exception) {
-      if (!runCatching { dest.isFile && dest.delete() }.getOrDefault(false)) {
+      // If the destination changed after close, even cleanup could destroy
+      // someone else's file. Leave both documents in that case.
+      val lastKnown = output?.finished ?: empty
+      val removed = runCatching {
+        dest.isFile && lastKnown == fileVersion(ctx, dest.uri) && dest.delete()
+      }
+          .getOrDefault(false)
+      if (!removed) {
         TSLog.w("renameFile", "Could not delete incomplete Taildrop destination")
       }
       throw IOException("Could not copy Taildrop file", e)
@@ -318,7 +483,9 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
     // A long copy can outlive a provider-side replacement. Never delete a directory.
     // The file has arrived, so a leftover partial must not fail the transfer.
     val deleted = runCatching {
-      source.isFile && DocumentsContract.deleteDocument(ctx.contentResolver, srcUri)
+      source.isFile &&
+          partial.matches(ctx) &&
+          DocumentsContract.deleteDocument(ctx.contentResolver, srcUri)
     }
         .getOrDefault(false)
     if (!deleted) TSLog.w("renameFile", "Could not delete Taildrop partial")
@@ -367,61 +534,55 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
   private fun lengthOfUri(ctx: Context, uri: Uri): Long =
       ctx.contentResolver.openAssetFileDescriptor(uri, "r").use { it?.length ?: -1 }
 
-  // The bridge supplies just a URI for rename and delete. Protect the document before
-  // querying the provider for its name, then exclude other writers for that name too.
-  private inline fun <T> withDocument(
-      path: String,
-      operation: (Context, DocumentFile, String) -> T,
-  ): T {
-    reserveDocument(path)
+  // The Go deleter queues just a basename. Its old timer may survive a successful
+  // retry, and another attempt can now own the same name in another folder.
+  private const val CLEANUP_DELAY_MS = 60 * 60 * 1000L
+
+  @Throws(IOException::class)
+  override fun deleteFile(uri: String) {
+    val ctx = appContext ?: throw IOException("App context not initialized")
+    if (uri.toUri().scheme != "content") throw IOException("Invalid Taildrop document")
+    if ("#waymesh-writer=" in uri) throw IOException("Cannot delete a Taildrop writer handle")
+    val name: String
+    val partial: Partial
+    val reservation: Reservation
+    synchronized(active) {
+      val entry = partials.entries.firstOrNull { it.value.uri.toString() == uri } ?: return
+      name = entry.key
+      partial = entry.value
+      if (partial.tree != savedUri || !name.endsWith(".partial")) return
+      // An early error tells Go to retry in an hour instead of discarding the timer.
+      if (SystemClock.elapsedRealtime() - partial.idleSince < CLEANUP_DELAY_MS) {
+        throw IOException("Taildrop partial still eligible for resume")
+      }
+      reservation = reserve(name)
+      reservation.exclusive = true
+      reservation.documents.add(partial.uri)
+    }
     try {
-      val ctx = appContext ?: throw IOException("App context not initialized")
-      val uri = path.toUri()
-      if (uri.scheme != "content") throw IOException("Invalid Taildrop document")
-      val doc =
-          providerResult("Cannot resolve Taildrop document") {
-                DocumentFile.fromSingleUri(ctx, uri)
-              }
-              .regularFile()
-      val name = doc.name ?: throw IOException("Missing Taildrop file name")
-      reserveName(name)
-      try {
-        return operation(ctx, doc, name)
-      } finally {
-        currentUri.remove(name)
+      val doc = document(ctx, partial.uri)
+      if (doc.name?.endsWith(".partial") == true && partial.matches(ctx) && !doc.delete()) {
+        throw IOException("Could not delete Taildrop partial")
+      }
+      synchronized(active) {
+        partials.remove(name)
+        observed.remove(name)
+        closedWriters.values.removeAll { it.name == name }
       }
     } finally {
-      busyDocuments.remove(path)
+      synchronized(active) { active.remove(name, reservation) }
     }
   }
 
   @Throws(IOException::class)
-  override fun deleteFile(uri: String): Unit =
-      withDocument(uri.substringBeforeLast(RESTART)) { _, doc, name ->
-        if (RESTART in uri) throw IOException("Cannot delete a Taildrop writer handle")
-        if (!name.endsWith(".partial")) throw IOException("Not a Taildrop partial")
-        // The upstream deletion queue retains only a basename for an hour. Re-listing a
-        // different folder must not transfer that permission to another document.
-        val expected = cleanupUri[name] ?: return@withDocument
-        if (expected != uri) {
-          cleanupUri.remove(name, expected)
-          return@withDocument
-        }
-        if (!doc.delete()) throw IOException("Could not delete Taildrop partial")
-        cleanupUri.remove(name, uri)
-        resumeUri.remove(name, uri)
-        writtenRestart.remove(uri)
-      }
-
-  @Throws(IOException::class)
   override fun getFileInfo(fileName: String): String {
-    val context = appContext ?: throw IOException("app context not initialized")
-    val file = findFile(context, fileName)
-    val name = file.name ?: throw IOException("File name missing")
-    val size = file.length()
-    val modTime = file.lastModified()
-    if (fileName.endsWith(".partial")) resumeUri[fileName] = file.uri.toString()
-    return """{"name":${JSONObject.quote(name)},"size":$size,"modTime":$modTime}"""
+    val context = appContext ?: throw IOException("App context not initialized")
+    val partial = ownedPartial(fileName)
+    if (!partial.matches(context)) throw IOException("Taildrop partial changed before stat")
+    val size = partial.version.size
+    val modTime = document(context, partial.uri).lastModified()
+    synchronized(active) { observed[fileName] = partial }
+    return """{"name":${JSONObject.quote(fileName)},"size":$size,"modTime":$modTime}"""
   }
 
   fun generateNewFilename(filename: String): String {
@@ -467,20 +628,27 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
         val index = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
         val mime = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
         val id = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+        // Both cold-start cleanup and ordinary resume requests use this full
+        // listing. Neither one establishes ownership of a user's .partial file.
+        val known =
+            synchronized(active) {
+              partials.entries
+                  .filter { entry -> entry.value.tree == root }
+                  .associate { entry -> entry.value.uri.toString() to entry.key }
+            }
         val names = mutableListOf<String>()
         while (it.moveToNext()) {
-          val name = it.getString(index) ?: throw IOException("Missing Taildrop file name")
-          if (!name.endsWith(suffix)) continue
+          val displayName = it.getString(index) ?: throw IOException("Missing Taildrop file name")
           val type = it.getString(mime)
           if (type.isNullOrBlank() || type == DocumentsContract.Document.MIME_TYPE_DIR) continue
-          // A full scan can enqueue stale partials. Remove rechecks a single name and
-          // must never grant itself permission to delete a replacement during that check.
-          if (suffix.isEmpty() && name.endsWith(".partial")) {
-            val documentId = it.getString(id) ?: throw IOException("Missing Taildrop document ID")
-            val uri = DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
-            cleanupUri.putIfAbsent(name, uri.toString())
+          if (!displayName.endsWith(".partial")) {
+            if (displayName.endsWith(suffix)) names.add(displayName)
+            continue
           }
-          names.add(name)
+          val documentId = it.getString(id) ?: throw IOException("Missing Taildrop document ID")
+          val uri = DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
+          val name = known[uri.toString()] ?: continue
+          if (name.endsWith(suffix)) names.add(name)
         }
         names.toTypedArray()
       }
@@ -498,15 +666,28 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
   @Throws(IOException::class)
   override fun openFileReader(name: String): libtailscale.InputStream {
     val context = appContext ?: throw IOException("app context not initialized")
-    // Taildrop supplies the complete partial name, including the sending
-    // device ID. Matching only ".partial" could resume another transfer.
-    val file = findFile(context, name)
-    val inStream =
+    val file = ownedPartial(name)
+    val stream = file.openReader(context)
+    synchronized(active) { observed[name] = file }
+    return InputStreamAdapter(stream)
+  }
+
+  private fun Partial.openReader(ctx: Context): InputStream {
+    val pfd =
         providerResult("Could not open Taildrop file for reading") {
-          context.contentResolver.openInputStream(file.uri)
+          ctx.contentResolver.openFileDescriptor(uri, DOCUMENT_MODE)
         }
-    if (name.endsWith(".partial")) resumeUri[name] = file.uri.toString()
-    return InputStreamAdapter(inStream)
+    try {
+      // Hash or copy the same descriptor we checked. Opening the URI again
+      // could expose the contents of a replacement to the sender.
+      if (fileVersion(pfd.fileDescriptor) != version) {
+        throw IOException("Taildrop partial changed before read")
+      }
+      return ParcelFileDescriptor.AutoCloseInputStream(pfd)
+    } catch (e: Exception) {
+      pfd.close()
+      throw e
+    }
   }
 
   // Publishes the root before waking waiters, so a resumed transfer never sees the old one.
@@ -516,49 +697,73 @@ object ShareFileHelper : libtailscale.ShareFileHelper {
     directoryReady?.complete(Unit)
   }
 
-  private class SeekableOutputStream(
-      private val fos: FileOutputStream,
-      private val pfd: ParcelFileDescriptor,
-      private val path: String,
-      val handle: String,
-      private val onClose: () -> Unit,
+  private class Writer(
+      private val ctx: Context,
+      private val tree: String,
+      private val name: String,
+      private val previous: Partial?,
+      private val offset: Long,
+      private val reservation: Reservation,
+      private val handle: String,
+      private var file: OpenFile?,
   ) : OutputStream() {
+    private var length = offset
+    private var failed = false
     private var closed = false
-    private var truncate = handle != path
 
-    fun startWrite() {
-      if (!truncate) return
-      fos.channel.truncate(fos.channel.position())
-      writtenRestart[path] = handle
-      truncate = false
-    }
+    override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
 
-    override fun write(b: Int) {
-      startWrite()
-      fos.write(b)
-    }
-
+    @Synchronized
     override fun write(b: ByteArray, off: Int, len: Int) {
-      if (len > 0) startWrite()
-      fos.write(b, off, len)
+      if (closed || failed) throw IOException("Taildrop writer is closed")
+      if (len == 0) return
+      try {
+        if (file == null) {
+          claim(name, reservation)
+          file = openPartial(ctx, tree, name, previous, offset)
+        }
+        checkNotNull(file).output.write(b, off, len)
+        length += len
+      } catch (e: Exception) {
+        failed = true
+        throw e
+      }
     }
 
     @Synchronized
     override fun close() {
       if (closed) return
       closed = true
+      val opened = file
+      var complete = false
       try {
-        pfd.use {
-          fos.use { stream ->
-            stream.flush()
-            stream.fd.sync() // blocks until data + metadata are durable
+        opened?.close()
+        if (opened != null && opened.finished?.size != length) {
+          throw IOException("Incomplete Taildrop write")
+        }
+        complete = !failed
+      } finally {
+        synchronized(active) {
+          if (active.remove(name, reservation)) {
+            var partial = previous
+            if (opened != null) {
+              // No older attempt can finalize bytes changed by this writer.
+              closedWriters.values.removeAll { it.name == name }
+              partials.remove(name)
+              partial =
+                  opened.finished
+                      ?.takeIf { !failed && it.size == length }
+                      ?.let { Partial(tree, opened.uri, it) }
+              if (partial != null) partials[name] = partial
+            } else if (partial != null && complete) {
+              // An empty resume may still be about to rename. Its older timer
+              // cannot run between this close and that rename.
+              partials[name] = partial.copy(idleSince = SystemClock.elapsedRealtime())
+            }
+            if (complete) closedWriters[handle] = ClosedWriter(name, tree, partial, length)
           }
         }
-      } finally {
-        onClose()
       }
     }
-
-    override fun flush() = fos.flush()
   }
 }

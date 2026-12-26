@@ -180,24 +180,24 @@ internal val Ipn.PartialFile.transferId: String
 // ShareFileHelper reports the decoded file before returning its final URI to Go. The notification
 // may be consumed before the bus publishes that URI, or before any screen observes the snapshot.
 internal class InlineReceipts {
-  private val awaitingSnapshot = linkedSetOf<String>()
+  // Several deliveries can reuse a URI before the bus publishes the first completion.
+  private val awaitingSnapshot = ArrayDeque<String>()
   private var inlineTransfers = emptySet<String>()
 
   @Synchronized
   fun register(share: PendingInlineShare): PendingInlineShare {
     share.uri?.let { uri ->
-      awaitingSnapshot.remove(uri)
-      // Bound the unmatched URIs in case the watcher misses a completion.
-      if (awaitingSnapshot.size >= 128) awaitingSnapshot.remove(awaitingSnapshot.first())
-      awaitingSnapshot.add(uri)
+      // Bound all unmatched deliveries, including repeats, in case the watcher misses one.
+      if (awaitingSnapshot.size >= 128) awaitingSnapshot.removeFirst()
+      awaitingSnapshot.addLast(uri)
     }
     return share.copy(taggedNotification = true)
   }
 
   @Synchronized
   fun receivedFile(uri: String) {
-    // A provider can reuse the URI even if the previous completion never reached the bus.
-    awaitingSnapshot.remove(uri)
+    // Missed inline completions must never hide an ordinary file reusing this URI.
+    awaitingSnapshot.removeAll { it == uri }
   }
 
   @Synchronized
