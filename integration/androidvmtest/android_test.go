@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -96,6 +97,7 @@ type androidEnv struct {
 	dismissDialog func(uiScreen) (uiNode, bool)
 	adb           adbRunner
 	control       *testcontrol.Server
+	pendingLogout *atomic.Pointer[key.NodePublic]
 	controlURL    string
 	peer          *tsnet.Server
 	peerIP        netip.Addr
@@ -175,13 +177,19 @@ func newAndroidEnv(t *testing.T, suite androidSuite) *androidEnv {
 	t.Logf("test DERP/STUN host: %s", advertisedDERPHost)
 	derpMap := runDERPAndSTUN(t, advertisedDERPHost)
 	control := &testcontrol.Server{
-		Logf:           logger.WithPrefix(t.Logf, "testcontrol: "),
-		DERPMap:        derpMap,
-		RequireAuthKey: authKey,
-		AllOnline:      true,
+		Logf:      logger.WithPrefix(t.Logf, "testcontrol: "),
+		DERPMap:   derpMap,
+		AllOnline: true,
 		// Taildrop only sends between a user's own devices, so every node gets the same user.
 		AllNodesSameUser: true,
 		MagicDNSDomain:   magicDNSDomain,
+	}
+	e := &androidEnv{adb: adb, control: control, derpMap: derpMap}
+	if suite == smokeSuite {
+		e.pendingLogout = new(atomic.Pointer[key.NodePublic])
+		control.MaybeRejectRequest = e.checkRegistration
+	} else {
+		control.RequireAuthKey = authKey
 	}
 	// Exercise the emulator-to-host route independently of VPN registration.
 	mux := http.NewServeMux()
@@ -243,7 +251,8 @@ func newAndroidEnv(t *testing.T, suite androidSuite) *androidEnv {
 	adb.run(t, "install", "-r", "-t", probeAPKPath)
 	t.Cleanup(func() { adb.runAllowError(t, "uninstall", probePackage) })
 	t.Cleanup(func() { adb.runAllowError(t, "shell", "am", "force-stop", androidPackage) })
-	return &androidEnv{adb: adb, control: control, controlURL: controlURL, peer: peer, peerIP: peerIP, derpMap: derpMap}
+	e.controlURL, e.peer, e.peerIP = controlURL, peer, peerIP
+	return e
 }
 
 // startAuthenticatedPeer starts an additional peer on the primary peer's control server.

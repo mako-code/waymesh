@@ -4,8 +4,11 @@
 package androidvmtest
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,6 +19,7 @@ import (
 
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/ipn/store/mem"
+	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
 	"tailscale.com/tstest/integration/testcontrol"
 	"tailscale.com/types/logger"
@@ -128,12 +132,48 @@ func checkSettingsShowServer(t *testing.T, e *androidEnv) {
 	waitForAppNode(t, e, "the account row showing "+u.Hostname(), withText(u.Hostname()))
 }
 
+// testcontrol.RequireAuthKey requires the enrollment key again on logout.
+// The app opens a fresh control connection without retaining that key.
+// Accept exactly one keyless expiration for the phone selected by logOut.
+func (e *androidEnv) checkRegistration(r *http.Request) (int, string, string) {
+	if r.URL.Path != "/machine/register" {
+		return 0, "", ""
+	}
+	body, err := io.ReadAll(r.Body)
+	r.Body.Close()
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var req tailcfg.RegisterRequest
+	if err != nil || json.Unmarshal(body, &req) != nil {
+		return http.StatusBadRequest, "", "invalid registration"
+	}
+	if req.Auth != nil && req.Auth.AuthKey == authKey {
+		return 0, "", ""
+	}
+	if req.Auth == nil && !req.Expiry.IsZero() && req.Expiry.Before(time.Now()) {
+		if phone := e.pendingLogout.Load(); phone != nil && *phone == req.NodeKey && e.pendingLogout.CompareAndSwap(phone, nil) {
+			return 0, "", ""
+		}
+	}
+	return http.StatusForbidden, "", "unexpected registration"
+}
+
 func logOut(t *testing.T, e *androidEnv) {
 	login := e.peerLogin(t)
 	openAccounts(t, e)
 	button := appString(t, strLogOut)
+	for _, n := range e.control.AllNodes() {
+		if n.Hostinfo.OS() == "android" && !e.pendingLogout.CompareAndSwap(nil, &n.Key) {
+			t.Fatal("multiple phones on the test control server")
+		}
+	}
+	if e.pendingLogout.Load() == nil {
+		t.Fatal("no registered phone to log out")
+	}
 	tap(t, e.adb, waitForAppNode(t, e, button, withText(button)))
 	waitForMainText(t, e, appString(t, strLoginToJoin))
+	if e.pendingLogout.Load() != nil {
+		t.Fatal("the test server did not receive the phone's logout")
+	}
 	openAccounts(t, e)
 	signIn := appString(t, strLogIn)
 	deleteTailnet := appString(t, strDeleteTailnet)

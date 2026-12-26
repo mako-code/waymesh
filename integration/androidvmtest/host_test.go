@@ -5,16 +5,62 @@ package androidvmtest
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/png"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"tailscale.com/tailcfg"
+	"tailscale.com/types/key"
 )
+
+func TestSmokeRegistration(t *testing.T) {
+	e := androidEnv{pendingLogout: new(atomic.Pointer[key.NodePublic])}
+	phone := key.NewNode().Public()
+	check := func(req tailcfg.RegisterRequest, want int) {
+		t.Helper()
+		body, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodPost, "/machine/register", bytes.NewReader(body))
+		got, _, _ := e.checkRegistration(r)
+		if got != want {
+			t.Fatalf("registration status %d, want %d", got, want)
+		}
+		remaining, err := io.ReadAll(r.Body)
+		if err != nil || !bytes.Equal(remaining, body) {
+			t.Fatal("testcontrol did not receive the original registration")
+		}
+	}
+	req := tailcfg.RegisterRequest{NodeKey: phone}
+	check(req, http.StatusForbidden)
+	req.Auth = &tailcfg.RegisterResponseAuth{AuthKey: "wrong"}
+	check(req, http.StatusForbidden)
+	req.Auth.AuthKey = authKey
+	check(req, 0)
+
+	expiry := time.Now().Add(-time.Hour)
+	req = tailcfg.RegisterRequest{NodeKey: phone, Expiry: expiry}
+	check(req, http.StatusForbidden)
+	e.pendingLogout.Store(&phone)
+	check(tailcfg.RegisterRequest{NodeKey: phone}, http.StatusForbidden)
+	check(tailcfg.RegisterRequest{NodeKey: phone, Expiry: time.Now().Add(time.Hour)}, http.StatusForbidden)
+	check(tailcfg.RegisterRequest{NodeKey: key.NewNode().Public(), Expiry: expiry}, http.StatusForbidden)
+	check(req, 0)
+	check(req, http.StatusForbidden)
+}
 
 func TestVPNConnected(t *testing.T) {
 	for _, tc := range []struct {
