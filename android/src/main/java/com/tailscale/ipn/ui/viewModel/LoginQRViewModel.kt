@@ -14,7 +14,6 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.WriterException
 import com.google.zxing.qrcode.QRCodeWriter
-import com.tailscale.ipn.ui.dataSource.LoginQRDataSource
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -28,9 +27,9 @@ internal sealed interface LoginQRState {
   data class Ready(val image: ImageBitmap, val numCode: String?) : LoginQRState
 }
 
-class LoginQRViewModel(dataSource: LoginQRDataSource) : ViewModel() {
+class LoginQRViewModel(browseToURL: StateFlow<String?>) : ViewModel() {
   internal val state: StateFlow<LoginQRState> =
-      dataSource.browseToURL
+      browseToURL
           .map { loginQRState(it) }
           .stateIn(viewModelScope, SharingStarted.Eagerly, LoginQRState.Loading)
 }

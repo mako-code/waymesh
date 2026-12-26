@@ -68,7 +68,6 @@ import com.tailscale.ipn.ui.components.LocalPeerTransition
 import com.tailscale.ipn.ui.dataSource.DNSSettingsDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.ExitNodePickerDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.LoginActionsDataSourceImpl
-import com.tailscale.ipn.ui.dataSource.LoginQRDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.PeerDetailsDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.RunExitNodeDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.SettingsDataSourceImpl
@@ -351,7 +350,6 @@ class MainActivity : ComponentActivity() {
     setContent {
       // The request is delivered once, so keep it when the activity is recreated.
       var showDialog by rememberSaveable { mutableStateOf(false) }
-      val loginQRDataSource = remember { LoginQRDataSourceImpl() }
       val launchFailed = rememberLaunchFailure()
 
       LaunchedEffect(Unit) { appViewModel.triggerDirectoryPicker.collect { showDialog = true } }
@@ -720,11 +718,11 @@ class MainActivity : ComponentActivity() {
           }
         }
         if (television) {
-          loginQRDataSource.browseToURL.collectAsStateWithLifecycle().value?.let { url ->
+          Notifier.browseToURL.collectAsStateWithLifecycle().value?.let { url ->
             LoginQRView(
                 // A late dismissal must not consume a newer login request.
                 onDismiss = { Notifier.browseToURL.compareAndSet(url, null) },
-                dataSource = loginQRDataSource,
+                browseToURL = Notifier.browseToURL,
             )
           }
         }

@@ -5,7 +5,6 @@ package com.tailscale.ipn.ui.viewModel
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.viewModelScope
-import com.tailscale.ipn.ui.dataSource.LoginQRDataSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -24,21 +23,16 @@ class LoginQRViewModelTest {
   @OptIn(ExperimentalCoroutinesApi::class)
   fun oversizedCustomLinkFailsAndDismissalClearsTheFailure() = runTest {
     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-    val source =
-        object : LoginQRDataSource {
-          override val browseToURL = MutableStateFlow<String?>(null)
-        }
-    val model = LoginQRViewModel(source)
+    val browseToURL = MutableStateFlow<String?>("https://control.example/login/" + "a".repeat(4096))
+    val model = LoginQRViewModel(browseToURL)
     try {
-      runCurrent()
       assertEquals(LoginQRState.Loading, model.state.value)
-      source.browseToURL.value = "https://control.example/login/" + "a".repeat(4096)
       runCurrent()
       assertEquals(LoginQRState.Failed, model.state.value)
-      source.browseToURL.value = null
+      browseToURL.value = null
       runCurrent()
       assertEquals(LoginQRState.Loading, model.state.value)
-      source.browseToURL.value = ""
+      browseToURL.value = ""
       runCurrent()
       assertEquals(LoginQRState.Failed, model.state.value)
     } finally {

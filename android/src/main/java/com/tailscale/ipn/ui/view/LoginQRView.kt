@@ -31,18 +31,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.components.SimpleActivityIndicator
-import com.tailscale.ipn.ui.dataSource.LoginQRDataSource
 import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.viewModel.LoginQRState
 import com.tailscale.ipn.ui.viewModel.LoginQRViewModel
 import com.tailscale.ipn.ui.viewModel.loginQRState
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun LoginQRView(
     onDismiss: () -> Unit = {},
-    dataSource: LoginQRDataSource,
+    browseToURL: StateFlow<String?>,
 ) {
-  val loginQRViewModel: LoginQRViewModel = viewModel { LoginQRViewModel(dataSource) }
+  val loginQRViewModel: LoginQRViewModel = viewModel { LoginQRViewModel(browseToURL) }
 
   val state by loginQRViewModel.state.collectAsStateWithLifecycle()
   LoginQRScreen(state, onDismiss)
