@@ -142,11 +142,7 @@ func openSubnetRouting(t *testing.T, e *androidEnv) {
 func waitForSubnetRoutes(t *testing.T, e *androidEnv, what string, match func(uiScreen) bool) {
 	t.Helper()
 	add, failed := appString(t, strAddNewRoute), appString(t, strFailedToSave)
-	pollUI(t, e.adb, what, func(s uiScreen) bool {
-		if s.pkg() != androidPackage {
-			dismissForeignApp(t, e, s.pkg())
-			return false
-		}
+	pollAppUI(t, e, what, func(s uiScreen) bool {
 		if s.has(withText(failed)) {
 			t.Fatalf("the app failed to save the routes while waiting for %s", what)
 		}

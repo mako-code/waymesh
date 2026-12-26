@@ -4,7 +4,10 @@
 package androidvmtest
 
 import (
+	"bytes"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -152,6 +155,49 @@ esac
 		if got := isTestEmulator(t, adbRunner{path: path, serial: "emulator-5554"}); got != tt.emulator {
 			t.Errorf("boot=%q kernel=%q: emulator=%v, want %v", tt.boot, tt.kernel, got, tt.emulator)
 		}
+	}
+}
+
+func TestThemeChangeWaitsForActivityRecreation(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("requires a POSIX shell")
+	}
+	// The system window can be gone by the time a BACK key reaches Android.
+	// Reject all input, and show the same labels first in Android, then in the app.
+	path := filepath.Join(t.TempDir(), "adb")
+	t.Setenv("TARGET_PACKAGE", androidPackage)
+	const stub = `#!/bin/sh
+case "$*" in
+    "-s emulator-5554 shell rm -f "*) ;;
+    "-s emulator-5554 shell uiautomator dump "*) echo "UI hierchary dumped to: test" ;;
+    "-s emulator-5554 exec-out cat "*)
+        pkg=android
+        if [ -f "$0.seen" ]; then pkg=$TARGET_PACKAGE; fi
+        echo "$pkg" > "$0.seen"
+        printf '<hierarchy><node package="%s" text="Devices" bounds="[0,0][1,1]"/><node text="Connected" bounds="[1,0][2,1]"/></hierarchy>' "$pkg" ;;
+    "-s emulator-5554 exec-out screencap -p")
+        cat "$0.seen" >> "$0.shots"
+        cat "$0.png" ;;
+    *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(path, []byte(stub), 0700); err != nil {
+		t.Fatal(err)
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 1))
+	img.SetNRGBA(0, 0, darkTheme.background)
+	img.SetNRGBA(1, 0, darkTheme.surface)
+	var data bytes.Buffer
+	if err := png.Encode(&data, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".png", data.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	e := &androidEnv{adb: adbRunner{path: path, serial: "emulator-5554"}}
+	waitForThemeColors(t, e, "main", withText("Devices"), withText("Connected"), darkTheme)
+	if got, err := os.ReadFile(path + ".shots"); err != nil || string(got) != androidPackage+"\n" {
+		t.Fatalf("screens sampled: %q, %v", got, err)
 	}
 }
 

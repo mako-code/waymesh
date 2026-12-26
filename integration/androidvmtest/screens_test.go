@@ -90,24 +90,19 @@ func openSettings(t *testing.T, e *androidEnv) {
 	waitForAppNode(t, e, settings, withText(settings))
 }
 
-func dismissForeignApp(t *testing.T, e *androidEnv, pkg string) {
+// A transient system window can disappear before a BACK key lands, sending
+// the app to the background during activity recreation. Wait without input.
+func pollAppUI(t *testing.T, e *androidEnv, what string, step func(uiScreen) bool) {
 	t.Helper()
-	if pkg == vpnDialogsPackage || strings.HasSuffix(pkg, ".permissioncontroller") {
-		return
-	}
-	t.Logf("%s is in front of %s, pressing BACK", pkg, androidPackage)
-	e.adb.shell(t, "input", "keyevent", "KEYCODE_BACK")
+	pollUI(t, e.adb, what, func(s uiScreen) bool {
+		return s.pkg() == androidPackage && step(s)
+	})
 }
 
-// waitForAppNode presses BACK while another app, such as a login browser, is in front.
 func waitForAppNode(t *testing.T, e *androidEnv, what string, match func(uiNode) bool) uiNode {
 	t.Helper()
 	var found uiNode
-	pollUI(t, e.adb, what, func(s uiScreen) bool {
-		if s.pkg() != androidPackage {
-			dismissForeignApp(t, e, s.pkg())
-			return false
-		}
+	pollAppUI(t, e, what, func(s uiScreen) bool {
 		if e.dismissDialog != nil {
 			if action, ok := e.dismissDialog(s); ok {
 				e.dismissDialog = nil
@@ -126,11 +121,7 @@ func waitForConnected(t *testing.T, e *androidEnv) {
 	t.Helper()
 	connected := appString(t, strConnected)
 	vpn := checkedSwitch(withDesc(appString(t, strConnection)))
-	pollUI(t, e.adb, "the VPN switch on with the Connected status", func(s uiScreen) bool {
-		if s.pkg() != androidPackage {
-			dismissForeignApp(t, e, s.pkg())
-			return false
-		}
+	pollAppUI(t, e, "the VPN switch on with the Connected status", func(s uiScreen) bool {
 		return s.has(withText(connected)) && s.has(vpn)
 	})
 }
