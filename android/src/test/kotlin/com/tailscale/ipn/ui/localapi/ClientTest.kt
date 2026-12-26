@@ -23,7 +23,9 @@ import java.io.InputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -352,6 +354,32 @@ class ClientTest {
           )
       uris.verify { Uri.encode(file.Name) }
     }
+  }
+
+  @Test
+  fun cancellingDuringOpenClosesTheStreamWithoutDispatch() = runBlocking {
+    val upload = Job()
+    val app = mock<libtailscale.Application>()
+    val client = Client(CoroutineScope(upload)) { app }
+    val resolver = mock<ContentResolver>()
+    val context = mock<Context> { on { contentResolver } doReturn resolver }
+    val file = Ipn.OutgoingFile(Name = "a.txt", DeclaredSize = 1).apply { uri = mock() }
+    val stream = mock<InputStream>()
+    val closed = CompletableDeferred<Unit>()
+    whenever(stream.close()).thenAnswer { closed.complete(Unit) }
+    whenever(resolver.openInputStream(file.uri)).thenAnswer {
+      upload.cancel()
+      stream
+    }
+    Mockito.mockStatic(Uri::class.java).use { uris ->
+      uris.`when`<String> { Uri.encode(file.Name) }.thenReturn(file.Name)
+      client.putTaildropFiles(context, "peer", listOf(file), { true }) {
+        error("Unexpected callback after cancellation")
+      }
+    }
+    withTimeout(5_000) { closed.await() }
+    verify(stream).close()
+    verifyNoInteractions(app)
   }
 
   @Test

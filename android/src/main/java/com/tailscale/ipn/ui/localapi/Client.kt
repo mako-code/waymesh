@@ -20,6 +20,7 @@ import kotlin.reflect.KType
 import kotlin.reflect.typeOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.MissingFieldException
@@ -210,6 +211,8 @@ class Client(
             responseHandler = responseHandler,
         )
         .execute()
+        // Cancellation before dispatch skips the request's finally. The adapters close only once.
+        .invokeOnCompletion { cause -> if (cause != null) parts.close() }
   }
 
   fun getFavorites(responseHandler: (Result<Favorites>) -> Unit) {
@@ -263,8 +266,8 @@ private class Request<T>(
   }
 
   @OptIn(ExperimentalSerializationApi::class)
-  fun execute() {
-    scope.launch(Dispatchers.IO) {
+  fun execute(): Job {
+    return scope.launch(Dispatchers.IO) {
       val response: Result<T> =
           try {
             val app =
