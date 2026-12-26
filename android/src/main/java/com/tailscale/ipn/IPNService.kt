@@ -16,12 +16,15 @@ import android.system.OsConstants
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.notifier.Notifier
+import com.tailscale.ipn.ui.viewModel.AccountMutations
 import com.tailscale.ipn.ui.viewModel.AppRules
 import com.tailscale.ipn.update.UpdateReconnect
 import com.tailscale.ipn.util.TSLog
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -54,8 +57,11 @@ open class IPNService : VpnService() {
   private val packageChanges =
       object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-          if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+          if (!intent.changesPackageRules()) return
           val current = tunnel ?: return
+          if (intent.action == Intent.ACTION_PACKAGE_REMOVED) {
+            intent.data?.schemeSpecificPart?.let(current.removals::record)
+          }
           // Let the tunnel loop compare effective UIDs. Filtering on a transient
           // edit here could lose the event if that edit is rolled back.
           scope.launch(nativeCommands) {
@@ -76,6 +82,7 @@ open class IPNService : VpnService() {
   private inner class Tunnel : libtailscale.IPNService, libtailscale.VPNPolicyCheck {
     private val id = UUID.randomUUID().toString()
     private lateinit var building: InstalledPolicy
+    val removals = PackageRemovals()
 
     override fun id() = id
 
@@ -83,16 +90,24 @@ open class IPNService : VpnService() {
 
     override fun newBuilderIfNeeded(): VPNServiceBuilder? {
       if (tunnel !== this) return null
+      val removed = removals.beforeLookup()
       val desired = app.currentBuilderPolicy().resolve(packageManager)
-      if (!app.installedPolicy.needsBuilderRefresh(desired)) return null
-      return createBuilder(desired)
+      if (app.installedPolicy.needsBuilderRefresh(desired, removed)) {
+        return createBuilder(desired, removed)
+      }
+      removals.applied()
+      return null
     }
 
     // Go serializes newBuilder and updateVpnStatus on the tunnel event loop.
-    override fun newBuilder() = createBuilder(app.currentBuilderPolicy().resolve(packageManager))
+    override fun newBuilder(): VPNServiceBuilder {
+      val removed = removals.beforeLookup()
+      return createBuilder(app.currentBuilderPolicy().resolve(packageManager), removed)
+    }
 
-    private fun createBuilder(desired: InstalledPolicy): VPNServiceBuilder {
-      val (builder, applied) = desired.applyPackages(app.installedPolicy.value, ::newAndroidBuilder)
+    private fun createBuilder(desired: InstalledPolicy, removed: Set<String>): VPNServiceBuilder {
+      val (builder, applied) =
+          desired.applyPackages(app.installedPolicy.value, removed, ::newAndroidBuilder)
       building = applied
       return VPNServiceBuilder(builder, desired.policy.inheritNamedDns)
     }
@@ -100,7 +115,10 @@ open class IPNService : VpnService() {
     override fun updateVpnStatus(status: Boolean) {
       synchronized(this@IPNService) {
         if (status && tunnel !== this) return
-        if (status) app.tunnelWasActive = true
+        if (status) {
+          removals.applied()
+          app.tunnelWasActive = true
+        }
         app.getAppScopedViewModel().setVpnActive(status)
         app.installedPolicy.value = if (status) building else null
         if (status) UpdateReconnect.onTunnelActive(app.toolsPrefs())
@@ -250,16 +268,18 @@ open class IPNService : VpnService() {
                 }
         if (active.value) START_STICKY else START_NOT_STICKY
       }
+      ACTION_RESUME_AFTER_UPDATE,
       ACTION_START_VPN -> {
-        // A delivery can race with a manual stop or a newer pause.
+        // A queued recovery can arrive before the account change has replied.
+        val update = intent.action == ACTION_RESUME_AFTER_UPDATE
+        val automatic = intent.hasExtra(AUTO_DEADLINE)
+        val expected = intent.getLongExtra(AUTO_DEADLINE, -1)
         if (
-            intent.hasExtra(AUTO_DEADLINE) &&
-                !allowAutomaticStart(
-                    Everyday.held(),
-                    Everyday.deadline(),
-                    intent.getLongExtra(AUTO_DEADLINE, -1),
-                )
+            (update || expected > 0) && AccountMutations.state.value.identity == null ||
+                update && !UpdateReconnect.pending(app.toolsPrefs()) ||
+                automatic && !allowAutomaticStart(Everyday.held(), Everyday.deadline(), expected)
         ) {
+          if (update) UpdateReconnect.onStartFailed()
           if (!tunnelRequested && loginTimeout == null) {
             // This start came through startForegroundService(). Stopping before entering the
             // foreground crashes the process.
@@ -270,7 +290,7 @@ open class IPNService : VpnService() {
           return if (tunnelRequested) START_STICKY else START_NOT_STICKY
         }
         if (!showForegroundNotification()) return failedStart()
-        requestTunnel(automatic = intent.hasExtra(AUTO_DEADLINE))
+        requestTunnel(automatic = automatic)
         START_STICKY
       }
       "android.net.VpnService" -> {
@@ -455,6 +475,7 @@ open class IPNService : VpnService() {
     const val ACTION_PAUSE = "app.waymesh.android.PAUSE"
     const val AUTO_DEADLINE = "automaticDeadline"
     const val ACTION_START_VPN = "app.waymesh.android.START_VPN"
+    const val ACTION_RESUME_AFTER_UPDATE = "app.waymesh.android.RESUME_AFTER_UPDATE"
     const val ACTION_STOP_AT_PLACE = "app.waymesh.android.STOP_AT_PLACE"
     const val ACTION_STOP_FOR_UPDATE = "app.waymesh.android.STOP_FOR_UPDATE"
     const val ACTION_STOP_VPN = "app.waymesh.android.STOP_VPN"
@@ -507,38 +528,39 @@ internal class RunningPreferenceWriter(
     private val onFailure: (Throwable) -> Unit = {
       TSLog.e("IPNService", "Could not update connection preference: ${it.javaClass.simpleName}")
     },
-    private val write: (Boolean, (Result<Unit>) -> Unit) -> Unit,
+    private val write: (Boolean, (Result<Boolean>) -> Unit) -> Unit,
 ) {
   private class Edit(val desired: Boolean) {
-    val done = Job()
+    val done = CompletableDeferred<Result<Boolean>>()
   }
 
   private val commands =
-      Channel<Edit>(Channel.CONFLATED, onUndeliveredElement = { it.done.complete() })
+      Channel<Edit>(Channel.CONFLATED) {
+        it.done.complete(Result.failure(IllegalStateException("Connection request superseded")))
+      }
 
   init {
     scope.launch {
       for (edit in commands) {
-        try {
-          val result =
+        val result =
+            try {
               withTimeoutOrNull(35_000) {
-                awaitSingleCallback<Unit> { done -> write(edit.desired, done) }
-              }
-          if (result == null) onFailure(java.util.concurrent.TimeoutException())
-          else result.onFailure(onFailure)
-        } catch (e: CancellationException) {
-          throw e
-        } catch (e: Exception) {
-          onFailure(e)
-        } finally {
-          edit.done.complete()
-        }
+                awaitSingleCallback<Boolean> { done -> write(edit.desired, done) }
+              } ?: Result.failure(java.util.concurrent.TimeoutException())
+            } catch (e: CancellationException) {
+              edit.done.cancel(e)
+              throw e
+            } catch (e: Exception) {
+              Result.failure(e)
+            }
+        edit.done.complete(result)
+        result.onFailure(onFailure)
       }
     }
   }
 
-  /** The returned job completes when the edit was answered, failed or was superseded. */
-  fun submit(desired: Boolean): Job {
+  /** Service teardown can just join. Changing accounts needs the engine's actual reply. */
+  fun submit(desired: Boolean): Deferred<Result<Boolean>> {
     val edit = Edit(desired)
     commands.trySend(edit)
     return edit.done
@@ -583,6 +605,33 @@ internal fun UninitializedApp.currentBuilderPolicy() =
           .withPackageDefaults(packageName, builtInDisallowedPackageNames)
     }
 
+// Android can label a reinstall that kept its data as a replacement. Recheck
+// every addition, but ignore the temporary removal during a normal upgrade.
+internal fun Intent.changesPackageRules() =
+    action == Intent.ACTION_PACKAGE_ADDED ||
+        (action == Intent.ACTION_PACKAGE_REMOVED && !getBooleanExtra(Intent.EXTRA_REPLACING, false))
+
+// A same-UID reinstall can straddle Android's own package lookup in establish().
+// Acknowledge only removals known before our lookup, and only after success.
+internal class PackageRemovals {
+  private val pending = mutableSetOf<String>()
+  private val checking = mutableSetOf<String>()
+
+  @Synchronized
+  fun record(name: String) {
+    pending.add(name)
+  }
+
+  @Synchronized
+  fun beforeLookup(): Set<String> {
+    checking.addAll(pending)
+    pending.clear()
+    return checking
+  }
+
+  fun applied() = checking.clear()
+}
+
 // Compare the configured names as a set. Even a redundant establish() can interrupt traffic.
 internal data class BuilderPolicy(
     val packages: Set<String>,
@@ -597,7 +646,14 @@ internal data class BuilderPolicy(
               try {
                 put(name, manager.getPackageUid(name, 0))
               } catch (_: PackageManager.NameNotFoundException) {
-                // Some Android versions silently accept missing names in the builder.
+                // A restricted profile may still use the app after the owner uninstalls it.
+                // Android resolves the submitted name independently for each such user.
+                try {
+                  manager.getPackageUid(name, PackageManager.MATCH_UNINSTALLED_PACKAGES)
+                  put(name, null)
+                } catch (_: PackageManager.NameNotFoundException) {
+                  // Unknown to Android. A later install will trigger a fresh lookup.
+                }
               }
             }
           },
@@ -615,31 +671,33 @@ internal data class BuilderPolicy(
 // second edit while the first refresh is waiting for the native event loop.
 internal class InstalledPolicy(
     val policy: BuilderPolicy,
-    val uids: Map<String, Int>,
+    val uids: Map<String, Int?>,
     val submitted: List<String> = uids.keys.toList(),
+    private val rejected: Set<String> = emptySet(),
 ) {
   // AOSP Vpn.updateLinkPropertiesInPlaceIfPossible compares ordered names,
   // but builds routes from a set of UIDs. On a rapid reinstall, change the
   // order (or repeat a singleton) to avoid reusing stale ranges without
   // temporarily dropping any app from its intended list.
-  private fun namesFor(previous: InstalledPolicy?): List<String> =
+  private fun namesFor(previous: InstalledPolicy?, removed: Set<String>): List<String> =
       when {
         previous == null ||
             policy.include != previous.policy.include ||
-            uids.keys != previous.uids.keys -> submitted
-        uids == previous.uids -> previous.submitted
-        uids.size > 1 -> previous.submitted.reversed()
+            submitted.toSet() != previous.submitted.toSet() -> submitted
+        uids == previous.uids && submitted.none { it in removed } -> previous.submitted
+        submitted.size > 1 -> previous.submitted.reversed()
         previous.submitted.size == 1 -> submitted + submitted
         else -> submitted
       }
 
   fun applyPackages(
       previous: InstalledPolicy?,
+      removed: Set<String> = emptySet(),
       create: () -> VpnService.Builder,
   ): Pair<VpnService.Builder, InstalledPolicy> {
     var available = this
     while (true) {
-      val names = available.namesFor(previous)
+      val names = available.namesFor(previous, removed)
       val builder = create()
       val missing = mutableSetOf<String>()
       for (name in names) {
@@ -651,13 +709,18 @@ internal class InstalledPolicy(
         }
       }
       if (missing.isEmpty())
-          return builder to InstalledPolicy(available.policy, available.uids, names)
-      // An uninstall raced the lookup. The accepted subset could match the old
-      // list again. Each retry drops the missing names and uses a fresh builder.
+          return builder to
+              InstalledPolicy(available.policy, available.uids, names, available.rejected)
+      // Recheck a real UID that vanished during the build once. If Android still
+      // rejects it, wait for a package or settings change instead of looping.
+      val vanished = missing.filterTo(mutableSetOf()) { available.uids[it] != null }
+      val retry = vanished - previous?.rejected.orEmpty()
       available =
           InstalledPolicy(
-              policy.copy(packages = available.policy.packages - missing),
-              available.uids - missing,
+              policy.copy(packages = available.policy.packages - retry),
+              available.uids - vanished,
+              available.submitted - missing,
+              available.rejected + vanished,
           )
     }
   }
@@ -665,12 +728,14 @@ internal class InstalledPolicy(
 
 internal fun MutableStateFlow<InstalledPolicy?>.needsBuilderRefresh(
     desired: InstalledPolicy,
+    removed: Set<String> = emptySet(),
 ): Boolean {
   val installed = value ?: return false
   if (
       installed.policy.include != desired.policy.include ||
           installed.policy.inheritNamedDns != desired.policy.inheritNamedDns ||
-          installed.uids != desired.uids
+          installed.uids != desired.uids ||
+          installed.submitted.any { it in removed }
   )
       return true
   // The collector may miss a brief return to the installed rules while Go

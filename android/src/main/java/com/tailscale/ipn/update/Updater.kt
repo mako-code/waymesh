@@ -35,9 +35,12 @@ import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -239,11 +242,12 @@ internal class UpdateRequest {
 /** The activity and policy observer update this gate on the main thread. */
 internal class UpdateLifecycle(
     private val managed: StateFlow<Boolean>,
-    private val restore: () -> Unit,
+    private val initialize: () -> Unit,
     private val withdraw: () -> Unit,
+    private val restoreRelease: () -> Unit,
 ) {
   private var initialized = false
-  private var resumed = false
+  @Volatile private var pause: CompletableDeferred<Unit>? = null
   private val _ready = MutableStateFlow(false)
   val ready: StateFlow<Boolean> = _ready
 
@@ -257,22 +261,65 @@ internal class UpdateLifecycle(
     if (!initialized) {
       // Settings may become eligible without another resume. Restore orphaned sessions and start
       // observing even on a managed first open, before enabling any manual operation.
-      restore()
+      initialize()
       initialized = true
       scope.launch(Dispatchers.Main.immediate) {
         managed.collect {
-          _ready.value = resumed && !it
+          if (!it) restoreRelease()
+          _ready.value = pause != null && !it
           if (it) withdraw()
         }
       }
     }
-    resumed = true
+    val paused = CompletableDeferred<Unit>()
+    pause = paused
     _ready.value = !managed.value
     try {
       open()
     } finally {
-      resumed = false
       _ready.value = false
+      pause = null
+      paused.complete(Unit)
+    }
+  }
+
+  /** A pause interrupts preparation and restores the VPN, leaving the verified session open. */
+  suspend fun commitWhenReady(
+      releaseExitNode: suspend (onStopping: () -> Unit) -> Boolean,
+      restoreTunnel: suspend (onClosed: () -> Unit) -> Unit,
+      commit: () -> Boolean,
+  ) = coroutineScope {
+    // Android removes the network rules shortly after each close. The timer belongs to the install
+    // so it keeps running across a pause, even if the VPN cannot restart.
+    var settling: Job? = null
+    fun onClosed() {
+      settling?.cancel()
+      settling = launch(start = CoroutineStart.UNDISPATCHED) { delay(1_500) }
+    }
+
+    while (true) {
+      ready.first { it }
+      val paused = pause ?: continue
+      var stopping = false
+      val preparation =
+          async(start = CoroutineStart.LAZY) {
+            if (releaseExitNode { stopping = true }) onClosed()
+            stopping = false
+            settling?.join()
+          }
+      // Revoke the service's stop authorization on pause, even across a quick resume.
+      val onPause = paused.invokeOnCompletion { preparation.cancel() }
+      try {
+        preparation.join()
+      } finally {
+        onPause.dispose()
+      }
+      if (!paused.isCompleted && ready.value) {
+        preparation.await()
+        if (commit()) return@coroutineScope
+      }
+      // If the service had already claimed the stop, restore may be first to observe the close.
+      restoreTunnel { if (stopping) onClosed() }
     }
   }
 }
@@ -314,7 +361,9 @@ internal object Updater {
 
   private val confirmation = MutableStateFlow<Confirmation?>(null)
 
-  private val lifecycle = UpdateLifecycle(MDMSettings.isMDMConfiguredFlow, ::restore, ::withdraw)
+  private val lifecycle =
+      UpdateLifecycle(MDMSettings.isMDMConfiguredFlow, ::initialize, ::withdraw, ::restoreRelease)
+  val ready = lifecycle.ready
   private var checking: Job? = null
   private var installing: Job? = null
   private val installs = Mutex()
@@ -374,7 +423,7 @@ internal object Updater {
         check(quiet = true)
   }
 
-  private fun eligible() = lifecycle.ready.value && isSupported(app)
+  private fun eligible() = ready.value && isSupported(app)
 
   @Synchronized
   private fun takeConfirmation(prompt: Confirmation): Intent? {
@@ -398,7 +447,7 @@ internal object Updater {
   }
 
   @Synchronized
-  private fun restore() {
+  private fun initialize() {
     _automatic.value = prefs.getBoolean(AUTOMATIC, true)
     // An install that was still pending when Android ended the process. Opening the app closed
     // Android's prompt.
@@ -409,6 +458,10 @@ internal object Updater {
           forgetSession()
           abandon(it)
         }
+  }
+
+  @Synchronized
+  private fun restoreRelease() {
     if (_state.value !is UpdateState.Idle || !isSupported(app)) return
     val found =
         prefs.getString(FOUND, null)?.let {
@@ -506,23 +559,25 @@ internal object Updater {
       session = createSession(release)
       installer.openSession(session).use { target ->
         download(release, target, request)
-        // Installing can turn the VPN off. Never do that behind the user's back.
-        lifecycle.ready.first { it }
-        context.ensureActive()
-        kotlin.check(eligible())
-        releaseExitNode(session)
         val sender = statusSender(session)
-        synchronized(this) {
+        lifecycle.commitWhenReady({ releaseExitNode(session, it) }, ::restoreTunnel) {
+          synchronized(this) {
+            context.ensureActive()
+            kotlin.check(isSupported(app))
+            prefs.edit { putInt(SESSION, session) }
+            if (!ready.value) {
+              forgetSession()
+              return@commitWhenReady false
+            }
+            pending = result
+            _state.value = UpdateState.Installing(release)
+          }
+          // Binder may block. Keep cancel() responsive and this job responsible for cleanup
+          // until Android returns a final result, even if cancellation races commit().
           context.ensureActive()
-          kotlin.check(eligible())
-          prefs.edit { putInt(SESSION, session) }
-          pending = result
-          _state.value = UpdateState.Installing(release)
+          target.commit(sender)
+          true
         }
-        // Binder may block. Keep cancel() responsive and this job responsible for cleanup
-        // until Android returns a final result, even if cancellation races commit().
-        context.ensureActive()
-        target.commit(sender)
       }
       if (result.await() == PackageInstaller.STATUS_SUCCESS) return
     } catch (e: Exception) {
@@ -627,29 +682,30 @@ internal object Updater {
   // Android 10 and later can cut an app off from the network when it is replaced while its VPN
   // carries all traffic, until the phone restarts. Disconnect first. The VPN returns after the
   // update.
-  private suspend fun releaseExitNode(session: Int) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+  private suspend fun releaseExitNode(session: Int, onStopping: () -> Unit): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
     val active = app.getAppScopedViewModel().vpnActive
-    if (Notifier.prefs.value?.activeExitNodeID == null) return
-    val stopped =
-        UpdateReconnect.stop(prefs, active, session, lifecycle.ready) {
-          eligible() &&
-              app.startService(
-                  Intent(app, IPNService::class.java)
-                      .setAction(IPNService.ACTION_STOP_FOR_UPDATE)
-                      .putExtra(UpdateReconnect.STOP_SESSION, session),
-              ) != null
-        }
-    // Android removes the VPN's network rules shortly after the tunnel closes.
-    if (stopped) delay(1_500)
+    if (Notifier.prefs.value?.activeExitNodeID == null) return false
+    return UpdateReconnect.stop(prefs, active, session, ready) {
+      // A pause can race the durable recovery write in stop().
+      if (!ready.value) throw CancellationException("Paused before stopping the VPN")
+      onStopping()
+      isSupported(app) &&
+          app.startService(
+              Intent(app, IPNService::class.java)
+                  .setAction(IPNService.ACTION_STOP_FOR_UPDATE)
+                  .putExtra(UpdateReconnect.STOP_SESSION, session),
+          ) != null
+    }
   }
 
   private fun recover() {
     app.applicationScope.launch { installs.withLock { restoreTunnel() } }
   }
 
-  private suspend fun restoreTunnel() {
+  private suspend fun restoreTunnel(onClosed: () -> Unit = {}) {
     UpdateReconnect.restore(prefs, app.getAppScopedViewModel().vpnActive) {
+      onClosed()
       Everyday.reconnectAfterUpdate(app, wasActive = true)
     }
   }
@@ -699,6 +755,7 @@ internal object Updater {
 // Only the live install can authorize a stop. Recovery survives that job and even process death.
 internal object UpdateReconnect {
   private const val KEY = "updateReconnect"
+  private const val TUNNEL_TIMEOUT_MS = 5_000L
   const val STOP_SESSION = "updateSession"
 
   private class Stop(val session: Int, val owner: Job, val ready: StateFlow<Boolean>) {
@@ -779,9 +836,11 @@ internal object UpdateReconnect {
       ready: StateFlow<Boolean>,
       dispatch: () -> Boolean,
   ): Boolean {
-    return withTimeoutOrNull(5_000) {
-      // An immediate retry must not commit while the previous attempt's VPN is still coming up.
-      if (!active.value) starting.first { !it }
+    // Let a previous restart finish before starting the replacement tunnel's own stop timeout.
+    if (!active.value) {
+      withTimeoutOrNull(TUNNEL_TIMEOUT_MS) { starting.first { !it } } ?: throw ExitNodeException()
+    }
+    return withTimeoutOrNull(TUNNEL_TIMEOUT_MS) {
       val stop = Stop(session, currentCoroutineContext().job, ready)
       synchronized(this@UpdateReconnect) {
         stop.owner.ensureActive()

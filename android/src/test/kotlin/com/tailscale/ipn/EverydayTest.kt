@@ -74,21 +74,42 @@ class EverydayTest {
     val active = MutableStateFlow(false)
     var dispatches = 0
     assertFalse(
-        awaitTimedResume(Ipn.State.Stopped, active) {
+        awaitTimedResume(Ipn.State.Stopped, active, requested = false) {
           dispatches++
           true
         },
     )
     assertEquals(12_000L, testScheduler.currentTime)
-    assertFalse(awaitTimedResume(Ipn.State.Starting, active) { error("Already starting") })
+    assertFalse(
+        awaitTimedResume(Ipn.State.Starting, active, requested = true) {
+          error("Already starting")
+        },
+    )
     assertEquals(24_000L, testScheduler.currentTime)
-    val resumed = async { awaitTimedResume(Ipn.State.Running, active) { error("Already running") } }
+    val resumed = async {
+      awaitTimedResume(Ipn.State.Running, active, requested = true) { error("Already running") }
+    }
     yield()
     assertFalse(resumed.isCompleted)
     active.value = true
     assertTrue(resumed.await())
     assertEquals(1, dispatches)
-    assertFalse(awaitTimedResume(Ipn.State.Stopped, active) { false })
+    assertFalse(awaitTimedResume(Ipn.State.Stopped, active, requested = false) { false })
+  }
+
+  @Test
+  fun timedResumeReattachesALostServiceEvenIfTheEngineStillWantsToRun() = runTest {
+    for (state in listOf(Ipn.State.Starting, Ipn.State.Running)) {
+      val active = MutableStateFlow(false)
+      assertTrue(canResume(55, 55, "work", "work", state))
+      assertTrue(
+          awaitTimedResume(state, active, requested = false) {
+            active.value = true
+            true
+          },
+      )
+      assertTrue(awaitTimedResume(state, active, requested = false) { error("Already up") })
+    }
   }
 
   @Test
@@ -171,9 +192,13 @@ class EverydayTest {
     assertFalse(canResume(55, 56, "work", "work", Ipn.State.Stopped))
     assertFalse(canResume(55, 0, "work", "work", Ipn.State.Stopped))
     assertFalse(canResume(55, 55, "home", "work", Ipn.State.Stopped))
-    for (state in Ipn.State.entries.filter { it != Ipn.State.Stopped }) assertFalse(
-        canResume(55, 55, "work", "work", state),
-    )
+    for (state in Ipn.State.entries) {
+      assertFalse(canResume(55, 55, "home", "work", state))
+      assertEquals(
+          state in listOf(Ipn.State.Stopped, Ipn.State.Starting, Ipn.State.Running),
+          canResume(55, 55, "work", "work", state),
+      )
+    }
   }
 
   private val rules = ToolsConfig(cellular = true, wifi = true, exceptWifi = "House")

@@ -9,6 +9,7 @@ import com.tailscale.ipn.MemoryPreferences
 import com.tailscale.ipn.UninitializedApp
 import com.tailscale.ipn.allowAutomaticStart
 import com.tailscale.ipn.toolsPrefs
+import com.tailscale.ipn.ui.dataSource.switchAfterPause
 import java.io.IOException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,6 +27,7 @@ import org.junit.Test
 import org.mockito.Mockito.CALLS_REAL_METHODS
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -292,6 +294,50 @@ class UpdateReconnectTest {
     active.value = true
     UpdateReconnect.afterReplacement(prefs, active.value, wasActive = true) { error("Already up") }
     assertFalse(UpdateReconnect.pending(prefs))
+  }
+
+  @Test
+  fun pendingRecoveryBelongsToTheAccountThatWasStopped() = runTest {
+    val app = mock<UninitializedApp>()
+    whenever(app.toolsPrefs()).thenReturn(prefs)
+    whenever(app.retireAccountRecovery()).thenCallRealMethod()
+    active.value = false
+    var cancellations = 0
+    val tools = EverydayTools({ if (it) cancellations++ }) { prefs }
+    mockStatic(Class.forName("com.tailscale.ipn.EverydayKt"), CALLS_REAL_METHODS).use { functions ->
+      functions.`when`<EverydayTools> { Everyday }.thenReturn(tools)
+      for (destination in listOf(true, false, null)) {
+        UpdateReconnect.afterReplacement(prefs, active = false, wasActive = true) { false }
+        prefs.edit().putLong("resume", 55).putString("owner", "old").apply()
+        var pauses = 0
+        val result =
+            switchAfterPause(
+                pause = {
+                  pauses++
+                  Result.success(false)
+                },
+                switch = { Result.failure(IOException("lost reply")) },
+                destinationIsCurrent = { destination },
+                reconnect = { error("queued resume must not follow the switch") },
+                keepOff = tools::paused,
+                retireRecovery = app::retireAccountRecovery,
+            )
+        assertTrue(result.isFailure)
+        val original = destination == false
+        assertEquals(if (original) 1 else 2, pauses)
+        assertEquals(original, allowAutomaticStart(tools.held(), tools.deadline(), 55))
+        assertEquals(original, UpdateReconnect.pending(prefs))
+        var starts = 0
+        UpdateReconnect.restore(prefs, active) {
+          starts++
+          true
+        }
+        assertEquals(if (original) 1 else 0, starts)
+        UpdateReconnect.clear(prefs)
+      }
+    }
+    assertEquals(2, cancellations)
+    verify(app, org.mockito.kotlin.times(2)).tunnelWasActive = false
   }
 
   @Test

@@ -76,8 +76,11 @@ class UserSwitcherDataSourceImpl : UserSwitcherDataSource {
               currentProfile = {
                 awaitSingleCallback<IpnLocal.LoginProfile>(client::currentProfile).map { it.ID }
               },
-              pause = client::pauseVPN,
-              logout = { awaitSingleCallback(client::logout) },
+              pause = app::pauseForAccountChange,
+              startPending = app.tunnelRequested.value,
+              logout = {
+                awaitSingleCallback(client::logout).onSuccess { app.retireAccountRecovery() }
+              },
           )
       result.onFailure { TSLog.e(tag, "Logout failed: ${it.message}") }
       scope.launch { completionHandler(result) }
@@ -102,14 +105,15 @@ class UserSwitcherDataSourceImpl : UserSwitcherDataSource {
       val client = Client(this)
       val result =
           switchAfterPause(
-              pause = client::pauseVPN,
+              pause = app::pauseForAccountChange,
               switch = { awaitSingleCallback { client.switchProfile(profile, it) } },
               destinationIsCurrent = {
-                awaitSingleCallback(client::currentProfile).getOrNull()?.ID == profile.ID
+                awaitSingleCallback(client::currentProfile).getOrNull()?.let { it.ID == profile.ID }
               },
               // The service checks the hold and pause again when Android delivers the start.
               reconnect = if (reconnect) ({ app.startAutomaticVPN() }) else null,
               keepOff = { keepOffAfterSwitch(session, Everyday.held(), Everyday.paused()) },
+              retireRecovery = app::retireAccountRecovery,
           )
       result.onFailure { TSLog.e(tag, "Account switch: ${it.message}") }
       scope.launch { completionHandler(result) }
@@ -117,7 +121,10 @@ class UserSwitcherDataSourceImpl : UserSwitcherDataSource {
   }
 
   override fun addProfile(scope: CoroutineScope, completionHandler: (Result<String>) -> Unit) {
-    Client(scope).addProfile(completionHandler)
+    Client(scope).addProfile { result ->
+      result.onSuccess { App.get().retireAccountRecovery() }
+      completionHandler(result)
+    }
   }
 
   override fun deleteProfile(
@@ -136,12 +143,6 @@ class UserSwitcherDataSourceImpl : UserSwitcherDataSource {
   }
 }
 
-private suspend fun Client.pauseVPN(): Result<Boolean> =
-    awaitSingleCallback<Ipn.Prefs> { done ->
-          editPrefs(Ipn.MaskedPrefs().apply { WantRunning = false }, done)
-        }
-        .map { it.WantRunning }
-
 private suspend fun pauseFailure(pause: suspend () -> Result<Boolean>): Throwable? {
   val wantRunning =
       pause().getOrElse {
@@ -159,9 +160,10 @@ internal class IncompleteProfileSwitch(cause: Throwable) :
 internal suspend fun switchAfterPause(
     pause: suspend () -> Result<Boolean>,
     switch: suspend () -> Result<String>,
-    destinationIsCurrent: suspend () -> Boolean,
+    destinationIsCurrent: suspend () -> Boolean?,
     reconnect: (() -> Boolean)?,
     keepOff: () -> Boolean,
+    retireRecovery: () -> Unit,
 ): Result<String> {
   pauseFailure(pause)?.let {
     return Result.failure(it)
@@ -170,10 +172,18 @@ internal suspend fun switchAfterPause(
   // Go installs the profile before resetting the backend. A failed reset or lost
   // response can therefore leave the destination's saved WantRunning in effect.
   val error = switched.exceptionOrNull()
-  val switchedToDestination = error == null || destinationIsCurrent()
-  // Disconnect or Pause can arrive during either request. Only restore our tunnel
-  // if still wanted, including when the original account is still current.
+  val switchedToDestination = if (error == null) true else destinationIsCurrent()
+  // Capture a pause that arrived during either request before invalidating its deadline.
   val stayOff = keepOff()
+  if (switchedToDestination != false) retireRecovery()
+  // When neither reply arrived, we can't safely start either account. Still honour a stop.
+  if (switchedToDestination == null) {
+    if (stayOff)
+        pauseFailure(pause)?.let {
+          return Result.failure(it)
+        }
+    return switched
+  }
   val accepted = if (stayOff) null else reconnect?.invoke()
   if (!switchedToDestination) return switched
   if (accepted == false) return Result.failure(SwitchedProfileVpnFailure(reconnect = true))
@@ -224,6 +234,7 @@ internal suspend fun logoutAfterDisconnect(
     vpnActive: StateFlow<Boolean>,
     currentProfile: suspend () -> Result<String>,
     pause: suspend () -> Result<Boolean>,
+    startPending: Boolean = false,
     logout: suspend () -> Result<String>,
 ): Result<String> {
   fun idle(session: Ipn.State, active: Boolean) =
@@ -232,7 +243,7 @@ internal suspend fun logoutAfterDisconnect(
           session != Ipn.State.Starting &&
           session != Ipn.State.Stopping
 
-  if (idle(state.value, vpnActive.value)) return logout()
+  if (!startPending && idle(state.value, vpnActive.value)) return logout()
 
   val owner =
       currentProfile().getOrElse {

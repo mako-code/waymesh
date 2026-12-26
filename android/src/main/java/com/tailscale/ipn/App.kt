@@ -280,14 +280,10 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     RunningPreferenceWriter(applicationScope) { desired, completion ->
       Client(applicationScope).editPrefs(Ipn.MaskedPrefs().apply { WantRunning = desired }) { result
         ->
-        completion(result.map { Unit })
+        completion(result.map { it.WantRunning })
       }
     }
   }
-
-  // Set while IPNService holds or is starting a tunnel. The engine also runs without one, for
-  // example for sign-in or sharing.
-  internal val tunnelRequested = MutableStateFlow(false)
 
   /**
    * Returns a job that completes once the engine has answered, or a newer request replaced this.
@@ -296,6 +292,10 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     if (!wantRunning) tunnelWasActive = false
     return runningPreferences.submit(wantRunning)
   }
+
+  // The local API edits whichever profile is current when the request reaches Go.
+  // An accepted resume must finish before the pause that permits a profile change.
+  internal suspend fun pauseForAccountChange() = runningPreferences.submit(false).await()
 
   @android.annotation.SuppressLint("UseKtx") // The KTX editor discards the commit result.
   @Throws(IOException::class, GeneralSecurityException::class)
@@ -618,6 +618,9 @@ open class UninitializedApp : Application() {
   // An incoming boundary event can wake a cold process without a tunnel.
   fun hasActiveVpn(): Boolean = backendStarted() && appViewModel.vpnActive.value
 
+  // The backend can be running for sign-in or sharing without a VPN service.
+  internal val tunnelRequested = MutableStateFlow(false)
+
   protected fun setUnprotectedInstance(instance: UninitializedApp) {
     appInstance = instance
   }
@@ -654,6 +657,8 @@ open class UninitializedApp : Application() {
   }
 
   fun startForegroundForLogin() {
+    // Both custom-server and auth-key sign-ins can have installed a new, blank profile.
+    retireAccountRecovery()
     // Android 14 grants the systemExempted type only after VPN consent. Without it startForeground
     // fails, and a foreground start that never enters the foreground crashes the process.
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !hasVpnConsent()) return
@@ -674,14 +679,19 @@ open class UninitializedApp : Application() {
 
   internal fun startAutomaticVPN(deadline: Long = 0) = sendVpnStart(deadline)
 
+  internal fun startAfterUpdate() = sendVpnStart(0, IPNService.ACTION_RESUME_AFTER_UPDATE)
+
   // Success means Android accepted the command. The service and the engine
   // report whether a tunnel actually came up.
-  private fun sendVpnStart(deadline: Long?): Boolean {
+  private fun sendVpnStart(
+      deadline: Long?,
+      command: String = IPNService.ACTION_START_VPN,
+  ): Boolean {
     try {
       if (android.net.VpnService.prepare(this) == null) {
         val intent =
             Intent(this, IPNService::class.java).apply {
-              action = IPNService.ACTION_START_VPN
+              action = command
               if (deadline != null) putExtra(IPNService.AUTO_DEADLINE, deadline)
             }
         // Automatic requests carry a deadline. They must never replace a manual start.
@@ -700,9 +710,24 @@ open class UninitializedApp : Application() {
     return false
   }
 
+  // Neither a queued timed start nor an update retry may follow us to another account.
+  internal fun retireAccountRecovery() {
+    synchronized(UpdateReconnect) {
+      if (!hasActiveVpn()) tunnelWasActive = false
+      UpdateReconnect.clear(toolsPrefs())
+    }
+    Everyday.clearPause()
+  }
+
   fun stopVPN(): Boolean {
     val started = backendStarted()
-    if (started && !sendVpnCommand(IPNService.ACTION_STOP_VPN)) {
+    if (
+        started &&
+            !sendVpnCommand(IPNService.ACTION_STOP_VPN) &&
+            (hasActiveVpn() ||
+                tunnelRequested.value ||
+                (!Everyday.paused() && !UpdateReconnect.pending(toolsPrefs())))
+    ) {
       notifyVpnFailure(R.string.vpn_stop_failed)
       return false
     }

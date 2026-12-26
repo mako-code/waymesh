@@ -108,6 +108,9 @@ internal fun networkAction(
       else -> null
     }
 
+private fun Ipn.State.canResumeTunnel() =
+    this == Ipn.State.Stopped || this == Ipn.State.Starting || this == Ipn.State.Running
+
 internal fun canResume(
     expected: Long,
     current: Long,
@@ -119,7 +122,7 @@ internal fun canResume(
         expected == current &&
         owner.isNotBlank() &&
         owner == scheduled &&
-        state == Ipn.State.Stopped
+        state.canResumeTunnel()
 
 internal fun allowAutomaticStart(held: Boolean, deadline: Long, expected: Long) =
     !held && expected >= 0 && deadline == expected
@@ -136,7 +139,14 @@ internal val Everyday = EverydayTools { UninitializedApp.get().toolsPrefs() }
 
 private const val RESUME_WORK = "waymesh-resume"
 
-internal class EverydayTools(preferences: () -> SharedPreferences) {
+internal class EverydayTools(
+    private val onPauseCleared: (cancelWork: Boolean) -> Unit = { cancelWork ->
+      val app = UninitializedApp.get()
+      if (cancelWork) WorkManager.getInstance(app).cancelUniqueWork(RESUME_WORK)
+      WaymeshWidget.refresh(app)
+    },
+    preferences: () -> SharedPreferences,
+) {
   private val prefs by lazy(preferences)
   private val json = Json { ignoreUnknownKeys = true }
   val revision = MutableStateFlow(0)
@@ -238,9 +248,8 @@ internal class EverydayTools(preferences: () -> SharedPreferences) {
       remove("owner")
     }
     // Clear the token first. Even a worker already in flight must fail the deadline check.
-    if (cancelWork) WorkManager.getInstance(UninitializedApp.get()).cancelUniqueWork(RESUME_WORK)
     revision.update { it + 1 }
-    WaymeshWidget.refresh(UninitializedApp.get())
+    onPauseCleared(cancelWork)
   }
 
   fun held() = prefs.getBoolean("manualStop", false)
@@ -419,17 +428,18 @@ internal class EverydayTools(preferences: () -> SharedPreferences) {
           held(),
           deadline(),
           app.isAnotherVpnActive(),
-      ) && app.startAutomaticVPN()
+      ) && app.startAfterUpdate()
 }
 
-// WantRunning can move the engine to Starting or Running before Android
-// establishes the tunnel. A retried worker can also arrive during that gap.
+// The engine can still want to run after Android has killed the service. Only a
+// live request in this process can bring back the tunnel without a new dispatch.
 internal suspend fun awaitTimedResume(
     state: Ipn.State,
     active: StateFlow<Boolean>,
+    requested: Boolean,
     request: () -> Boolean,
 ): Boolean {
-  if (state == Ipn.State.Stopped && !request()) return false
+  if ((state == Ipn.State.Stopped || (!active.value && !requested)) && !request()) return false
   return withTimeoutOrNull(12_000) { active.first { it } } == true
 }
 
@@ -442,7 +452,7 @@ class ResumeWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         withTimeoutOrNull(10000) { Notifier.state.first { it != Ipn.State.NoState } }
             ?: return retryOrStop(expected)
     if (expected != Everyday.deadline()) return Result.success()
-    if (state != Ipn.State.Stopped && state != Ipn.State.Starting && state != Ipn.State.Running) {
+    if (!state.canResumeTunnel()) {
       Everyday.clearPause(expected, cancelWork = false)
       return Result.success()
     }
@@ -453,7 +463,7 @@ class ResumeWorker(context: Context, params: WorkerParameters) : CoroutineWorker
       return Result.success()
     }
     val started =
-        awaitTimedResume(state, app.getAppScopedViewModel().vpnActive) {
+        awaitTimedResume(state, app.getAppScopedViewModel().vpnActive, app.tunnelRequested.value) {
           Everyday.resumeIfCurrent(app, expected, account)
         }
     if (!started) return retryOrStop(expected)

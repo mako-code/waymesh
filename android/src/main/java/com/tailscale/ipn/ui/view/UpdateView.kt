@@ -41,6 +41,7 @@ internal fun UpdateView(back: () -> Unit) {
   }
   val state by Updater.state.collectAsStateWithLifecycle()
   val automatic by Updater.automatic.collectAsStateWithLifecycle()
+  val ready by Updater.ready.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val failure = rememberLaunchFailure()
   var allowed by remember { mutableStateOf(context.packageManager.canRequestPackageInstalls()) }
@@ -51,6 +52,7 @@ internal fun UpdateView(back: () -> Unit) {
   UpdateScreen(
       state = state,
       automatic = automatic,
+      ready = ready,
       allowed = allowed,
       isTv = isAndroidTV(),
       back = back,
@@ -58,7 +60,7 @@ internal fun UpdateView(back: () -> Unit) {
       install = Updater::install,
       cancel = Updater::cancel,
       allow = {
-        if (Updater.isSupported(context))
+        if (Updater.ready.value && Updater.isSupported(context))
             runCatching {
               context.startActivity(
                   Intent(
@@ -77,6 +79,7 @@ internal fun UpdateView(back: () -> Unit) {
 private fun UpdateScreen(
     state: UpdateState,
     automatic: Boolean,
+    ready: Boolean,
     allowed: Boolean,
     isTv: Boolean,
     back: () -> Unit,
@@ -135,9 +138,11 @@ private fun UpdateScreen(
             UpdateState.Checking -> Unit
             else ->
                 if (release == null)
-                    PrimaryActionButton(check) { Text(stringResource(R.string.update_check)) }
+                    PrimaryActionButton(check, enabled = ready) {
+                      Text(stringResource(R.string.update_check))
+                    }
                 else if (allowed)
-                    PrimaryActionButton(install) {
+                    PrimaryActionButton(install, enabled = ready) {
                       Text(
                           stringResource(
                               if (state is UpdateState.Failed) R.string.try_again
@@ -145,12 +150,17 @@ private fun UpdateScreen(
                           ),
                       )
                     }
-                else PrimaryActionButton(allow) { Text(stringResource(R.string.update_allow)) }
+                else
+                    PrimaryActionButton(allow, enabled = ready) {
+                      Text(stringResource(R.string.update_allow))
+                    }
           }
           release?.let { OpenURLButton(stringResource(R.string.update_notes), it.notes) }
           // The offered release may have been replaced since.
           if (state is UpdateState.Available || state is UpdateState.Failed && release != null)
-              TextButton(onClick = check) { Text(stringResource(R.string.update_check)) }
+              TextButton(onClick = check, enabled = ready) {
+                Text(stringResource(R.string.update_check))
+              }
         }
       }
       Spacer(Modifier.height(12.dp))
@@ -159,6 +169,7 @@ private fun UpdateScreen(
             R.string.update_automatic,
             subtitle = stringResource(R.string.update_automatic_detail),
             isOn = automatic,
+            enabled = ready,
             onToggle = setAutomatic,
         )
       }

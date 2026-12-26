@@ -3,6 +3,7 @@
 
 package com.tailscale.ipn.ui.dataSource
 
+import com.tailscale.ipn.RunningPreferenceWriter
 import com.tailscale.ipn.ui.model.Ipn
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -61,6 +62,7 @@ class LogoutTest {
           destinationIsCurrent = { error("unexpected profile read") },
           reconnect = { error("late switch restarted the tunnel") },
           keepOff = { keepOffAfterSwitch(Ipn.State.Running, held, paused = false) },
+          retireRecovery = { assertTrue(held) },
       )
     }
     runCurrent()
@@ -90,6 +92,10 @@ class LogoutTest {
               },
               reconnect = { error("restarted a paused tunnel") },
               keepOff = { keepOffAfterSwitch(Ipn.State.Starting, held = false, paused) },
+              retireRecovery = {
+                assertTrue(destination)
+                paused = false
+              },
           )
       if (destination) {
         assertEquals(2, pauses)
@@ -102,6 +108,66 @@ class LogoutTest {
   }
 
   @Test
+  fun aQueuedResumeCannotLandOnTheNextAccount() = runTest {
+    val writes = mutableListOf<String>()
+    lateinit var reply: (Result<Boolean>) -> Unit
+    val writer =
+        RunningPreferenceWriter(backgroundScope) { desired, done ->
+          writes.add("$owner=$desired")
+          reply = done
+        }
+    writer.submit(true)
+    runCurrent()
+    val result = async {
+      switchAfterPause(
+          pause = { writer.submit(false).await() },
+          switch = {
+            owner = "two"
+            Result.success("done")
+          },
+          destinationIsCurrent = { error("unexpected profile read") },
+          reconnect = { error("resumed the wrong account") },
+          keepOff = { true },
+          retireRecovery = {},
+      )
+    }
+    runCurrent()
+    assertEquals(listOf("one=true"), writes)
+    reply(Result.success(true))
+    runCurrent()
+    assertEquals(listOf("one=true", "one=false"), writes)
+    reply(Result.success(false))
+    runCurrent()
+    assertEquals(listOf("one=true", "one=false", "two=false"), writes)
+    reply(Result.success(false))
+    assertEquals("done", result.await().getOrThrow())
+  }
+
+  @Test
+  fun aStoppedAccountStillWaitsForAnAcceptedStartBeforeLogout() = runTest {
+    active.value = false
+    state.value = Ipn.State.Stopped
+    val answer = CompletableDeferred<Result<Boolean>>()
+    val result = async {
+      logoutAfterDisconnect(
+          state,
+          active,
+          { Result.success(owner) },
+          { answer.await() },
+          startPending = true,
+      ) {
+        requests++
+        Result.success("done")
+      }
+    }
+    runCurrent()
+    assertFalse(result.isCompleted)
+    answer.complete(Result.success(true))
+    assertTrue(result.await().isFailure)
+    assertEquals(0, requests)
+  }
+
+  @Test
   fun failedOrRejectedPausePreventsAnAccountSwitch() = runTest {
     suspend fun attempt(reply: Result<Boolean>) =
         switchAfterPause(
@@ -110,6 +176,7 @@ class LogoutTest {
             destinationIsCurrent = { error("unexpected profile read") },
             reconnect = { error("unexpected reconnect") },
             keepOff = { false },
+            retireRecovery = { error("unexpected retirement") },
         )
     val failure = IllegalStateException()
     assertSame(failure, attempt(Result.failure(failure)).exceptionOrNull())
@@ -133,8 +200,9 @@ class LogoutTest {
               destinationIsCurrent = { error("unexpected profile read") },
               reconnect = null,
               keepOff = { true },
+              retireRecovery = { steps.add("retire") },
           )
-      assertEquals(listOf("pause", "switch", "pause"), steps)
+      assertEquals(listOf("pause", "switch", "retire", "pause"), steps)
       return result
     }
 
@@ -160,6 +228,7 @@ class LogoutTest {
               accepted
             },
             keepOff = { false },
+            retireRecovery = { assertTrue(reply.isSuccess) },
         )
     val failure = IllegalStateException()
     assertSame(failure, attempt(Result.failure(failure), true).exceptionOrNull())
@@ -191,9 +260,10 @@ class LogoutTest {
               },
               reconnect = null,
               keepOff = { true },
+              retireRecovery = { steps.add("retire") },
           )
       val expected = listOf("pause", "switch", "verify")
-      assertEquals(if (confirmed) expected + "pause" else expected, steps)
+      assertEquals(if (confirmed) expected + listOf("retire", "pause") else expected, steps)
       return result.exceptionOrNull()
     }
 
@@ -213,6 +283,7 @@ class LogoutTest {
             destinationIsCurrent = { true },
             reconnect = { false },
             keepOff = { false },
+            retireRecovery = {},
         )
     assertTrue((result.exceptionOrNull() as SwitchedProfileVpnFailure).reconnect)
   }

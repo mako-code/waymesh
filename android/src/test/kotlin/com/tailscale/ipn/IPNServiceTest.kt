@@ -18,7 +18,9 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.test.*
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.RETURNS_SELF
 import org.mockito.Mockito.mockStatic
@@ -57,7 +59,7 @@ class IPNServiceTest {
   @Test
   fun delayedStartDoesNotOvertakeStopAndDuplicateRequestsCollapse() = runTest {
     val requested = mutableListOf<Boolean>()
-    val callbacks = mutableListOf<(Result<Unit>) -> Unit>()
+    val callbacks = mutableListOf<(Result<Boolean>) -> Unit>()
     val writer =
         RunningPreferenceWriter(backgroundScope) { desired, done ->
           requested.add(desired)
@@ -70,10 +72,10 @@ class IPNServiceTest {
     writer.submit(false)
     runCurrent()
     assertEquals(listOf(true), requested)
-    callbacks.first()(Result.success(Unit))
+    callbacks.first()(Result.success(true))
     runCurrent()
     assertEquals(listOf(true, false), requested)
-    callbacks.last()(Result.success(Unit))
+    callbacks.last()(Result.success(false))
     runCurrent()
     assertEquals(listOf(true, false), requested)
   }
@@ -88,7 +90,7 @@ class IPNServiceTest {
           when (requested.size) {
             1 -> Unit
             2 -> done(Result.failure(Exception()))
-            else -> done(Result.success(Unit))
+            else -> done(Result.success(desired))
           }
         }
     writer.submit(false)
@@ -103,7 +105,7 @@ class IPNServiceTest {
 
   @Test
   fun everyEditResolvesEvenWhenSupersededOrTimedOut() = runTest {
-    val callbacks = mutableListOf<(Result<Unit>) -> Unit>()
+    val callbacks = mutableListOf<(Result<Boolean>) -> Unit>()
     val writer = RunningPreferenceWriter(backgroundScope, {}) { _, done -> callbacks.add(done) }
     val first = writer.submit(true)
     runCurrent()
@@ -112,12 +114,14 @@ class IPNServiceTest {
     runCurrent()
     assertEquals(false, first.isCompleted)
     assertEquals(true, superseded.isCompleted)
-    callbacks.first()(Result.success(Unit))
+    assertTrue(superseded.await().isFailure)
+    callbacks.first()(Result.success(true))
     runCurrent()
     assertEquals(true, first.isCompleted)
     assertEquals(false, last.isCompleted)
     advanceTimeBy(35_001)
     assertEquals(true, last.isCompleted)
+    assertTrue(last.await().exceptionOrNull() is java.util.concurrent.TimeoutException)
   }
 
   @Test
@@ -167,6 +171,8 @@ class IPNServiceTest {
           .thenThrow(absent)
           .thenReturn(12345)
           .thenThrow(absent)
+      whenever(manager.getPackageUid("late", PackageManager.MATCH_UNINSTALLED_PACKAGES))
+          .thenThrow(absent)
       val before = mock<VpnService.Builder>(defaultAnswer = RETURNS_SELF)
       val installed = mock<VpnService.Builder>(defaultAnswer = RETURNS_SELF)
       val removed = mock<VpnService.Builder>(defaultAnswer = RETURNS_SELF)
@@ -178,6 +184,117 @@ class IPNServiceTest {
       else verify(installed).addDisallowedApplication("late")
       verifyNoMoreInteractions(before, installed, removed)
     }
+  }
+
+  @Test
+  fun aRetainedAppIsRecheckedEvenWhenAndroidReportsAReplacement() {
+    val intent = mock<Intent>()
+    whenever(intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)).thenReturn(true)
+    whenever(intent.action).thenReturn(Intent.ACTION_PACKAGE_REMOVED)
+    assertEquals(false, intent.changesPackageRules())
+    whenever(intent.action).thenReturn(Intent.ACTION_PACKAGE_ADDED)
+    assertEquals(true, intent.changesPackageRules())
+
+    for (include in listOf(true, false)) {
+      val manager = mock<PackageManager>()
+      whenever(manager.getPackageUid("app", 0))
+          .thenReturn(10101)
+          .thenThrow(PackageManager.NameNotFoundException())
+          .thenReturn(10101)
+      whenever(manager.getPackageUid("app", PackageManager.MATCH_UNINSTALLED_PACKAGES))
+          .thenReturn(10101)
+      val policy = BuilderPolicy(setOf("app"), include, false)
+      val previous = policy.resolve(manager)
+      val installed = MutableStateFlow<InstalledPolicy?>(previous)
+      val retained = policy.resolve(manager)
+      assertEquals(true, installed.needsBuilderRefresh(retained))
+      val builder = mock<VpnService.Builder>(defaultAnswer = RETURNS_SELF)
+      val (_, applied) = retained.applyPackages(previous) { builder }
+      assertEquals(setOf("app"), applied.submitted.toSet())
+      assertNotEquals(previous.submitted, applied.submitted)
+      if (include) verify(builder, times(2)).addAllowedApplication("app")
+      else verify(builder, times(2)).addDisallowedApplication("app")
+      installed.value = applied
+      val restored = policy.resolve(manager)
+      assertEquals(true, installed.needsBuilderRefresh(restored))
+      val (_, actual) = restored.applyPackages(applied) { builder }
+      assertNotEquals(applied.submitted, actual.submitted)
+      installed.value = actual
+      assertEquals(false, installed.needsBuilderRefresh(policy.resolve(manager)))
+    }
+  }
+
+  @Test
+  fun reinstallDuringEstablishmentReplacesAndroidsUidRangesEvenIfTheUidIsReused() {
+    for (include in listOf(true, false)) {
+      val uids = if (include) mapOf("self" to 10100, "app" to 10101) else mapOf("app" to 10101)
+      val desired = InstalledPolicy(BuilderPolicy(uids.keys, include, false), uids)
+      val installed = MutableStateFlow<InstalledPolicy?>(null)
+      val changes = PackageRemovals()
+      val initial = changes.beforeLookup()
+      // Android looks up the names between removal and reinstall. Our own lookup
+      // returns the same UID on both sides of that gap.
+      changes.record("app")
+      installed.value =
+          desired.applyPackages(null, initial) { mock(defaultAnswer = RETURNS_SELF) }.second
+      changes.applied()
+      repeat(2) { attempt ->
+        val previous = installed.value!!
+        val removed = changes.beforeLookup()
+        assertTrue(installed.needsBuilderRefresh(desired, removed))
+        // A failed establish must not lose the event either.
+        assertTrue(installed.needsBuilderRefresh(desired, changes.beforeLookup()))
+        val (_, applied) =
+            desired.applyPackages(previous, removed) { mock(defaultAnswer = RETURNS_SELF) }
+        assertNotEquals(previous.submitted, applied.submitted)
+        assertEquals(uids.keys, applied.submitted.toSet())
+        installed.value = applied
+        if (attempt == 0) changes.record("app")
+        changes.applied()
+      }
+      changes.record("unrelated")
+      assertFalse(installed.needsBuilderRefresh(desired, changes.beforeLookup()))
+    }
+  }
+
+  @Test
+  fun repeatedBuilderRejectionWaitsForANewPackageEvent() {
+    val policy = BuilderPolicy(setOf("app", "self"), true, false)
+    val desired = InstalledPolicy(policy, mapOf("app" to 10101, "self" to 10100))
+    val installed = MutableStateFlow<InstalledPolicy?>(null)
+    repeat(2) { attempt ->
+      val builder = mock<VpnService.Builder>(defaultAnswer = RETURNS_SELF)
+      whenever(builder.addAllowedApplication("app"))
+          .thenThrow(PackageManager.NameNotFoundException())
+      val (_, applied) = desired.applyPackages(installed.value) { builder }
+      assertEquals(listOf("self"), applied.submitted)
+      assertEquals(attempt == 1, applied.policy == policy)
+      installed.value = applied
+    }
+    assertTrue(installed.needsBuilderRefresh(desired))
+    val (_, restored) =
+        desired.applyPackages(installed.value) { mock(defaultAnswer = RETURNS_SELF) }
+    assertEquals(policy.packages, restored.submitted.toSet())
+  }
+
+  @Test
+  fun rejectingAnOwnerUninstalledNameDoesNotLoopOrPreventReinstall() {
+    val policy = BuilderPolicy(setOf("app"), false, false)
+    val retained = InstalledPolicy(policy, mapOf("app" to null))
+    val builder = mock<VpnService.Builder>(defaultAnswer = RETURNS_SELF)
+    whenever(builder.addDisallowedApplication("app"))
+        .thenThrow(PackageManager.NameNotFoundException())
+    val next = mock<VpnService.Builder>(defaultAnswer = RETURNS_SELF)
+    val builders = listOf(builder, next).iterator()
+    val (_, applied) = retained.applyPackages(null) { builders.next() }
+    val installed = MutableStateFlow<InstalledPolicy?>(applied)
+    assertEquals(emptyList<String>(), applied.submitted)
+    assertEquals(policy, applied.policy)
+    assertEquals(false, installed.needsBuilderRefresh(retained))
+    val reinstalled = InstalledPolicy(policy, mapOf("app" to 10101))
+    assertEquals(true, installed.needsBuilderRefresh(reinstalled))
+    reinstalled.applyPackages(applied) { next }
+    verify(next).addDisallowedApplication("app")
   }
 
   @Test

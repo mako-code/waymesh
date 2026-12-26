@@ -13,9 +13,12 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.VpnService
+import com.tailscale.ipn.update.UpdateReconnect
 import com.tailscale.ipn.util.TSLog
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.mockito.Mockito.CALLS_REAL_METHODS
 import org.mockito.Mockito.mockConstruction
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
@@ -110,6 +113,7 @@ class VpnConsentTest {
     val previous = model.get(null)
     val app = mock<UninitializedApp>()
     whenever(app.stopVPN()).thenCallRealMethod()
+    whenever(app.hasActiveVpn()).thenReturn(true)
     try {
       UninitializedApp.appViewModel = mock()
       mockConstruction(Intent::class.java) { intent, _ ->
@@ -122,6 +126,45 @@ class VpnConsentTest {
       verify(app, times(0)).tunnelWasActive = false
     } finally {
       model.set(null, previous)
+    }
+  }
+
+  @Test
+  fun rejectedBackgroundStopStillCancelsRecoveryWhenNoTunnelNeedsStopping() {
+    val model =
+        UninitializedApp::class.java.getDeclaredField("appViewModel").apply { isAccessible = true }
+    val previous = model.get(null)
+    val prefs = MemoryPreferences()
+    val tools = EverydayTools { prefs }
+    val app = mock<UninitializedApp>()
+    val requested = MutableStateFlow(true)
+    UninitializedApp::class.java.getDeclaredField("tunnelRequested").apply {
+      isAccessible = true
+      set(app, requested)
+    }
+    whenever(app.toolsPrefs()).thenReturn(prefs)
+    whenever(app.stopVPN()).thenCallRealMethod()
+    try {
+      UninitializedApp.appViewModel = mock()
+      mockStatic(Class.forName("com.tailscale.ipn.EverydayKt"), CALLS_REAL_METHODS).use { functions
+        ->
+        functions.`when`<EverydayTools> { Everyday }.thenReturn(tools)
+        mockConstruction(Intent::class.java) { intent, _ ->
+              whenever(intent.setAction(IPNService.ACTION_STOP_VPN)).thenReturn(intent)
+            }
+            .use {
+              UpdateReconnect.afterReplacement(prefs, active = false, wasActive = true) { false }
+              assertEquals(false, app.stopVPN())
+              assertEquals(true, UpdateReconnect.pending(prefs))
+              requested.value = false
+              assertEquals(true, app.stopVPN())
+              assertEquals(false, UpdateReconnect.pending(prefs))
+              assertEquals(true, tools.held())
+            }
+      }
+    } finally {
+      model.set(null, previous)
+      UpdateReconnect.clear(prefs)
     }
   }
 
@@ -151,7 +194,7 @@ class VpnConsentTest {
           on { isAbleToStartVPN() } doReturn true
           on { getSystemService(Context.CONNECTIVITY_SERVICE) } doReturn connectivity
         }
-    whenever(app.startAutomaticVPN()).thenReturn(false, true)
+    whenever(app.startAfterUpdate()).thenReturn(false, true)
     val tools = EverydayTools { MemoryPreferences() }
     assertEquals(false, tools.reconnectAfterUpdate(app, wasActive = true))
     assertEquals(true, tools.reconnectAfterUpdate(app, wasActive = true))
