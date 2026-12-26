@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"iter"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"tailscale.com/ipn"
@@ -17,6 +19,10 @@ import (
 	"tailscale.com/types/logger"
 	"tailscale.com/types/persist"
 )
+
+func (a identity) loginProfile() ipn.LoginProfileView {
+	return (&ipn.LoginProfile{ID: a.profile, Key: "profile-" + ipn.StateKey(a.profile)}).View()
+}
 
 func loadServer(t *testing.T, st ipn.StateStore) *controlServer {
 	t.Helper()
@@ -29,15 +35,23 @@ func loadServer(t *testing.T, st ipn.StateStore) *controlServer {
 
 func TestUpgradeServerBinding(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state")
-	openStore := func() store.ExportableStore {
+	testUpgradeServerBinding(t, func() ipn.StateStore {
 		t.Helper()
 		st, err := store.NewFileStore(logger.Discard, path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return st.(store.ExportableStore)
-	}
-	disk := &migrationStore{ExportableStore: openStore()}
+		return st
+	})
+}
+
+func TestUpgradeServerBindingInMemory(t *testing.T) {
+	st := new(mem.Store)
+	testUpgradeServerBinding(t, func() ipn.StateStore { return st })
+}
+
+func testUpgradeServerBinding(t *testing.T, openStore func() ipn.StateStore) {
+	disk := &migrationStore{StateStore: openStore()}
 	st := &ProfileStore{ExportableStore: disk}
 	node := key.NewNode()
 	original := identity{profile: "1234", node: node.Public(), control: "https://first.example"}
@@ -124,7 +138,7 @@ func TestUpgradeServerBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := loadServer(t, openStore())
-	next.record(changed.profile, fingerprint(changed.node, changed.control))
+	next.record(changed.loginProfile(), fingerprint(changed.node, changed.control))
 	if !next.matches(original) || next.matches(changed) {
 		t.Fatal("adopted edited prefs on restart")
 	}
@@ -145,22 +159,40 @@ func TestUpgradeServerBinding(t *testing.T) {
 	if damaged.matches(original) || damaged.matches(changed) {
 		t.Fatal("accepted corrupt storage")
 	}
-	damaged.record(different.profile, fingerprint(different.node, different.control))
+	damaged.record(different.loginProfile(), fingerprint(different.node, different.control))
+	if damaged.matches(different) {
+		t.Fatal("accepted a replacement whose preferences weren't saved")
+	}
+	different, _ = testProfile(t, st, different.profile, different.control)
+	damaged.record(different.loginProfile(), fingerprint(different.node, different.control))
 	if !damaged.matches(different) {
 		t.Fatal("a new login could not replace invalid storage")
 	}
 }
 
 type migrationStore struct {
-	store.ExportableStore
-	blocked bool
+	ipn.StateStore
+	blocked      bool
+	readFailures map[ipn.StateKey]int // negative for a persistent error
+}
+
+func (*migrationStore) All() iter.Seq2[ipn.StateKey, []byte] { panic("unexpected store enumeration") }
+
+func (s *migrationStore) ReadState(k ipn.StateKey) ([]byte, error) {
+	if n := s.readFailures[k]; n != 0 {
+		if n > 0 {
+			s.readFailures[k]--
+		}
+		return nil, errors.New("state cannot be read")
+	}
+	return s.StateStore.ReadState(k)
 }
 
 func (s *migrationStore) WriteState(k ipn.StateKey, data []byte) error {
 	if s.blocked && k == originsKey {
 		return errors.New("cannot save migration")
 	}
-	return s.ExportableStore.WriteState(k, data)
+	return s.StateStore.WriteState(k, data)
 }
 
 type unavailableStore struct{ ipn.StateStore }
@@ -172,11 +204,11 @@ func (unavailableStore) WriteState(ipn.StateKey, []byte) error {
 func TestServerBindingCommit(t *testing.T) {
 	store := new(mem.Store)
 	s := loadServer(t, store)
-	first := identity{profile: "1", node: key.NewNode().Public(), control: "https://first.example"}
-	second := identity{profile: "2", node: key.NewNode().Public(), control: "https://second.example"}
-	s.record(first.profile, fingerprint(first.node, first.control))
+	first, _ := testProfile(t, store, "1", "https://first.example")
+	second, _ := testProfile(t, store, "2", "https://second.example")
+	s.record(first.loginProfile(), fingerprint(first.node, first.control))
 	s.store = unavailableStore{store}
-	s.record(second.profile, fingerprint(second.node, second.control))
+	s.record(second.loginProfile(), fingerprint(second.node, second.control))
 	if !s.matches(first) || s.matches(second) {
 		t.Fatal("a failed write changed the verified accounts")
 	}
@@ -191,10 +223,10 @@ func TestServerBindingCommit(t *testing.T) {
 
 	// Simulate a new login reusing a removed profile ID while the backend
 	// returns an earlier, empty profile list.
-	reauthenticated := second
-	reauthenticated.node = key.NewNode().Public()
+	var reauthenticated identity
 	s.prune(func() []ipn.LoginProfileView {
-		s.record(second.profile, fingerprint(reauthenticated.node, reauthenticated.control))
+		reauthenticated, _ = testProfile(t, store, second.profile, second.control)
+		s.record(second.loginProfile(), fingerprint(reauthenticated.node, reauthenticated.control))
 		return nil
 	})
 	s = loadServer(t, store)
@@ -203,55 +235,318 @@ func TestServerBindingCommit(t *testing.T) {
 	}
 }
 
-type failedRead struct {
-	ipn.StateStore
-	key      ipn.StateKey
-	failures int
-}
-
-func (s *failedRead) ReadState(k ipn.StateKey) ([]byte, error) {
-	if k == s.key && s.failures > 0 {
-		s.failures--
-		return nil, errors.New("state cannot be read")
-	}
-	return s.StateStore.ReadState(k)
-}
-
 func TestServerBindingRead(t *testing.T) {
-	st := new(mem.Store)
+	st := &migrationStore{StateStore: new(mem.Store), readFailures: make(map[ipn.StateKey]int)}
 	if err := st.WriteState(ipn.KnownProfilesStateKey, []byte(`{"1":{"Key":"profile-1"},"2":{"Key":"profile-2"}}`)); err != nil {
 		t.Fatal(err)
 	}
-	account := func(id ipn.ProfileID, url string) identity {
-		t.Helper()
-		node := key.NewNode()
-		p := &ipn.Prefs{ControlURL: url, Persist: &persist.Persist{PrivateNodeKey: node}}
-		if err := st.WriteState("profile-"+ipn.StateKey(id), p.ToBytes()); err != nil {
-			t.Fatal(err)
-		}
-		return identity{profile: id, node: node.Public(), control: url}
-	}
-	first := account("1", "https://first.example")
-	second := account("2", "https://second.example")
+	first, _ := testProfile(t, st, "1", "https://first.example")
+	second, _ := testProfile(t, st, "2", "https://second.example")
 
-	// Never publish a partial migration if one profile remains unreadable.
-	unreadable := &controlServer{store: &failedRead{st, "profile-2", 2}}
-	if err := unreadable.load(); err == nil {
-		t.Fatal("startup allowed a partial migration")
-	}
+	// A stopped account must not prevent startup. Keep the migration
+	// unpublished until the account becomes readable again.
+	st.readFailures["profile-2"] = 2
+	unreadable := loadServer(t, st)
 	if _, err := st.ReadState(originsKey); !errors.Is(err, ipn.ErrStateNotExist) {
 		t.Fatal("a partial migration was saved")
 	}
-	if !loadServer(t, &failedRead{st, "profile-2", 1}).matches(second) {
+	if !unreadable.matches(first) || !unreadable.matches(second) {
+		t.Fatal("did not retry migration when storage recovered")
+	}
+	if err := st.WriteState(originsKey, nil); err != nil {
+		t.Fatal(err)
+	}
+	st.readFailures["profile-2"] = 1
+	if !loadServer(t, st).matches(second) {
 		t.Fatal("migration skipped the stopped account after one read failure")
 	}
 	// A later startup can fail to read the bindings themselves. A map
 	// update from the active account must not erase the stopped account.
-	active := loadServer(t, &failedRead{st, originsKey, 1})
-	first.node = key.NewNode().Public()
-	active.record(first.profile, fingerprint(first.node, first.control))
+	st.readFailures[originsKey] = 1
+	active := loadServer(t, st)
+	first, _ = testProfile(t, st, first.profile, first.control)
+	active.record(first.loginProfile(), fingerprint(first.node, first.control))
 	reopened := loadServer(t, st)
 	if !reopened.matches(first) || !reopened.matches(second) {
 		t.Fatal("lost a login server after a temporary read failure")
+	}
+}
+
+func testProfile(t *testing.T, st ipn.StateStore, id ipn.ProfileID, url string) (identity, *ipn.Prefs) {
+	t.Helper()
+	node := key.NewNode()
+	p := &ipn.Prefs{ControlURL: url, WantRunning: true, Persist: &persist.Persist{PrivateNodeKey: node}}
+	if err := st.WriteState("profile-"+ipn.StateKey(id), p.ToBytes()); err != nil {
+		t.Fatal(err)
+	}
+	return identity{profile: id, node: node.Public(), control: url}, p
+}
+
+func TestPendingServerMigration(t *testing.T) {
+	for _, action := range []string{"recover", "delete", "repair"} {
+		t.Run(action, func(t *testing.T) {
+			disk := &migrationStore{StateStore: new(mem.Store)}
+			st := &ProfileStore{ExportableStore: disk}
+			if err := st.WriteState(ipn.KnownProfilesStateKey, []byte(`{"1":{"Key":"profile-1"},"2":{"Key":"profile-2"}}`)); err != nil {
+				t.Fatal(err)
+			}
+			first, prefs := testProfile(t, st, "1", "https://first.example")
+			second, inactive := testProfile(t, st, "2", "https://second.example")
+			before := inactive.ToBytes()
+			if action == "repair" {
+				if err := disk.WriteState("profile-2", []byte("damaged")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				disk.readFailures = map[ipn.StateKey]int{"profile-2": -1}
+			}
+			s := loadServer(t, st)
+			if err := st.WriteState("unrelated", []byte("ok")); err != nil {
+				t.Fatal(err)
+			}
+			prefs.WantRunning = false
+			if err := st.WriteState("profile-1", prefs.ToBytes()); err != nil {
+				t.Fatalf("healthy profile cannot stop: %v", err)
+			}
+			prefs.ControlURL = "https://edited.example"
+			if err := st.WriteState("profile-1", prefs.ToBytes()); err == nil {
+				t.Fatal("overwrote the healthy profile's only copy of its original server")
+			}
+			inactive.ControlURL = prefs.ControlURL
+			if err := st.WriteState("profile-2", inactive.ToBytes()); err == nil {
+				t.Fatal("overwrote an unreadable profile")
+			}
+			for _, account := range []identity{first, second} {
+				s.record(account.loginProfile(), fingerprint(account.node, prefs.ControlURL))
+			}
+			// A map can arrive even if saving the replacement prefs failed.
+			node := key.NewNode()
+			prefs.Persist = &persist.Persist{PrivateNodeKey: node}
+			if err := st.WriteState("profile-1", prefs.ToBytes()); err == nil {
+				t.Fatal("replaced a profile before migration finished")
+			}
+			s.record(first.loginProfile(), fingerprint(node.Public(), prefs.ControlURL))
+			if s.matches(second) {
+				t.Fatal("accepted the unreadable account")
+			}
+			if _, err := disk.ReadState(originsKey); !errors.Is(err, ipn.ErrStateNotExist) {
+				t.Fatal("a later update published an incomplete migration")
+			}
+			switch action {
+			case "delete":
+				if err := st.WriteState("profile-2", nil); err != nil {
+					t.Fatal(err)
+				}
+				if err := st.WriteState(ipn.KnownProfilesStateKey, []byte(`{"1":{"Key":"profile-1"}}`)); err != nil {
+					t.Fatal(err)
+				}
+				s.prune(func() []ipn.LoginProfileView { return []ipn.LoginProfileView{first.loginProfile()} })
+			case "repair":
+				if err := disk.WriteState("profile-2", before); err != nil {
+					t.Fatal(err)
+				}
+			case "recover":
+				disk.readFailures = nil
+			}
+			if !s.matches(first) {
+				t.Fatal("failed to finish migration after remediation")
+			}
+			reopened := loadServer(t, disk)
+			if !reopened.matches(first) || reopened.matches(second) != (action != "delete") {
+				t.Fatal("lost an original binding or restored a deleted account")
+			}
+		})
+	}
+}
+
+func TestNewServerBinding(t *testing.T) {
+	for _, mode := range []string{"first", "additional", "replacement", "before map", "empty list", "retry unreadable"} {
+		t.Run(mode, func(t *testing.T) { testNewServerBinding(t, mode) })
+	}
+}
+
+func testNewServerBinding(t *testing.T, mode string) {
+	disk := &migrationStore{StateStore: new(mem.Store)}
+	st := &ProfileStore{ExportableStore: disk}
+	s := loadServer(t, st)
+	index := `{"1":{"Key":"profile-1"}}`
+	var other identity
+	if mode == "empty list" {
+		// Deleting the last account leaves a valid, empty origins record.
+		if err := st.WriteState(originsKey, []byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+	} else if mode == "replacement" {
+		old, _ := testProfile(t, st, "1", "https://previous.example")
+		s.record(old.loginProfile(), fingerprint(old.node, old.control))
+	} else if mode != "first" {
+		index = `{"1":{"Key":"profile-1"},"2":{"Key":"profile-2"}}`
+		other, _ = testProfile(t, st, "2", "https://other.example")
+		s.record(other.loginProfile(), fingerprint(other.node, other.control))
+	}
+	if err := st.WriteState(ipn.KnownProfilesStateKey, []byte(index)); err != nil {
+		t.Fatal(err)
+	}
+	first, prefs := testProfile(t, st, "1", "https://first.example")
+	changed := first
+	changed.control = "https://edited.example"
+	if mode == "before map" || mode == "empty list" {
+		s = loadServer(t, st)
+		// Network maps can still arrive after a failed preference write.
+		s.record(first.loginProfile(), fingerprint(key.NewNode().Public(), changed.control))
+		if _, ok := s.known[first.profile]; ok {
+			t.Fatal("published a new binding against the previous preferences")
+		}
+		prefs.ControlURL = changed.control
+		prefs.WantRunning = false
+		if err := st.WriteState("profile-1", prefs.ToBytes()); err == nil {
+			t.Fatal("lost the original login server before its first map")
+		}
+		s = loadServer(t, st)
+		var saved struct{ WantRunning *bool }
+		got, err := st.ReadState("profile-1")
+		if err != nil || profileOrigin(got) != fingerprint(first.node, first.control) ||
+			json.Unmarshal(got, &saved) != nil || saved.WantRunning == nil || *saved.WantRunning {
+			t.Fatal("original account and its manual stop did not survive reboot")
+		}
+		s.record(changed.loginProfile(), fingerprint(changed.node, changed.control))
+		if s.matches(first) || s.matches(changed) {
+			t.Fatal("unconfirmed login accepted without its own matching map")
+		}
+		s.record(first.loginProfile(), fingerprint(first.node, first.control))
+		if !loadServer(t, disk).matches(first) {
+			t.Fatal("could not finish an interrupted additional login")
+		}
+		return
+	}
+	disk.blocked = true
+	s.record(first.loginProfile(), fingerprint(first.node, first.control))
+	if mode == "retry unreadable" {
+		disk.blocked = false
+		disk.readFailures = map[ipn.StateKey]int{pendingKey(first.profile): -1}
+		s = loadServer(t, st)
+		prefs.WantRunning = false
+		if err := st.WriteState("profile-1", prefs.ToBytes()); err != nil {
+			t.Fatalf("unreadable retry prevented a manual stop: %v", err)
+		}
+		data, err := disk.ReadState("profile-1")
+		if err != nil || !bytes.Equal(data, prefs.ToBytes()) {
+			t.Fatal("manual stop did not persist")
+		}
+	}
+	prefs.ControlURL = changed.control
+	prefs.WantRunning = false
+	if err := st.WriteState("profile-1", prefs.ToBytes()); err == nil {
+		t.Fatal("overwrote the new login before its server was saved")
+	}
+	data, err := disk.ReadState("profile-1")
+	var stopped struct{ WantRunning *bool }
+	if err != nil || profileOrigin(data) != fingerprint(first.node, first.control) || json.Unmarshal(data, &stopped) != nil || stopped.WantRunning == nil || *stopped.WantRunning {
+		t.Fatal("failed to save just the stop against the original new account")
+	}
+	disk.blocked = false
+	disk.readFailures = nil
+	reopened := loadServer(t, &ProfileStore{ExportableStore: disk})
+	reopened.record(changed.loginProfile(), fingerprint(changed.node, changed.control))
+	if !reopened.matches(first) || reopened.matches(changed) || other.profile != "" && !reopened.matches(other) {
+		t.Fatal("lost the original login or adopted the edited server after restarting")
+	}
+	if _, err := disk.ReadState(pendingKey(first.profile)); !errors.Is(err, ipn.ErrStateNotExist) {
+		t.Fatal("retained the temporary origin after a successful save")
+	}
+	changed, _ = testProfile(t, disk, first.profile, changed.control)
+	reopened.record(changed.loginProfile(), fingerprint(changed.node, changed.control))
+	if !loadServer(t, disk).matches(changed) || reopened.matches(first) {
+		t.Fatal("did not accept reauthorization with a different node")
+	}
+}
+
+func TestConcurrentServerBindingRetry(t *testing.T) {
+	disk := &migrationStore{StateStore: new(mem.Store), blocked: true}
+	st := &ProfileStore{ExportableStore: disk}
+	s := loadServer(t, st)
+	account, prefs := testProfile(t, st, "1", "https://first.example")
+	s.record(account.loginProfile(), fingerprint(account.node, account.control))
+	disk.blocked = false
+	prefs.ControlURL = "https://edited.example"
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if err := st.WriteState("profile-1", prefs.ToBytes()); err != nil {
+			t.Error(err)
+		}
+	})
+	wg.Go(func() { s.record(account.loginProfile(), fingerprint(account.node, prefs.ControlURL)) })
+	wg.Go(func() {
+		if !s.matches(account) {
+			t.Error("failed to retry saving the account")
+		}
+	})
+	wg.Wait()
+	if !loadServer(t, disk).matches(account) {
+		t.Fatal("lost a new login during concurrent retry")
+	}
+}
+
+func TestCorruptServerBinding(t *testing.T) {
+	for _, invalid := range []string{"invalid", "null", `{"1":{}}`, `{"1":{"Node":[1],"Server":[2]}}`} {
+		t.Run(invalid, func(t *testing.T) { testCorruptServerBinding(t, invalid) })
+	}
+}
+
+func TestDamagedServerBindingWithSibling(t *testing.T) {
+	st := new(mem.Store)
+	if err := st.WriteState(ipn.KnownProfilesStateKey, []byte(`{"1":{"Key":"profile-1"},"2":{"Key":"profile-2"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	good, _ := testProfile(t, st, "1", "https://first.example")
+	lost, _ := testProfile(t, st, "2", "https://second.example")
+	binding := fingerprint(good.node, good.control)
+	data, err := json.Marshal(map[string]any{"1": binding, "2": "broken"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteState(originsKey, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteState(pendingKey(lost.profile), binding.bytes()); err != nil {
+		t.Fatal(err)
+	}
+	s := loadServer(t, st)
+	s.record(lost.loginProfile(), fingerprint(lost.node, lost.control))
+	if !s.matches(good) || s.matches(lost) {
+		t.Fatal("damaged entry affected its sibling or accepted a stale retry")
+	}
+	lost, _ = testProfile(t, st, lost.profile, lost.control)
+	s.record(lost.loginProfile(), fingerprint(lost.node, lost.control))
+	reopened := loadServer(t, st)
+	if !reopened.matches(good) || !reopened.matches(lost) {
+		t.Fatal("repair discarded a valid binding")
+	}
+}
+
+func testCorruptServerBinding(t *testing.T, invalid string) {
+	st := new(mem.Store)
+	if err := st.WriteState(ipn.KnownProfilesStateKey, []byte(`{"1":{"Key":"profile-1"},"2":{"Key":"profile-2"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := testProfile(t, st, "1", "https://edited.example")
+	other, _ := testProfile(t, st, "2", "https://other.example")
+	if err := st.WriteState(originsKey, []byte(invalid)); err != nil {
+		t.Fatal(err)
+	}
+	s := loadServer(t, st)
+	s.record(old.loginProfile(), fingerprint(old.node, old.control))
+	if s.matches(old) || loadServer(t, st).matches(old) {
+		t.Fatal("trusted existing preferences after the original binding was lost")
+	}
+	next, _ := testProfile(t, st, old.profile, "https://new.example")
+	s.record(next.loginProfile(), fingerprint(next.node, next.control))
+	reopened := loadServer(t, st)
+	if !reopened.matches(next) {
+		t.Fatal("could not repair corrupt storage with a new login")
+	}
+	reopened.record(other.loginProfile(), fingerprint(other.node, other.control))
+	if reopened.matches(other) {
+		t.Fatal("repairing one account turned a damaged sibling into a fresh login")
 	}
 }
