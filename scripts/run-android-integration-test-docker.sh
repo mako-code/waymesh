@@ -8,7 +8,6 @@ AVD="${AVD:-tailscale-integration}"
 AVD_IMAGE="${AVD_IMAGE:-system-images;android-33;google_apis;x86_64}"
 EMULATOR_PORT=5554
 export ANDROID_SERIAL="emulator-$EMULATOR_PORT"
-KEYCODE_MENU=82
 APK="${1:-/workspace/tailscale-debug.apk}"
 if (( $# )); then shift; fi
 
@@ -138,7 +137,7 @@ check_boot() {
     fi
 }
 
-# Share one deadline from discovery through unlock. Check again after each
+# Share one deadline from discovery through user readiness. Check again after each
 # call in case the emulator died or the deadline passed while adb was blocked.
 boot_adb() {
     local status=0
@@ -165,13 +164,15 @@ wait_for_boot_reply '^1$' shell getprop sys.boot_completed
 wait_for_boot_reply '^package:/[^[:space:]]+\.apk$' shell pm path android
 wait_for_boot_reply '^[0-9]+$' shell cmd activity get-current-user
 [[ $reply == 0 ]] || boot_error "Expected Android user 0 for pm clear"
+# Wait for user storage without sending keys while System UI is starting.
+# The smoke suite wakes the screen and dismisses the keyguard before interacting.
+wait_for_boot_reply '^RUNNING_UNLOCKED$' shell cmd activity get-started-user-state 0
 
 boot_adb emu avd name || boot_error "Failed to query emulator AVD name" "$?"
 if [[ $reply != "$AVD" && $reply != "$AVD"$'\nOK' ]]; then
     boot_error "Cannot confirm $ANDROID_SERIAL is the $AVD emulator we launched"
 fi
 
-boot_adb shell input keyevent "$KEYCODE_MENU" || boot_error "Failed to unlock emulator" "$?"
 end_section
 
 # Preserve the first failure and recording. Rerun stateful tests on a fresh emulator.

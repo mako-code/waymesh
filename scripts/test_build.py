@@ -163,8 +163,8 @@ class BuildTest(unittest.TestCase):
                 "shell pm path android")
                     reply=package:/system/framework/framework-res.apk ;;
                 "shell cmd activity get-current-user") reply=0 ;;
+                "shell cmd activity get-started-user-state 0") reply=RUNNING_UNLOCKED ;;
                 "emu avd name") reply=$(printf '%s\r\nOK' "$AVD") ;;
-                "shell input keyevent 82") reply= ;;
                 *) exit 91 ;;
             esac
             if [ "$*" = "$FAIL_AT" ]; then
@@ -190,9 +190,10 @@ class BuildTest(unittest.TestCase):
         )
         recorded = calls.read_text()
         self.assertNotIn("emu kill", recorded)
+        self.assertNotIn("input keyevent", recorded)
         return result, recorded.splitlines()
 
-    def test_emulator_ownership_before_unlock_and_cleanup(self):
+    def test_emulator_ownership_before_tests_and_cleanup(self):
         for env in (
             {"OCCUPIED": "device"}, {"OCCUPIED": "offline"}, {"DEVICES_STATUS": "7"},
             {"DIE_AT": "get-state"}, {"DIE_AT": "emu avd name"},
@@ -203,7 +204,6 @@ class BuildTest(unittest.TestCase):
             with self.subTest(env=env):
                 result, calls = self.launch_emulator(**env)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertNotIn("input keyevent", "\n".join(calls))
                 self.assertNotIn("suite", calls)
                 if "OCCUPIED" in env or "DEVICES_STATUS" in env:
                     self.assertFalse((self.root / "pid").exists())
@@ -220,6 +220,7 @@ class BuildTest(unittest.TestCase):
             ("shell getprop sys.boot_completed", "10"),
             ("shell pm path android", "package:"),
             ("shell cmd activity get-current-user", "Error: unavailable"),
+            ("shell cmd activity get-started-user-state 0", "RUNNING_LOCKED"),
         ):
             # A failed command can still print a valid-looking response.
             for failure in ({"REPLY": invalid}, {"STATUS": "9"}, {"STDERR_ONLY": "1"}):
@@ -231,7 +232,7 @@ class BuildTest(unittest.TestCase):
                     self.assertIn(f"emulator-5554, {probe}, exit {status}", result.stderr)
                     self.assertEqual(calls[-3:], [f"-s emulator-5554 {probe}"] * 2 + ["terminated"])
 
-    def test_emulator_rejects_secondary_user_before_unlock(self):
+    def test_emulator_rejects_secondary_user_before_tests(self):
         probe = "shell cmd activity get-current-user"
         result, calls = self.launch_emulator(FAIL_AT=probe, REPLY="10")
         self.assertNotEqual(result.returncode, 0)
@@ -245,6 +246,7 @@ class BuildTest(unittest.TestCase):
             ("get-state", "0", ()),
             ("shell pm path android", "7", ("--android.serial=emulator-5554",)),
             ("shell cmd activity get-current-user", "0", ("-args", "-android.serial", "emulator-5554")),
+            ("shell cmd activity get-started-user-state 0", "0", ()),
         ):
             with self.subTest(delay=delay, status=status):
                 args = ("-run", "^TestAndroidSmoke$", "-android.quick", *extra)
@@ -255,7 +257,7 @@ class BuildTest(unittest.TestCase):
                 probes = [
                     "get-state", "shell getprop sys.boot_completed",
                     "shell pm path android", "shell cmd activity get-current-user",
-                    "emu avd name", "shell input keyevent 82",
+                    "shell cmd activity get-started-user-state 0", "emu avd name",
                 ]
                 retry = probes.index(delay) + 1
                 probes.insert(retry, delay)
@@ -273,23 +275,23 @@ class BuildTest(unittest.TestCase):
                     "-android.apk=app.apk", *args,
                 ])
 
-    def test_emulator_unlock_failure_stops_suite(self):
-        unlock = "shell input keyevent 82"
+    def test_emulator_user_readiness_obeys_boot_deadline_and_process_lifetime(self):
+        readiness = "shell cmd activity get-started-user-state 0"
         for env in (
-            {"FAIL_AT": unlock, "STATUS": "8"}, {"DIE_AT": unlock},
-            {"DELAY": "get-state", "HANG_AT": unlock},
+            {"DIE_AT": readiness},
+            {"DELAY": "get-state", "HANG_AT": readiness},
         ):
             with self.subTest(env=env):
                 result, calls = self.launch_emulator(**env)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(calls.count(f"-s emulator-5554 {unlock}"), 1)
+                self.assertEqual(calls.count(f"-s emulator-5554 {readiness}"), 1)
                 self.assertNotIn("suite", calls)
-                self.assertIn(unlock, result.stderr)
-                if "DIE_AT" not in env:
+                self.assertIn(readiness, result.stderr)
+                if "DIE_AT" in env:
+                    self.assertIn("Emulator exited before boot completed", result.stderr)
+                else:
+                    self.assertIn("Timed out waiting for emulator boot after 300s", result.stderr)
                     self.assertEqual(calls[-1], "terminated")
-                if "STATUS" in env:
-                    self.assertIn("Failed to unlock emulator", result.stderr)
-                    self.assertEqual(result.returncode, 8)
 
     def test_emulator_rejects_apk_overrides_and_conflicting_serial_before_launch(self):
         for args in (

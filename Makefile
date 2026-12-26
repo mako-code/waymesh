@@ -14,7 +14,7 @@ DOCKER_IMAGE := waymesh-android-build-amd64-20261221-1
 # The integration image includes the emulator, system image, SDK, build tools,
 # NDK and adb. Bump this tag when docker/Dockerfile.android-integration,
 # the bundled test runner or the required tool versions change.
-ANDROID_INTEGRATION_DOCKER_IMAGE := waymesh-android-integration-amd64-20261226-3
+ANDROID_INTEGRATION_DOCKER_IMAGE := waymesh-android-integration-amd64-20261226-4
 export TS_USE_TOOLCHAIN=1
 
 # If set, additional comma-separated build tags passed to the libtailscale Go
