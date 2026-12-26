@@ -22,16 +22,6 @@ import kotlinx.serialization.json.JsonElement
 
 class Tailcfg {
   @Serializable
-  data class ClientVersion(
-      var RunningLatest: Boolean? = null,
-      var LatestVersion: String? = null,
-      var UrgentSecurityUpdate: Boolean? = null,
-      var Notify: Boolean? = null,
-      var NotifyURL: String? = null,
-      var NotifyText: String? = null,
-  )
-
-  @Serializable
   data class UserProfile(
       val ID: Long = 0,
       val DisplayName: String = "",
@@ -45,25 +35,9 @@ class Tailcfg {
 
   @Serializable
   data class Hostinfo(
-      var IPNVersion: String? = null,
-      var FrontendLogID: String? = null,
-      var BackendLogID: String? = null,
       var OS: String? = null,
-      var OSVersion: String? = null,
-      var Env: String? = null,
-      var Distro: String? = null,
-      var DistroVersion: String? = null,
-      var DistroCodeName: String? = null,
-      var Desktop: Boolean? = null,
-      var Package: String? = null,
-      var DeviceModel: String? = null,
       var ShareeNode: Boolean? = null,
       var Hostname: String? = null,
-      var ShieldsUp: Boolean? = null,
-      var NoLogsNoSupport: Boolean? = null,
-      var Machine: String? = null,
-      var RoutableIPs: List<Prefix>? = null,
-      var Services: List<Service>? = null,
       var Location: Location? = null,
   )
 
@@ -178,15 +152,7 @@ class Tailcfg {
   }
 
   @Serializable
-  data class Service(
-      var Proto: String,
-      var Port: Int,
-      var Description: String? = null,
-  )
-
-  @Serializable
   data class NetworkProfile(
-      var MagicDNSName: String? = null,
       var DomainName: String? = null,
       var DisplayName: String? = null,
   ) {
@@ -200,7 +166,6 @@ class Tailcfg {
       var Country: String? = null,
       var CountryCode: String? = null,
       var City: String? = null,
-      var CityCode: String? = null,
       var Priority: Int? = null,
   )
 
@@ -208,8 +173,6 @@ class Tailcfg {
   data class DNSConfig(
       var Resolvers: List<DnsType.Resolver>? = null,
       var Routes: Map<String, List<DnsType.Resolver>?>? = null,
-      var FallbackResolvers: List<DnsType.Resolver>? = null,
       var Domains: List<String>? = null,
-      var Nameservers: List<Addr>? = null,
   )
 }

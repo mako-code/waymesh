@@ -64,10 +64,7 @@ class Ipn {
       var PeersRemoved: List<NodeID>? = null,
       var UserProfiles: Map<String, Tailcfg.UserProfile>? = null,
       var BrowseToURL: String? = null,
-      var BackendLogId: String? = null,
-      var LocalTCPPort: Int? = null,
       var IncomingFiles: List<PartialFile>? = null,
-      var ClientVersion: Tailcfg.ClientVersion? = null,
       var Health: Health.State? = null,
   )
 
@@ -80,12 +77,8 @@ class Ipn {
       var LoggedOut: Boolean = false,
       var ShieldsUp: Boolean = false,
       var AdvertiseRoutes: List<String>? = null,
-      var AdvertiseTags: List<String>? = null,
       var ExitNodeID: StableNodeID? = null,
       var ExitNodeAllowLANAccess: Boolean = false,
-      var Config: Persist.Persist? = null,
-      var ForceDaemon: Boolean = false,
-      var AutoUpdate: AutoUpdatePrefs? = AutoUpdatePrefs(true, true),
       var InternalExitNodePrior: String? = null,
       // The expression survives even after ExitNodeID resolves to a particular peer.
       var AutoExitNode: String? = null,
@@ -122,7 +115,6 @@ class Ipn {
       var LoggedOutSet: Boolean? = null,
       var ShieldsUpSet: Boolean? = null,
       var AdvertiseRoutesSet: Boolean? = null,
-      var ForceDaemonSet: Boolean? = null,
       var HostnameSet: Boolean? = null,
   ) {
 
@@ -186,24 +178,12 @@ class Ipn {
         AdvertiseRoutesSet = true
       }
 
-    var ForceDaemon: Boolean? = null
-      set(value) {
-        field = value
-        ForceDaemonSet = true
-      }
-
     var Hostname: String? = null
       set(value) {
         field = value
         HostnameSet = true
       }
   }
-
-  @Serializable
-  data class AutoUpdatePrefs(
-      var Check: Boolean? = null,
-      var Apply: Boolean? = null,
-  )
 
   @Serializable
   data class PartialFile(
@@ -249,22 +229,8 @@ class Ipn {
 
   @Serializable
   data class Options(
-      var FrontendLogID: String? = null,
       var UpdatePrefs: JsonObject? = null,
       var AuthKey: String? = null,
-  )
-}
-
-class Persist {
-  @Serializable
-  data class Persist(
-      var PrivateMachineKey: String =
-          "privkey:0000000000000000000000000000000000000000000000000000000000000000",
-      var PrivateNodeKey: String =
-          "privkey:0000000000000000000000000000000000000000000000000000000000000000",
-      var OldPrivateNodeKey: String =
-          "privkey:0000000000000000000000000000000000000000000000000000000000000000",
-      var Provider: String = "",
   )
 }
 
@@ -281,7 +247,6 @@ fun Ipn.MaskedPrefs.deepCopy(): Ipn.MaskedPrefs {
     if (this.LoggedOutSet == true) it.LoggedOut = this.LoggedOut
     if (this.ShieldsUpSet == true) it.ShieldsUp = this.ShieldsUp
     if (this.AdvertiseRoutesSet == true) it.AdvertiseRoutes = this.AdvertiseRoutes
-    if (this.ForceDaemonSet == true) it.ForceDaemon = this.ForceDaemon
     if (this.HostnameSet == true) it.Hostname = this.Hostname
   }
 }

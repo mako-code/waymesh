@@ -29,23 +29,13 @@ class IpnState {
       val AltSharerUserID: UserID = 0,
       val TailscaleIPs: List<Addr>? = null,
       val AllowedIPs: List<Prefix>? = null,
-      val Tags: List<String>? = null,
       val PrimaryRoutes: List<String>? = null,
-      val Addrs: List<String>? = null,
-      val CurAddr: String? = null,
-      val Relay: String? = null,
-      val PeerRelay: String? = null,
       val LastSeen: String? = null,
       val Online: Boolean = false,
-      val ExitNode: Boolean = false,
       val ExitNodeOption: Boolean = false,
-      val Active: Boolean = false,
-      val PeerAPIURL: List<String>? = null,
       val Capabilities: List<String>? = null,
       val CapMap: Map<String, kotlinx.serialization.json.JsonElement?>? = null,
-      val SSH_HostKeys: List<String>? = null,
       val ShareeNode: Boolean? = null,
-      val Expired: Boolean? = null,
       val KeyExpiry: String? = null,
       val Location: Tailcfg.Location? = null,
   ) {
@@ -66,34 +56,19 @@ class IpnState {
   }
 
   @Serializable
-  data class ExitNodeStatus(
-      val ID: StableNodeID = "",
-      val Online: Boolean = false,
-      val TailscaleIPs: List<Prefix>? = null,
-  )
-
-  @Serializable
   data class TailnetStatus(
       val Name: String = "",
       val MagicDNSSuffix: String = "",
-      val MagicDNSEnabled: Boolean = false,
   )
 
   @Serializable
   data class Status(
-      val Version: String = "",
-      val TUN: Boolean = false,
       val BackendState: String = "",
       val AuthURL: String = "",
-      val TailscaleIPs: List<Addr>? = null,
       val Self: PeerStatus? = null,
-      val ExitNodeStatus: ExitNodeStatus? = null,
-      val Health: List<String>? = null,
       val CurrentTailnet: TailnetStatus? = null,
-      val CertDomains: List<String>? = null,
       val Peer: Map<String, PeerStatus>? = null,
       val User: Map<String, Tailcfg.UserProfile>? = null,
-      val ClientVersion: Tailcfg.ClientVersion? = null,
   )
 
   @Serializable
@@ -102,8 +77,6 @@ class IpnState {
       var PublicKey: String? = null,
       var NodeKey: String? = null,
       var NodeKeySigned: Boolean? = null,
-      var FilteredPeers: List<TKAFilteredPeer>? = null,
-      var StateID: ULong? = null,
       var TrustedKeys: List<TKAKey>? = null,
   ) {
 
@@ -111,13 +84,6 @@ class IpnState {
       return TrustedKeys?.any { it.Key == PublicKey } == true
     }
   }
-
-  @Serializable
-  data class TKAFilteredPeer(
-      var Name: String,
-      var TailscaleIPs: List<Addr>,
-      var NodeKey: String,
-  )
 
   @Serializable data class TKAKey(var Key: String)
 

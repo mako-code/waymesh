@@ -13,8 +13,6 @@ typealias NodeID = Long
 
 typealias KeyNodePublic = String
 
-typealias MachineKey = String
-
 typealias UserID = Long
 
 typealias ProfileID = String
@@ -27,9 +25,8 @@ typealias BugReportID = String
 
 val GoZeroTimeString = "0001-01-01T00:00:00Z"
 
-// Represents and empty message with a single 'property' field.
 class Empty {
-  @Serializable data class Message(val property: String = "")
+  @Serializable data object Message
 }
 
 // Parsable errors returned by localApiService

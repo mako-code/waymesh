@@ -43,6 +43,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -200,6 +201,25 @@ class ClientTest {
     val status = withTimeout(5_000) { awaitSingleCallback(client::loginStatus) }.getOrThrow()
     assertEquals("NeedsLogin", status.BackendState)
     assertEquals("https://control.example/login", status.AuthURL)
+  }
+
+  @Test
+  fun dnsConfigKeepsGlobalAndSplitResolversAlongsideFallbackMetadata() = runBlocking {
+    val app = mock<libtailscale.Application>()
+    val client = Client(this) { app }
+    val response =
+        apiResponse(
+            200,
+            """{"Resolvers":[{"Addr":"192.0.2.1"}],"Nameservers":["192.0.2.1"],
+               "Routes":{"work.example":[{"Addr":"192.0.2.2"}],"local.example":null},
+               "FallbackResolvers":[{"Addr":"192.0.2.3"}],"Domains":["work.example"]}""",
+        )
+    whenever(app.callLocalAPI(30_000L, "GET", "/localapi/v0/dns-config", null)).thenReturn(response)
+    val config = withTimeout(5_000) { awaitSingleCallback(client::dnsConfig) }.getOrThrow()
+    assertEquals("192.0.2.1", config.Resolvers!!.single().Addr)
+    assertEquals("192.0.2.2", config.Routes!!.getValue("work.example")!!.single().Addr)
+    assertNull(config.Routes!!.getValue("local.example"))
+    assertEquals(listOf("work.example"), config.Domains)
   }
 
   @Test
