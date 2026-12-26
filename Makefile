@@ -48,10 +48,6 @@ ANDROID_BUILD_TOOLS_VERSION := $(shell grep '^androidBuildToolsVersion=' android
 
 DEBUG_APK := tailscale-debug.apk
 
-# Use the same version counter in Gradle, CI and manual builds.
-VERSION_CODE_BASE ?= $(shell grep '^waymeshVersionCode=' android/gradle.properties | cut -d= -f2)
-export VERSION_CODE_BASE
-
 LIBTAILSCALE_AAR := android/libs/libtailscale.aar
 UNSTRIPPED_AAR := android/libs/libtailscale_unstripped.aar
 ABS_UNSTRIPPED_AAR := $(shell pwd)/$(UNSTRIPPED_AAR)
@@ -157,9 +153,9 @@ $(DEBUG_APK): gradle-dependencies version
 .PHONY: release
 release: waymesh-release
 
-# gradle-dependencies groups together the android sources and libtailscale needed to assemble tests/debug/release builds.
+# Gradle tracks Android sources. Make prepares the engine and version stamp.
 .PHONY: gradle-dependencies
-gradle-dependencies: $(shell find android -type f -not -path "android/build/*" -not -path "android/libs/*" -not -path '*/.*') $(LIBTAILSCALE_AAR) tailscale.version
+gradle-dependencies: $(LIBTAILSCALE_AAR) tailscale.version
 
 # Command that (re)generates tailscale.version from the current git HEAD and
 # go.mod state. VERSION_LONG's trailing -g<hash> is this repo's HEAD, so this

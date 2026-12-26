@@ -339,6 +339,20 @@ class BuildTest(unittest.TestCase):
         self.assertTrue(args[args.index("-tags") + 1].startswith("build-tags.sh "))
         self.assertTrue(args[args.index("-ldflags") + 1].endswith(" version-ldflags.sh"))
 
+    def test_gradle_waits_for_generated_inputs(self):
+        (self.root / "android/Example Test.kt").touch()
+        for name in (".git", "go.mod", "go.sum", "go.toolchain.rev"):
+            (self.root / name).touch()
+        unstripped = "android/libs/libtailscale_unstripped.aar"
+        (self.root / "android/libs").mkdir()
+        (self.root / unstripped).write_text("engine\n")
+        self.script("scripts/package-engine.sh", 'cp "$1" "$2"')
+        self.script("android/gradlew", "cat libs/libtailscale.aar ../tailscale.version > ../inputs")
+        # Skip the Go build with -o so its own version dependency can't mask a missing one here.
+        result = self.command("make", "-j4", "-o", unstripped, "test", "MKVERSION=echo version")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "inputs").read_text(), "engine\nversion\n")
+
     def test_license_paths_and_config_exclusion(self):
         source = self.root / "source tree"
         source.mkdir()
