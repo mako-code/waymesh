@@ -107,55 +107,204 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "tested").read_text().strip(), "fresh")
 
-    def test_emulator_ownership_before_unlock_and_cleanup(self):
+    def launch_emulator(self, *args, **env):
         runner = ROOT / "scripts/run-android-integration-test-docker.sh"
-        # Run the actual boot sequence on hosts without KVM too.
         (self.root / "runner").write_text(runner.read_text().replace("/dev/kvm", "/dev/null"))
         (self.root / "app.apk").touch()
+        # Jump to the last second of the boot budget on the first poll delay.
+        # Keep real timeout enforcement and give the emulator time to handle TERM.
+        (self.root / "clock").write_text("""
+            unset SECONDS
+            SECONDS=0
+            sleep() {
+                SECONDS=$((SECONDS == 0 ? 299 : SECONDS + 1))
+                command sleep 0.02
+            }
+            timeout() {
+                echo "$*" >> limits
+                command timeout "$@"
+            }
+        """)
         self.script("sdk/build-tools/34.0.0/aapt2", "echo app.waymesh.android.debug")
         self.script("bin/avdmanager", 'echo avd > "$ANDROID_AVD_HOME/$AVD.ini"')
         self.script("bin/emulator", """
             if [ "$1" = -list-avds ]; then echo "$AVD"; exit; fi
             trap 'echo terminated >> calls; exit 0' TERM
             echo $$ > pid
-            if [ "$CASE" = dead ]; then exit 1; fi
             i=0
-            while [ "$i" -lt 150 ]; do
-                sleep 0.1
+            while [ ! -e crash ] && [ "$i" -lt 1000 ]; do
+                sleep 0.01
                 i=$((i + 1))
             done
+            exit 1
         """)
         self.script("bin/adb", r"""
+            echo "$*" >> calls
+            if [ "$*" = devices ]; then
+                printf 'List of devices attached\n'
+                if [ "$OCCUPIED" ]; then printf 'emulator-5554\t%s\n' "$OCCUPIED"; fi
+                exit "${DEVICES_STATUS:-0}"
+            fi
+            [ "$1" = -s ] && [ "$2" = emulator-5554 ] || exit 90
+            shift 2
+            while [ ! -s pid ]; do sleep 0.01; done
+            if [ "$*" = "$DIE_AT" ]; then
+                touch crash
+                while kill -0 "$(cat pid)" 2>/dev/null; do sleep 0.01; done
+            fi
+            if [ "$*" = "$DELAY" ] && [ ! -e delayed ]; then
+                touch delayed
+                exit 124
+            fi
+            if [ "$*" = "$HANG_AT" ]; then exec sleep 3; fi
             case "$*" in
-                devices)
-                    if [ "$CASE" = occupied ]; then printf 'emulator-5554\tdevice\n'; fi ;;
-                "shell getprop sys.boot_completed")
-                    while [ ! -s pid ]; do sleep 0.01; done
-                    if [ "$CASE" = dead ]; then
-                        while kill -0 "$(cat pid)" 2>/dev/null; do sleep 0.01; done
-                    fi
-                    echo 1 ;;
-                "emu avd name") printf '%s\r\nOK\r\n' "$RESPONDER" ;;
-                *) echo "$*" >> calls ;;
+                get-state) reply=device ;;
+                "shell getprop sys.boot_completed") reply=1 ;;
+                "shell pm path android")
+                    reply=package:/system/framework/framework-res.apk ;;
+                "shell cmd activity get-current-user") reply=0 ;;
+                "emu avd name") reply=$(printf '%s\r\nOK' "$AVD") ;;
+                "shell input keyevent 82") reply= ;;
+                *) exit 91 ;;
             esac
+            if [ "$*" = "$FAIL_AT" ]; then
+                if [ "$STDERR_ONLY" ]; then exec >&2; fi
+                printf '%s\r\n' "${REPLY-$reply}"
+                exit "${STATUS:-0}"
+            fi
+            printf '%s\r\n' "$reply"
         """)
-        self.script("tool/go", "echo suite >> calls")
-        pid = self.root / "pid"
-        for case in ("occupied", "dead", "foreign", "owned"):
-            with self.subTest(case=case):
-                pid.unlink(missing_ok=True)
-                calls = self.root / "calls"
-                calls.write_text("")
-                result = self.command(
-                    "bash", "runner", "app.apk", CASE=case, ANDROID_HOME=str(self.root / "sdk"),
-                    AVD="owned", RESPONDER="other" if case == "foreign" else "owned",
+        self.script("tool/go", r"""
+            echo suite >> calls
+            printf '%s\n' "$ANDROID_SERIAL" "$TS_TESTWRAPPER_MAX_RETRY_TIME" "$@" > suite
+            exit "${SUITE_STATUS:-0}"
+        """)
+        for name in ("pid", "crash", "delayed", "limits", "suite"):
+            (self.root / name).unlink(missing_ok=True)
+        calls = self.root / "calls"
+        calls.write_text("")
+        result = self.command(
+            "bash", "runner", "app.apk", *args, BASH_ENV=str(self.root / "clock"),
+            ANDROID_HOME=str(self.root / "sdk"), ANDROID_SERIAL="foreign", AVD="owned",
+            **env,
+        )
+        recorded = calls.read_text()
+        self.assertNotIn("emu kill", recorded)
+        return result, recorded.splitlines()
+
+    def test_emulator_ownership_before_unlock_and_cleanup(self):
+        for env in (
+            {"OCCUPIED": "device"}, {"OCCUPIED": "offline"}, {"DEVICES_STATUS": "7"},
+            {"DIE_AT": "get-state"}, {"DIE_AT": "emu avd name"},
+            {"FAIL_AT": "emu avd name", "REPLY": "foreign\nOK"},
+            {"FAIL_AT": "emu avd name", "REPLY": "owned\nKO"},
+            {"FAIL_AT": "emu avd name", "STATUS": "8"},
+        ):
+            with self.subTest(env=env):
+                result, calls = self.launch_emulator(**env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("input keyevent", "\n".join(calls))
+                self.assertNotIn("suite", calls)
+                if "OCCUPIED" in env or "DEVICES_STATUS" in env:
+                    self.assertFalse((self.root / "pid").exists())
+                    self.assertEqual(calls, ["devices"])
+                elif "DIE_AT" in env:
+                    self.assertIn("Emulator exited before boot completed", result.stderr)
+                    self.assertEqual(calls[-1], "-s emulator-5554 " + env["DIE_AT"])
+                else:
+                    self.assertEqual(calls[-2:], ["-s emulator-5554 emu avd name", "terminated"])
+
+    def test_emulator_boot_requires_success_and_valid_replies(self):
+        for probe, invalid in (
+            ("get-state", "offline"),
+            ("shell getprop sys.boot_completed", "10"),
+            ("shell pm path android", "package:"),
+            ("shell cmd activity get-current-user", "Error: unavailable"),
+        ):
+            # A failed command can still print a valid-looking response.
+            for failure in ({"REPLY": invalid}, {"STATUS": "9"}, {"STDERR_ONLY": "1"}):
+                with self.subTest(probe=probe, failure=failure):
+                    result, calls = self.launch_emulator(FAIL_AT=probe, **failure)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Timed out waiting for emulator boot after 300s", result.stderr)
+                    status = failure.get("STATUS", "0")
+                    self.assertIn(f"emulator-5554, {probe}, exit {status}", result.stderr)
+                    self.assertEqual(calls[-3:], [f"-s emulator-5554 {probe}"] * 2 + ["terminated"])
+
+    def test_emulator_rejects_secondary_user_before_unlock(self):
+        probe = "shell cmd activity get-current-user"
+        result, calls = self.launch_emulator(FAIL_AT=probe, REPLY="10")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Expected Android user 0", result.stderr)
+        self.assertIn("reply 10", result.stderr)
+        self.assertEqual(calls.count(f"-s emulator-5554 {probe}"), 1)
+        self.assertEqual(calls[-2:], [f"-s emulator-5554 {probe}", "terminated"])
+
+    def test_emulator_boot_deadline_and_suite_status(self):
+        for delay, status, extra in (
+            ("get-state", "0", ()),
+            ("shell pm path android", "7", ("--android.serial=emulator-5554",)),
+            ("shell cmd activity get-current-user", "0", ("-args", "-android.serial", "emulator-5554")),
+        ):
+            with self.subTest(delay=delay, status=status):
+                args = ("-run", "^TestAndroidSmoke$", "-android.quick", *extra)
+                result, calls = self.launch_emulator(
+                    *args, DELAY=delay, SUITE_STATUS=status, TS_TESTWRAPPER_MAX_RETRY_TIME="5m",
                 )
-                self.assertEqual(result.returncode == 0, case == "owned", result.stderr)
-                self.assertEqual(pid.exists(), case != "occupied")
-                expected = ["shell input keyevent 82", "suite"] if case == "owned" else []
-                if case in ("foreign", "owned"):
-                    expected.append("terminated")
-                self.assertEqual(calls.read_text().splitlines(), expected)
+                self.assertEqual(result.returncode, int(status), result.stderr)
+                probes = [
+                    "get-state", "shell getprop sys.boot_completed",
+                    "shell pm path android", "shell cmd activity get-current-user",
+                    "emu avd name", "shell input keyevent 82",
+                ]
+                retry = probes.index(delay) + 1
+                probes.insert(retry, delay)
+                targeted = [f"-s emulator-5554 {probe}" for probe in probes]
+                self.assertEqual(calls, ["devices", *targeted, "suite", "terminated"])
+                limits = (self.root / "limits").read_text().splitlines()
+                self.assertEqual(limits[0], "--signal=KILL 10 adb devices")
+                self.assertEqual(limits[1:], [
+                    f"--signal=KILL {5 if i < retry else 1} adb {cmd}"
+                    for i, cmd in enumerate(targeted)
+                ])
+                self.assertEqual((self.root / "suite").read_text().splitlines(), [
+                    "emulator-5554", "0s", "run", "tailscale.com/cmd/testwrapper",
+                    "./integration/androidvmtest", "-count=1", "-v", "-timeout=30m",
+                    "-android.apk=app.apk", *args,
+                ])
+
+    def test_emulator_unlock_failure_stops_suite(self):
+        unlock = "shell input keyevent 82"
+        for env in (
+            {"FAIL_AT": unlock, "STATUS": "8"}, {"DIE_AT": unlock},
+            {"DELAY": "get-state", "HANG_AT": unlock},
+        ):
+            with self.subTest(env=env):
+                result, calls = self.launch_emulator(**env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(calls.count(f"-s emulator-5554 {unlock}"), 1)
+                self.assertNotIn("suite", calls)
+                self.assertIn(unlock, result.stderr)
+                if "DIE_AT" not in env:
+                    self.assertEqual(calls[-1], "terminated")
+                if "STATUS" in env:
+                    self.assertIn("Failed to unlock emulator", result.stderr)
+                    self.assertEqual(result.returncode, 8)
+
+    def test_emulator_rejects_apk_overrides_and_conflicting_serial_before_launch(self):
+        for args in (
+            ("-android.apk=",), ("--android.apk", "other.apk"),
+            ("-args", "--android.apk=other.apk"), ("-args", "-android.apk", "app.apk"),
+            ("-android.serial=foreign",), ("--android.serial", "foreign"),
+            ("-args", "--android.serial=foreign"), ("-android.serial", "foreign"),
+            ("-android.serial=emulator-5554", "-android.serial="), ("--android.serial",),
+        ):
+            with self.subTest(args=args):
+                result, calls = self.launch_emulator(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Refusing to override", result.stderr)
+                self.assertEqual(calls, [])
+                self.assertFalse((self.root / "pid").exists())
 
     def test_clean_dry_run(self):
         result = self.command("make", "-n", "clean")

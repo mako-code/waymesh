@@ -106,7 +106,16 @@ func allowNotifications(t *testing.T, e *androidEnv) {
 	})
 	tap(t, e.adb, toggle)
 	tap(t, e.adb, waitForNode(t, e.adb, "the notifications permission dialog", withResourceIDSuffix(":id/permission_allow_button")))
-	tap(t, e.adb, waitForAppNode(t, e, "finish setup", withText(appString(t, strSetupDone))))
+	// Keep notification permission, but turn the optional timer back off.
+	// Its one-second ticks prevent UIAutomator from reading the notification shade.
+	statusSwitch := func(checked bool) uiNode {
+		return waitForAppNode(t, e, fmt.Sprintf("live status checked=%t", checked), func(n uiNode) bool {
+			return n.actionable() && n.Checkable && n.Checked == checked && n.holds(withText(status))
+		})
+	}
+	tap(t, e.adb, statusSwitch(true))
+	statusSwitch(false)
+	tap(t, e.adb, waitForAppNode(t, e, "finish setup", withText(done)))
 }
 
 func checkSettingsShowServer(t *testing.T, e *androidEnv) {

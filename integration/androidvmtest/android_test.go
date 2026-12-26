@@ -154,6 +154,19 @@ func newAndroidEnv(t *testing.T, suite androidSuite) *androidEnv {
 	if !isTestEmulator(t, adb) {
 		t.Fatalf("refusing to install or clear apps on %q: not an emulator", adb.serial)
 	}
+	// Direct go test runs bypass the launcher's readiness checks. pm clear
+	// and am start may target different users outside the owner profile.
+	if strings.TrimSpace(adb.shellOutput(t, "getprop", "sys.boot_completed")) != "1" ||
+		!strings.HasPrefix(adb.shellOutput(t, "pm", "path", "android"), "package:/") {
+		t.Fatalf("emulator %q is still booting", adb.serial)
+	}
+	if user := strings.TrimSpace(adb.shellOutput(t, "cmd", "activity", "get-current-user")); user != "0" {
+		t.Fatalf("refusing to install or clear apps on %q: expected user 0, got %q", adb.serial, user)
+	}
+	if suite == smokeSuite {
+		// A system dialog can recur several UI waits after startup.
+		adb.recovery = &anrRecovery{serial: adb.serial}
+	}
 
 	advertisedDERPHost := *derpHost
 	if advertisedDERPHost == "" {
@@ -706,8 +719,9 @@ func waitForNodeCount(t *testing.T, control *testcontrol.Server, want int) {
 }
 
 type adbRunner struct {
-	path   string
-	serial string
+	path     string
+	serial   string
+	recovery *anrRecovery
 }
 
 func (a adbRunner) args(args ...string) []string {

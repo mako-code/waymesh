@@ -10,7 +10,7 @@ EMULATOR_PORT=5554
 export ANDROID_SERIAL="emulator-$EMULATOR_PORT"
 KEYCODE_MENU=82
 APK="${1:-/workspace/tailscale-debug.apk}"
-shift || true
+if (( $# )); then shift; fi
 
 export GOPATH="${GOPATH:-${HOME}/.cache/go}"
 export GOMODCACHE="${GOMODCACHE:-${GOPATH}/pkg/mod}"
@@ -26,6 +26,22 @@ end_section() {
         echo "::endgroup::"
     fi
 }
+
+# Go flags can override the runner's APK and serial even after -args.
+check_test_args() {
+    while (( $# )); do
+        case "$1" in
+            -android.apk|--android.apk|-android.apk=*|--android.apk=*) return 1 ;;
+            -android.serial|--android.serial) [[ ${2-} == "$ANDROID_SERIAL" ]] || return 1 ;;
+            -android.serial=*|--android.serial=*) [[ ${1#*=} == "$ANDROID_SERIAL" ]] || return 1 ;;
+        esac
+        shift
+    done
+}
+if ! check_test_args "$@"; then
+    echo "Refusing to override -android.apk=$APK or -android.serial=$ANDROID_SERIAL" >&2
+    exit 1
+fi
 
 if [[ ! -f "${APK}" ]]; then
     echo "APK not found: ${APK}" >&2
@@ -47,7 +63,7 @@ esac
 
 begin_section "Start emulator"
 # A failed launch must not send the tests to an existing emulator on this port.
-devices=$(timeout 10 adb devices)
+devices=$(timeout --signal=KILL 10 adb devices)
 if grep -q "^${ANDROID_SERIAL}[[:space:]]" <<< "$devices"; then
     echo "Refusing to reset an existing emulator: $ANDROID_SERIAL" >&2
     exit 1
@@ -75,6 +91,8 @@ if [[ ! -s "$ANDROID_AVD_HOME/$AVD.ini" ]] || ! grep -Fxq -- "$AVD" <<< "$availa
     exit 1
 fi
 
+boot_start=$SECONDS
+deadline=$((boot_start + 300))
 emulator -avd "${AVD}" \
     -port "$EMULATOR_PORT" \
     -no-window \
@@ -103,33 +121,61 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Bound discovery too. A failed emulator launch used to leave wait-for-device
-# hanging before the boot deadline even started.
-deadline=$((SECONDS + 180))
-while [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != "1" ]]; do
-    if ! kill -0 "$emulator_pid" 2>/dev/null; then
-        end_section
-        echo "Emulator exited before boot completed" >&2
-        exit 1
-    fi
-    if (( SECONDS > deadline )); then
-        end_section
-        echo "Timed out waiting for emulator boot" >&2
-        timeout 5 adb devices -l >&2 || true
-        exit 1
-    fi
-    sleep 2
-done
+boot_state="starting emulator"
+boot_error() {
+    end_section
+    echo "$1 after $((SECONDS - boot_start))s ($ANDROID_SERIAL, $boot_state)" >&2
+    exit "${2:-1}"
+}
 
-avd_name=$(timeout 10 adb emu avd name | tr -d '\r')
-if [[ "${avd_name%%$'\n'*}" != "$AVD" ]] || ! kill -0 "$emulator_pid" 2>/dev/null; then
-    echo "Cannot confirm $ANDROID_SERIAL is the $AVD emulator we launched" >&2
-    exit 1
+check_boot() {
+    if ! kill -0 "$emulator_pid" 2>/dev/null; then
+        boot_error "Emulator exited before boot completed"
+    fi
+    boot_remaining=$((deadline - SECONDS))
+    if (( boot_remaining <= 0 )); then
+        boot_error "Timed out waiting for emulator boot"
+    fi
+}
+
+# Share one deadline from discovery through unlock. Check again after each
+# call in case the emulator died or the deadline passed while adb was blocked.
+boot_adb() {
+    local status=0
+    check_boot
+    local limit=$((boot_remaining < 5 ? boot_remaining : 5))
+    reply=$(timeout --signal=KILL "$limit" adb -s "$ANDROID_SERIAL" "$@" 2>/dev/null) || status=$?
+    reply=${reply%$'\r'}
+    reply=${reply//$'\r\n'/$'\n'}
+    printf -v boot_state '%s, exit %d, reply %q' "$*" "$status" "${reply:0:80}"
+    check_boot
+    return "$status"
+}
+
+wait_for_boot_reply() {
+    local expected=$1
+    shift
+    until boot_adb "$@" && [[ $reply =~ $expected ]]; do
+        sleep 1
+    done
+}
+
+wait_for_boot_reply '^device$' get-state
+wait_for_boot_reply '^1$' shell getprop sys.boot_completed
+wait_for_boot_reply '^package:/[^[:space:]]+\.apk$' shell pm path android
+wait_for_boot_reply '^[0-9]+$' shell cmd activity get-current-user
+[[ $reply == 0 ]] || boot_error "Expected Android user 0 for pm clear"
+
+boot_adb emu avd name || boot_error "Failed to query emulator AVD name" "$?"
+if [[ $reply != "$AVD" && $reply != "$AVD"$'\nOK' ]]; then
+    boot_error "Cannot confirm $ANDROID_SERIAL is the $AVD emulator we launched"
 fi
 
-adb shell input keyevent "${KEYCODE_MENU}" >/dev/null 2>&1 || true
+boot_adb shell input keyevent "$KEYCODE_MENU" || boot_error "Failed to unlock emulator" "$?"
 end_section
 
+# Preserve the first failure and recording. Rerun stateful tests on a fresh emulator.
+TS_TESTWRAPPER_MAX_RETRY_TIME=0s \
 ./tool/go run tailscale.com/cmd/testwrapper ./integration/androidvmtest \
     -count=1 \
     -v \

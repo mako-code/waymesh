@@ -14,7 +14,7 @@ DOCKER_IMAGE := waymesh-android-build-amd64-20261221-1
 # The integration image includes the emulator, system image, SDK, build tools,
 # NDK and adb. Bump this tag when docker/Dockerfile.android-integration,
 # the bundled test runner or the required tool versions change.
-ANDROID_INTEGRATION_DOCKER_IMAGE := waymesh-android-integration-amd64-20261226-2
+ANDROID_INTEGRATION_DOCKER_IMAGE := waymesh-android-integration-amd64-20261226-3
 export TS_USE_TOOLCHAIN=1
 
 # If set, additional comma-separated build tags passed to the libtailscale Go
@@ -443,7 +443,6 @@ define run-androidvmtest
 		--env GITHUB_STEP_SUMMARY=/workspace/$(ANDROID_TEST_SUMMARY) \
 		--env TS_TESTWRAPPER_RESULTS_JSON=/workspace/$(ANDROID_TEST_RESULTS) \
 		--env TS_TESTWRAPPER_RESULTS_SUMMARY \
-		$(2) \
 		-w /workspace \
 		$(ANDROID_INTEGRATION_DOCKER_IMAGE) \
 		/usr/local/bin/run-android-integration-test /workspace/$(DEBUG_APK) -artifacts -outputdir=/workspace/$(ANDROID_INTEGRATION_ARTIFACTS_DIR) $(1)
@@ -459,10 +458,7 @@ android-integration-test android-integration-test-run: docker-build-android-inte
 android-smoke-test: docker-tailscale-debug ## Build APK and run the Android UI smoke test in Docker
 android-smoke-test-run: ## Run the Android UI smoke test in Docker using existing APK
 android-smoke-test android-smoke-test-run: docker-build-android-integration-image docker-android-integration-dir
-	# The wrapper caps automatic retries at five minutes. This stateful suite
-	# takes longer even on success. Preserve the first failure and recording;
-	# rerun the full job on a fresh emulator with the normal 30-minute limit.
-	$(call run-androidvmtest,-run '^TestAndroidSmoke$$' $(if $(filter quick,$(SMOKE_SCOPE)),-android.quick),--env TS_TESTWRAPPER_MAX_RETRY_TIME=0s)
+	$(call run-androidvmtest,-run '^TestAndroidSmoke$$' $(if $(filter quick,$(SMOKE_SCOPE)),-android.quick))
 
 .PHONY: docker-remove-build-image
 docker-remove-build-image: ## Removes the current docker build image

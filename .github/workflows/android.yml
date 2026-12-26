@@ -209,6 +209,7 @@ jobs:
           case "$SUITE" in
             smoke-test)
               apk=waymesh-smoke.apk
+              # Older revisions can supply their own launcher without this guard.
               export TS_TESTWRAPPER_MAX_RETRY_TIME=0s
               args+=(-run '^TestAndroidSmoke$')
               if [[ "$SMOKE_SCOPE" == quick ]]; then args+=(-android.quick); fi

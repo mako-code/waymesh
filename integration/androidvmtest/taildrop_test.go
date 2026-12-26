@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -73,7 +72,6 @@ func taildropSendAndLeave(t *testing.T, e *androidEnv) {
 func taildropReceive(t *testing.T, e *androidEnv) {
 	showMainScreen(t, e)
 	waitForConnected(t, e)
-	e.adb.shell(t, "pm", "grant", androidPackage, "android.permission.POST_NOTIFICATIONS")
 	name, content := taildropFile("receive", 32<<10)
 	sent := e.peerSendsFile(t, name, []byte(content))
 	pickTaildropFolder(t, e)
@@ -86,10 +84,6 @@ func taildropReceive(t *testing.T, e *androidEnv) {
 
 // openFromNotification taps the notification of a received file, which is all there is to go by
 // while the app is closed. The emulator may have no app for the file. Its folder opens then.
-//
-// The timer in the VPN notification changes every second, so uiautomator never gets an idle screen
-// to dump while the shade is open. Ask Android instead. Alerting notifications come first, which
-// puts this one right below the quick settings.
 func openFromNotification(t *testing.T, e *androidEnv, name string) {
 	t.Helper()
 	posted := func() bool {
@@ -99,17 +93,19 @@ func openFromNotification(t *testing.T, e *androidEnv, name string) {
 		t.Fatalf("Android has no notification for %s", name)
 	}
 	t.Cleanup(func() { e.adb.runAllowError(t, "shell", "cmd", "statusbar", "collapse") })
-	e.adb.shell(t, "input", "keyevent", "HOME")
+	// HOME can dismiss a shade that opened while the launcher was still starting.
+	e.adb.shell(t, "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME")
 	e.adb.shell(t, "cmd", "statusbar", "expand-notifications")
-	time.Sleep(2 * time.Second)
-	w, h := screenSize(t, e.adb)
-	e.adb.shell(t, "input", "tap", strconv.Itoa(w/2), strconv.Itoa(h*38/100))
+	row := waitForNode(t, e.adb, "the received file in the notification shade", func(n uiNode) bool {
+		return n.Package == "com.android.systemui" && n.actionable() && n.holds(withText(name))
+	})
+	tap(t, e.adb, row)
 	var front string
 	if !waitUntil(func() bool {
 		front, _ = taildropActivities(e.adb.shellOutput(t, "dumpsys", "activity", "-a", "activities"))
 		return openedTaildropTarget(front, name)
 	}) {
-		t.Fatalf("tapping the notification for %s opened neither the file nor its folder:\n%s", name, front)
+		t.Fatalf("tapping the notification for %s opened neither the file nor its folder (still posted=%t):\n%s", name, posted(), front)
 	}
 	t.Logf("the notification opened %s", strings.TrimSpace(front))
 	if !waitUntil(func() bool { return !posted() }) {

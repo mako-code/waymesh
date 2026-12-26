@@ -70,7 +70,10 @@ func TestExplicitAndroidRunRejectsInvalidSetup(t *testing.T) {
 	const device = `printf '%s\n' "$*" >> "$ANDROID_HOME/adb.log"
 case "$*" in
     "-s emulator-5554 wait-for-device") ;;
-    "-s emulator-5554 shell getprop ro.boot.qemu"|"-s emulator-5554 shell getprop ro.kernel.qemu") echo 0 ;;
+    "-s emulator-5554 shell getprop ro.boot.qemu"|"-s emulator-5554 shell getprop ro.kernel.qemu") echo "$IS_EMULATOR" ;;
+    "-s emulator-5554 shell getprop sys.boot_completed") echo "$BOOTED" ;;
+    "-s emulator-5554 shell pm path android") echo "$FRAMEWORK" ;;
+    "-s emulator-5554 shell cmd activity get-current-user") echo "$CURRENT_USER" ;;
     *) exit 1 ;;
 esac`
 	for path, script := range map[string]string{
@@ -99,6 +102,7 @@ esac`
 	if _, err := os.Stat(log); !os.IsNotExist(err) {
 		t.Fatalf("adb ran before setup was validated or log check failed: %v", err)
 	}
+	t.Setenv("IS_EMULATOR", "0")
 	run("adb", debugPackage, `refusing to install or clear apps on "emulator-5554": not an emulator`)
 	const checks = `-s emulator-5554 wait-for-device
 -s emulator-5554 shell getprop ro.boot.qemu
@@ -107,6 +111,15 @@ esac`
 	if got, err := os.ReadFile(log); err != nil || string(got) != checks {
 		t.Fatalf("expected only emulator checks, got %q (err=%v)", got, err)
 	}
+	t.Setenv("IS_EMULATOR", "1")
+	t.Setenv("BOOTED", "0")
+	run("adb", debugPackage, "still booting")
+	t.Setenv("BOOTED", "1")
+	t.Setenv("FRAMEWORK", "Error: package manager is not ready")
+	run("adb", debugPackage, "still booting")
+	t.Setenv("FRAMEWORK", "package:/system/framework/framework-res.apk")
+	t.Setenv("CURRENT_USER", "10")
+	run("adb", debugPackage, `expected user 0, got "10"`)
 }
 
 func TestEmulatorProperties(t *testing.T) {

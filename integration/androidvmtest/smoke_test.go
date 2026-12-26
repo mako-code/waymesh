@@ -5,7 +5,11 @@ package androidvmtest
 
 import (
 	"flag"
+	"net/netip"
+	"sync"
 	"testing"
+
+	"tailscale.com/tsnet"
 )
 
 var quickSmoke = flag.Bool("android.quick", false, "run only startup, login, peer traffic and appearance checks")
@@ -14,29 +18,37 @@ func TestAndroidSmoke(t *testing.T) {
 	e := newAndroidEnv(t, smokeSuite)
 	e.resetApp(t)
 	prepareDeviceForUI(t, e.adb)
+	pollUI(t, e.adb, "a responsive Android UI before launch", func(s uiScreen) bool {
+		return s.pkg() != "" && s.nodes[0].Enabled
+	})
 	disableBrowser(t, e)
 
 	var launched, loggedIn, magicDNS, usingExitNode, loggedOut bool
 	var firstAccount string
+	// A filtered-out prerequisite must not turn a requested check into a pass.
+	require := func(sub *testing.T, ready bool, name string) {
+		sub.Helper()
+		if !ready {
+			if t.Failed() {
+				sub.Skipf("needs %s to pass", name)
+			}
+			sub.Fatalf("needs %s, run the smoke suite without subtest filters", name)
+		}
+		recordScreen(sub, e.adb)
+	}
 	t.Run("App launches", func(t *testing.T) {
 		recordScreen(t, e.adb)
 		appLaunches(t, e)
 		launched = true
 	})
 	t.Run("Log in to a custom control server", func(t *testing.T) {
-		if !launched {
-			t.Skip("needs App launches to pass")
-		}
-		recordScreen(t, e.adb)
+		require(t, launched, "App launches")
 		logInToCustomControlServer(t, e)
 		loggedIn = true
 	})
 	requireLoginAndRecord := func(t *testing.T) {
 		t.Helper()
-		if !loggedIn {
-			t.Skip("needs Log in to a custom control server to pass")
-		}
-		recordScreen(t, e.adb)
+		require(t, loggedIn, "Log in to a custom control server")
 	}
 	t.Run("App displays in Light Mode", func(t *testing.T) {
 		requireLoginAndRecord(t)
@@ -49,7 +61,6 @@ func TestAndroidSmoke(t *testing.T) {
 	if *quickSmoke {
 		return
 	}
-	browser := e.startBrowserTailnet(t)
 	t.Run("Taildrop Send", func(t *testing.T) {
 		requireLoginAndRecord(t)
 		taildropSend(t, e)
@@ -62,17 +73,18 @@ func TestAndroidSmoke(t *testing.T) {
 		requireLoginAndRecord(t)
 		taildropReceive(t, e)
 	})
-	dnsIP, dnsQueries := e.startDNSPeer(t)
+	var dnsIP netip.Addr
+	var dnsQueries *sync.Map
+	if loggedIn {
+		dnsIP, dnsQueries = e.startDNSPeer(t)
+	}
 	t.Run("MagicDNS can add multiple devices", func(t *testing.T) {
 		requireLoginAndRecord(t)
 		magicDNSCanAddMultipleDevices(t, e)
 		magicDNS = true
 	})
 	t.Run("Magic DNS device reachable via device hostname in browser", func(t *testing.T) {
-		if !magicDNS {
-			t.Skip("needs MagicDNS can add multiple devices to pass")
-		}
-		recordScreen(t, e.adb)
+		require(t, magicDNS, "MagicDNS can add multiple devices")
 		e.waitForProbeBody(t, "http://"+dnsPeerHostname+"/", dnsPeerBody)
 	})
 	t.Run("SplitDNS can be configured", func(t *testing.T) {
@@ -83,8 +95,11 @@ func TestAndroidSmoke(t *testing.T) {
 		requireLoginAndRecord(t)
 		overrideGlobalDNS(t, e, dnsIP)
 	})
-	e.control.SetDNSConfig(nil)
-	sp := e.startSubnetPeer(t)
+	var sp *tsnet.Server
+	if loggedIn {
+		e.control.SetDNSConfig(nil)
+		sp = e.startSubnetPeer(t)
+	}
 	t.Run("4 Via 6", func(t *testing.T) {
 		requireLoginAndRecord(t)
 		fourViaSix(t, e, sp)
@@ -99,10 +114,7 @@ func TestAndroidSmoke(t *testing.T) {
 		usingExitNode = true
 	})
 	t.Run("Do not allow device access to its local network when routing traffic through an exit node", func(t *testing.T) {
-		if !usingExitNode {
-			t.Skip("needs Exit node can be enabled to pass")
-		}
-		recordScreen(t, e.adb)
+		require(t, usingExitNode, "Exit node can be enabled")
 		exitNodeLANAccess(t, e)
 	})
 	t.Run("Log Out", func(t *testing.T) {
@@ -110,18 +122,16 @@ func TestAndroidSmoke(t *testing.T) {
 		logOut(t, e)
 		loggedOut = true
 	})
+	var browser *browserTailnet
+	if loggedOut {
+		browser = e.startBrowserTailnet(t)
+	}
 	t.Run("Log In", func(t *testing.T) {
-		if !loggedOut {
-			t.Skip("needs Log Out to pass")
-		}
-		recordScreen(t, e.adb)
+		require(t, loggedOut, "Log Out")
 		firstAccount = logIn(t, e, browser)
 	})
 	t.Run("Fast User Switching", func(t *testing.T) {
-		if firstAccount == "" {
-			t.Skip("needs Log In to pass")
-		}
-		recordScreen(t, e.adb)
+		require(t, firstAccount != "", "Log In")
 		fastUserSwitching(t, e, browser, firstAccount)
 	})
 }

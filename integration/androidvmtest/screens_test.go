@@ -17,7 +17,7 @@ const (
 )
 
 func isVPNConsentOK(n uiNode) bool {
-	return n.Package == vpnDialogsPackage && n.ResourceID == "android:id/button1"
+	return n.Package == vpnDialogsPackage && n.ResourceID == "android:id/button1" && n.actionable()
 }
 
 func checkedSwitch(label func(uiNode) bool) func(uiNode) bool {
