@@ -6,7 +6,6 @@ package com.tailscale.ipn.ui.viewModel
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.R
 import com.tailscale.ipn.awaitSingleCallback
@@ -15,18 +14,6 @@ import com.tailscale.ipn.ui.model.IpnState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-
-class TailnetLockSetupViewModelFactory(
-    private val dataSource: TailnetLockSetupDataSource,
-) : ViewModelProvider.Factory {
-  @Suppress("UNCHECKED_CAST")
-  override fun <T : ViewModel> create(modelClass: Class<T>): T {
-    if (modelClass.isAssignableFrom(TailnetLockSetupViewModel::class.java)) {
-      return TailnetLockSetupViewModel(dataSource) as T
-    }
-    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-  }
-}
 
 data class StatusItem(@param:StringRes val title: Int, @param:DrawableRes val icon: Int)
 

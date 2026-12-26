@@ -6,7 +6,6 @@ package com.tailscale.ipn.ui.viewModel
 import android.util.Log
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.dataSource.SubnetRoutingDataSource
@@ -15,18 +14,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-
-class SubnetRoutingViewModelFactory(
-    private val dataSource: SubnetRoutingDataSource,
-) : ViewModelProvider.Factory {
-  @Suppress("UNCHECKED_CAST")
-  override fun <T : ViewModel> create(modelClass: Class<T>): T {
-    if (modelClass.isAssignableFrom(SubnetRoutingViewModel::class.java)) {
-      return SubnetRoutingViewModel(dataSource) as T
-    }
-    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-  }
-}
 
 class SubnetRoutingViewModel(
     private val dataSource: SubnetRoutingDataSource,

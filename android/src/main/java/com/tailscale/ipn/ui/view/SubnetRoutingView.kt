@@ -18,7 +18,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -37,7 +36,6 @@ import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.util.LoadingIndicator
 import com.tailscale.ipn.ui.viewModel.SubnetRoutingViewModel
-import com.tailscale.ipn.ui.viewModel.SubnetRoutingViewModelFactory
 
 @Composable
 fun SubnetRoutingView(
@@ -46,8 +44,9 @@ fun SubnetRoutingView(
 ) {
   val openUrl = rememberUrlOpener()
 
-  val factory = remember(dataSource) { SubnetRoutingViewModelFactory(dataSource) }
-  val subnetRoutingViewModel: SubnetRoutingViewModel = viewModel(factory = factory)
+  val subnetRoutingViewModel: SubnetRoutingViewModel = viewModel {
+    SubnetRoutingViewModel(dataSource)
+  }
 
   val subnetRoutes by subnetRoutingViewModel.advertisedRoutes.collectAsStateWithLifecycle()
   val isPresentingDialog by subnetRoutingViewModel.isPresentingDialog.collectAsStateWithLifecycle()

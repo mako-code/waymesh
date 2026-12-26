@@ -4,7 +4,6 @@
 package com.tailscale.ipn.ui.viewModel
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.App
 import com.tailscale.ipn.Everyday
@@ -91,18 +90,6 @@ private class LoginSubmission {
   }
 }
 
-class LoginWithAuthKeyViewModelFactory(
-    private val loginActions: AuthKeyLoginDataSource,
-) : ViewModelProvider.Factory {
-  @Suppress("UNCHECKED_CAST")
-  override fun <T : ViewModel> create(modelClass: Class<T>): T {
-    if (modelClass.isAssignableFrom(LoginWithAuthKeyViewModel::class.java)) {
-      return LoginWithAuthKeyViewModel(loginActions) as T
-    }
-    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-  }
-}
-
 class LoginWithAuthKeyViewModel(
     private val loginActions: AuthKeyLoginDataSource,
 ) : ViewModel() {
@@ -116,18 +103,6 @@ class LoginWithAuthKeyViewModel(
   }
 
   fun clearErrorDialog() = submission.setError(null)
-}
-
-class LoginWithCustomControlURLViewModelFactory(
-    private val loginActions: CustomControlURLLoginDataSource,
-) : ViewModelProvider.Factory {
-  @Suppress("UNCHECKED_CAST")
-  override fun <T : ViewModel> create(modelClass: Class<T>): T {
-    if (modelClass.isAssignableFrom(LoginWithCustomControlURLViewModel::class.java)) {
-      return LoginWithCustomControlURLViewModel(loginActions) as T
-    }
-    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-  }
 }
 
 class LoginWithCustomControlURLViewModel(

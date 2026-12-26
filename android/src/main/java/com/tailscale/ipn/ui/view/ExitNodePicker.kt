@@ -17,7 +17,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -44,7 +43,6 @@ import com.tailscale.ipn.ui.util.LoadingIndicator
 import com.tailscale.ipn.ui.viewModel.ExitNodeChoices
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerNav
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModel
-import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModelFactory
 import com.tailscale.ipn.ui.viewModel.selected
 import kotlinx.coroutines.launch
 
@@ -53,8 +51,9 @@ fun ExitNodePickerView(
     exitNodePickerNav: ExitNodePickerNav,
     dataSource: ExitNodePickerDataSource,
 ) {
-  val factory = remember(dataSource) { ExitNodePickerViewModelFactory(dataSource) }
-  val exitNodePickerViewModel: ExitNodePickerViewModel = viewModel(factory = factory)
+  val exitNodePickerViewModel: ExitNodePickerViewModel = viewModel {
+    ExitNodePickerViewModel(dataSource)
+  }
 
   val choices by exitNodePickerViewModel.choices.collectAsStateWithLifecycle()
   val managedByOrgSetting by

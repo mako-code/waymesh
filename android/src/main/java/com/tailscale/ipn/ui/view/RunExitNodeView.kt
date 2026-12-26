@@ -42,7 +42,6 @@ import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.LoadingIndicator
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerNav
 import com.tailscale.ipn.ui.viewModel.RunExitNodeViewModel
-import com.tailscale.ipn.ui.viewModel.RunExitNodeViewModelFactory
 import kotlinx.coroutines.launch
 
 @Composable
@@ -50,8 +49,7 @@ fun RunExitNodeView(
     exitNodePickerNav: ExitNodePickerNav,
     dataSource: RunExitNodeDataSource,
 ) {
-  val factory = remember(dataSource) { RunExitNodeViewModelFactory(dataSource) }
-  val runExitNodeViewModel: RunExitNodeViewModel = viewModel(factory = factory)
+  val runExitNodeViewModel: RunExitNodeViewModel = viewModel { RunExitNodeViewModel(dataSource) }
   val isRunningExitNode by runExitNodeViewModel.isRunningExitNode.collectAsStateWithLifecycle()
   val actionScope = rememberCoroutineScope()
   val reportFailure = rememberWriteFailure()

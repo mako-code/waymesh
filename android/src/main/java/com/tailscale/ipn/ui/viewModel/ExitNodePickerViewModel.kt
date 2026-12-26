@@ -4,7 +4,6 @@
 package com.tailscale.ipn.ui.viewModel
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.awaitSingleCallback
 import com.tailscale.ipn.ui.dataSource.ExitNodePickerDataSource
@@ -30,17 +29,6 @@ data class ExitNodePickerNav(
     val onNavigateToMullvadCountry: (String) -> Unit,
     val onNavigateToRunAsExitNode: () -> Unit,
 )
-
-class ExitNodePickerViewModelFactory(private val dataSource: ExitNodePickerDataSource) :
-    ViewModelProvider.Factory {
-  @Suppress("UNCHECKED_CAST")
-  override fun <T : ViewModel> create(modelClass: Class<T>): T {
-    if (modelClass.isAssignableFrom(ExitNodePickerViewModel::class.java)) {
-      return ExitNodePickerViewModel(dataSource) as T
-    }
-    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-  }
-}
 
 data class ExitNodeChoices(
     val loaded: Boolean = false,

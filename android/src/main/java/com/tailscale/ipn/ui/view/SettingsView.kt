@@ -49,7 +49,6 @@ import com.tailscale.ipn.ui.viewModel.DNSSettingsViewModel
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 import com.tailscale.ipn.ui.viewModel.SettingsNav
 import com.tailscale.ipn.ui.viewModel.SettingsViewModel
-import com.tailscale.ipn.ui.viewModel.SettingsViewModelFactory
 import com.tailscale.ipn.update.Updater
 import com.tailscale.ipn.update.release
 
@@ -70,8 +69,7 @@ fun SettingsView(
           .setToolbarColor(toolbar.toArgb())
           .build()
 
-  val factory = remember(dataSource) { SettingsViewModelFactory(dataSource) }
-  val settingsViewModel: SettingsViewModel = viewModel(factory = factory)
+  val settingsViewModel: SettingsViewModel = viewModel { SettingsViewModel(dataSource) }
 
   val user by mainViewModel.loggedInUser.collectAsStateWithLifecycle()
   val managedByOrganization by mainViewModel.managedByOrganization.collectAsStateWithLifecycle()

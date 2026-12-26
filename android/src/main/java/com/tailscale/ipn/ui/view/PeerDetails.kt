@@ -59,7 +59,6 @@ import com.tailscale.ipn.ui.util.TimeUtil
 import com.tailscale.ipn.ui.util.copyText
 import com.tailscale.ipn.ui.util.itemsWithDividers
 import com.tailscale.ipn.ui.viewModel.PeerDetailsViewModel
-import com.tailscale.ipn.ui.viewModel.PeerDetailsViewModelFactory
 import com.tailscale.ipn.ui.viewModel.PeerSettingInfo
 import com.tailscale.ipn.ui.viewModel.PingViewModel
 import kotlinx.coroutines.delay
@@ -72,11 +71,9 @@ fun PeerDetailsView(
     dataSource: PeerDetailsDataSource,
     pingViewModel: PingViewModel = viewModel(),
 ) {
-  val factory =
-      remember(nodeId, pingViewModel, dataSource) {
-        PeerDetailsViewModelFactory(nodeId, pingViewModel, dataSource)
-      }
-  val peerDetailsViewModel: PeerDetailsViewModel = viewModel(factory = factory)
+  val peerDetailsViewModel: PeerDetailsViewModel = viewModel {
+    PeerDetailsViewModel(nodeId, pingViewModel, dataSource)
+  }
 
   val isPinging by peerDetailsViewModel.isPinging.collectAsStateWithLifecycle()
   val favorites by peerDetailsViewModel.favorites.collectAsStateWithLifecycle()

@@ -54,7 +54,6 @@ import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.util.Lists.SectionDivider
 import com.tailscale.ipn.ui.viewModel.TaildropViewModel
 import com.tailscale.ipn.ui.viewModel.TaildropViewModel.TransferState
-import com.tailscale.ipn.ui.viewModel.TaildropViewModelFactory
 import com.tailscale.ipn.util.InlineShare
 import com.tailscale.ipn.util.TSLog
 import kotlinx.coroutines.Dispatchers
@@ -65,8 +64,7 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String?) {
   val TAG = "TaildropView"
   val context = LocalContext.current
 
-  val factory = remember(dataSource) { TaildropViewModelFactory(dataSource) }
-  val taildropViewModel: TaildropViewModel = viewModel(factory = factory)
+  val taildropViewModel: TaildropViewModel = viewModel { TaildropViewModel(dataSource) }
 
   val focusRequester = remember { FocusRequester() }
   val requestedTransfers by dataSource.requestedTransfers.collectAsStateWithLifecycle()

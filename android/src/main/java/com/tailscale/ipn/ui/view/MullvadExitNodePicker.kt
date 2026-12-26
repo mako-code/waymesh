@@ -9,7 +9,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -29,7 +28,6 @@ import com.tailscale.ipn.ui.util.LoadingIndicator
 import com.tailscale.ipn.ui.util.flag
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerNav
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModel
-import com.tailscale.ipn.ui.viewModel.ExitNodePickerViewModelFactory
 import java.util.Locale
 import kotlinx.coroutines.launch
 
@@ -39,8 +37,9 @@ fun MullvadExitNodePickerView(
     exitNodePickerNav: ExitNodePickerNav,
     dataSource: ExitNodePickerDataSource,
 ) {
-  val factory = remember(dataSource) { ExitNodePickerViewModelFactory(dataSource) }
-  val exitNodePickerViewModel: ExitNodePickerViewModel = viewModel(factory = factory)
+  val exitNodePickerViewModel: ExitNodePickerViewModel = viewModel {
+    ExitNodePickerViewModel(dataSource)
+  }
 
   val choices by exitNodePickerViewModel.choices.collectAsStateWithLifecycle()
   val isRunningExitNode by exitNodePickerViewModel.isRunningExitNode.collectAsStateWithLifecycle()

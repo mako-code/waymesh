@@ -18,7 +18,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,7 +35,6 @@ import com.tailscale.ipn.ui.dataSource.LoginQRDataSource
 import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.viewModel.LoginQRState
 import com.tailscale.ipn.ui.viewModel.LoginQRViewModel
-import com.tailscale.ipn.ui.viewModel.LoginQRViewModelFactory
 import com.tailscale.ipn.ui.viewModel.loginQRState
 
 @Composable
@@ -44,8 +42,7 @@ fun LoginQRView(
     onDismiss: () -> Unit = {},
     dataSource: LoginQRDataSource,
 ) {
-  val factory = remember(dataSource) { LoginQRViewModelFactory(dataSource) }
-  val loginQRViewModel: LoginQRViewModel = viewModel(factory = factory)
+  val loginQRViewModel: LoginQRViewModel = viewModel { LoginQRViewModel(dataSource) }
 
   val state by loginQRViewModel.state.collectAsStateWithLifecycle()
   LoginQRScreen(state, onDismiss)

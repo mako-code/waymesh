@@ -53,7 +53,6 @@ import com.tailscale.ipn.ui.util.AndroidTVUtil.isAndroidTV
 import com.tailscale.ipn.ui.util.copyText
 import com.tailscale.ipn.ui.util.shortAppVersion
 import com.tailscale.ipn.ui.viewModel.HealthViewModel
-import com.tailscale.ipn.ui.viewModel.HealthViewModelFactory
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
@@ -64,8 +63,7 @@ fun HealthView(
     backToSettings: () -> Unit,
     currentWarnings: StateFlow<Set<Health.UnhealthyState>>,
 ) {
-  val factory = remember(currentWarnings) { HealthViewModelFactory(currentWarnings) }
-  val healthViewModel: HealthViewModel = viewModel(factory = factory)
+  val healthViewModel: HealthViewModel = viewModel { HealthViewModel(currentWarnings) }
   val warnings by healthViewModel.warnings.collectAsStateWithLifecycle()
 
   val vpn by

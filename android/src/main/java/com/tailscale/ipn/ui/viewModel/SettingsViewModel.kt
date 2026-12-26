@@ -5,7 +5,6 @@ package com.tailscale.ipn.ui.viewModel
 
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.R
 import com.tailscale.ipn.awaitSingleCallback
@@ -50,18 +49,6 @@ data class SettingsNav(
     val onNavigateToPermissions: () -> Unit,
     val onNavigateBackHome: () -> Unit,
 )
-
-class SettingsViewModelFactory(
-    private val dataSource: SettingsDataSource,
-) : ViewModelProvider.Factory {
-  @Suppress("UNCHECKED_CAST")
-  override fun <T : ViewModel> create(modelClass: Class<T>): T {
-    if (modelClass.isAssignableFrom(SettingsViewModel::class.java)) {
-      return SettingsViewModel(dataSource) as T
-    }
-    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-  }
-}
 
 class SettingsViewModel(
     private val dataSource: SettingsDataSource,

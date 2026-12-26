@@ -4,7 +4,6 @@
 package com.tailscale.ipn.ui.viewModel
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.awaitSingleCallback
 import com.tailscale.ipn.ui.dataSource.RunExitNodeDataSource
@@ -13,18 +12,6 @@ import com.tailscale.ipn.ui.util.AdvertisedRoutesHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-
-class RunExitNodeViewModelFactory(
-    private val dataSource: RunExitNodeDataSource,
-) : ViewModelProvider.Factory {
-  @Suppress("UNCHECKED_CAST")
-  override fun <T : ViewModel> create(modelClass: Class<T>): T {
-    if (modelClass.isAssignableFrom(RunExitNodeViewModel::class.java)) {
-      return RunExitNodeViewModel(dataSource) as T
-    }
-    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-  }
-}
 
 class RunExitNodeViewModel(
     private val dataSource: RunExitNodeDataSource,

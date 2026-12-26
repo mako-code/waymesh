@@ -4,7 +4,6 @@
 package com.tailscale.ipn.ui.viewModel
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.ui.dataSource.PeerDetailsDataSource
 import com.tailscale.ipn.ui.model.Favorites
@@ -36,20 +35,6 @@ internal data class PeerSelection(
 internal fun Netmap.NetworkMap?.selectionFor(id: StableNodeID): PeerSelection? {
   val peer = this?.getPeer(id) ?: return null
   return PeerSelection(peer, SelfNode.StableID == peer.StableID, SelfNode.User == peer.User)
-}
-
-class PeerDetailsViewModelFactory(
-    private val nodeId: StableNodeID,
-    private val pingViewModel: PingViewModel,
-    private val dataSource: PeerDetailsDataSource,
-) : ViewModelProvider.Factory {
-  @Suppress("UNCHECKED_CAST")
-  override fun <T : ViewModel> create(modelClass: Class<T>): T {
-    if (modelClass.isAssignableFrom(PeerDetailsViewModel::class.java)) {
-      return PeerDetailsViewModel(nodeId, pingViewModel, dataSource) as T
-    }
-    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-  }
 }
 
 class PeerDetailsViewModel(

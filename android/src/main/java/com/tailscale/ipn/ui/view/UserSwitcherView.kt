@@ -56,7 +56,6 @@ import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.viewModel.AccountProfiles
 import com.tailscale.ipn.ui.viewModel.UserSwitcherNav
 import com.tailscale.ipn.ui.viewModel.UserSwitcherViewModel
-import com.tailscale.ipn.ui.viewModel.UserSwitcherViewModelFactory
 
 @Composable
 fun UserSwitcherView(
@@ -64,9 +63,9 @@ fun UserSwitcherView(
     dataSource: UserSwitcherDataSource,
     loginActions: LoginActionsDataSource,
 ) {
-  val factory =
-      remember(dataSource, loginActions) { UserSwitcherViewModelFactory(dataSource, loginActions) }
-  val userSwitcherViewModel: UserSwitcherViewModel = viewModel(factory = factory)
+  val userSwitcherViewModel: UserSwitcherViewModel = viewModel {
+    UserSwitcherViewModel(dataSource, loginActions)
+  }
 
   val profiles by userSwitcherViewModel.profiles.collectAsStateWithLifecycle()
   val loaded = profiles as? AccountProfiles.Ready

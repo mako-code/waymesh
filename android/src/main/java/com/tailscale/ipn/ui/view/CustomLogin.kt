@@ -45,9 +45,7 @@ import com.tailscale.ipn.ui.theme.listItem
 import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.viewModel.CustomLoginNav
 import com.tailscale.ipn.ui.viewModel.LoginWithAuthKeyViewModel
-import com.tailscale.ipn.ui.viewModel.LoginWithAuthKeyViewModelFactory
 import com.tailscale.ipn.ui.viewModel.LoginWithCustomControlURLViewModel
-import com.tailscale.ipn.ui.viewModel.LoginWithCustomControlURLViewModelFactory
 
 private data class LoginViewStrings(
     val title: String,
@@ -62,8 +60,9 @@ fun LoginWithCustomControlURLView(
     customLoginNav: CustomLoginNav,
     dataSource: CustomControlURLLoginDataSource,
 ) {
-  val factory = remember(dataSource) { LoginWithCustomControlURLViewModelFactory(dataSource) }
-  val model: LoginWithCustomControlURLViewModel = viewModel(factory = factory)
+  val model: LoginWithCustomControlURLViewModel = viewModel {
+    LoginWithCustomControlURLViewModel(dataSource)
+  }
   val error by model.errorDialog.collectAsStateWithLifecycle()
   val submitting by model.submitting.collectAsStateWithLifecycle()
 
@@ -87,8 +86,7 @@ fun LoginWithAuthKeyView(
     customLoginNav: CustomLoginNav,
     dataSource: AuthKeyLoginDataSource,
 ) {
-  val factory = remember(dataSource) { LoginWithAuthKeyViewModelFactory(dataSource) }
-  val model: LoginWithAuthKeyViewModel = viewModel(factory = factory)
+  val model: LoginWithAuthKeyViewModel = viewModel { LoginWithAuthKeyViewModel(dataSource) }
   val error by model.errorDialog.collectAsStateWithLifecycle()
   val submitting by model.submitting.collectAsStateWithLifecycle()
 

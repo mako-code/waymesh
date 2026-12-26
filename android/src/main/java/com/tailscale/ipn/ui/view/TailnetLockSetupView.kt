@@ -46,15 +46,15 @@ import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.util.LoadingIndicator
 import com.tailscale.ipn.ui.viewModel.TailnetLockSetupState
 import com.tailscale.ipn.ui.viewModel.TailnetLockSetupViewModel
-import com.tailscale.ipn.ui.viewModel.TailnetLockSetupViewModelFactory
 
 @Composable
 fun TailnetLockSetupView(
     backToSettings: () -> Unit,
     dataSource: TailnetLockSetupDataSource,
 ) {
-  val factory = remember(dataSource) { TailnetLockSetupViewModelFactory(dataSource) }
-  val tailnetLockSetupViewModel: TailnetLockSetupViewModel = viewModel(factory = factory)
+  val tailnetLockSetupViewModel: TailnetLockSetupViewModel = viewModel {
+    TailnetLockSetupViewModel(dataSource)
+  }
 
   val state by tailnetLockSetupViewModel.uiState.collectAsStateWithLifecycle()
   var retry by remember { mutableIntStateOf(0) }

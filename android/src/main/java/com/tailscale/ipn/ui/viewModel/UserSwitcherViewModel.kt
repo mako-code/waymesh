@@ -4,7 +4,6 @@
 package com.tailscale.ipn.ui.viewModel
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.App
 import com.tailscale.ipn.Everyday
@@ -95,19 +94,6 @@ internal suspend fun <T> Deferred<Result<T>>.awaitAccountResult(): Result<T> =
       currentCoroutineContext().ensureActive()
       Result.failure(e)
     }
-
-class UserSwitcherViewModelFactory(
-    private val dataSource: UserSwitcherDataSource,
-    private val loginActions: LoginActionsDataSource,
-) : ViewModelProvider.Factory {
-  @Suppress("UNCHECKED_CAST")
-  override fun <T : ViewModel> create(modelClass: Class<T>): T {
-    if (modelClass.isAssignableFrom(UserSwitcherViewModel::class.java)) {
-      return UserSwitcherViewModel(dataSource, loginActions) as T
-    }
-    throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
-  }
-}
 
 class UserSwitcherViewModel(
     private val dataSource: UserSwitcherDataSource,
