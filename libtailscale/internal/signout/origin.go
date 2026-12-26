@@ -47,15 +47,42 @@ func (s *ProfileStore) WriteState(k ipn.StateKey, data []byte) error {
 	if m := s.pending.Load(); m != nil && len(data) != 0 {
 		if old, ok := m.profiles[k]; ok && old != profileOrigin(data) {
 			m.server.mu.Lock()
-			saved := m.server.commit()
-			m.server.mu.Unlock()
-			if !saved {
-				return errors.New("cannot replace profile before saving its login server")
+			defer m.server.mu.Unlock()
+			if !m.server.commit() {
+				err := errors.New("cannot replace profile before saving its login server")
+				return errors.Join(err, s.saveStop(k, old, data))
 			}
 			s.pending.CompareAndSwap(m, nil)
 		}
 	}
 	return s.ExportableStore.WriteState(k, data)
+}
+
+// A rejected policy URL stays in the backend's in-memory preferences.
+// A later disconnect must still stop that node after restart. Persist only
+// the stop against its original account, leaving all other fields intact.
+func (s *ProfileStore) saveStop(k ipn.StateKey, old origin, update []byte) error {
+	var edit struct{ WantRunning *bool }
+	if json.Unmarshal(update, &edit) != nil || edit.WantRunning == nil || *edit.WantRunning || profileOrigin(update).Node != old.Node {
+		return nil
+	}
+	data, err := s.ReadState(k)
+	if err != nil || profileOrigin(data) != old {
+		return err
+	}
+	var prefs map[string]json.RawMessage
+	if err := json.Unmarshal(data, &prefs); err != nil {
+		return err
+	}
+	if string(prefs["WantRunning"]) != "true" {
+		return nil
+	}
+	prefs["WantRunning"] = json.RawMessage("false")
+	stopped, err := json.Marshal(prefs)
+	if err != nil {
+		return err
+	}
+	return s.ExportableStore.WriteState(k, stopped)
 }
 
 type controlServer struct {

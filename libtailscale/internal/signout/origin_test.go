@@ -92,6 +92,33 @@ func TestUpgradeServerBinding(t *testing.T) {
 	if after, err := openStore().ReadState(profileKey); err != nil || !bytes.Equal(before, after) {
 		t.Fatal("lost the original profile during the failed migration")
 	}
+	// The profile manager keeps a rejected policy URL in memory. A later
+	// manual stop will include that URL even though it failed to persist.
+	if err := writeProfile(original.control, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeProfile(changed.control, true); err == nil {
+		t.Fatal("accepted a control server change during a failed migration")
+	}
+	// A replacement login cannot change the old account's running state.
+	running, err := st.ReadState(profileKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := &ipn.Prefs{ControlURL: changed.control, Persist: &persist.Persist{PrivateNodeKey: key.NewNode()}}
+	if err := st.WriteState(profileKey, other.ToBytes()); err == nil {
+		t.Fatal("accepted a different login during a failed migration")
+	}
+	if after, err := openStore().ReadState(profileKey); err != nil || !bytes.Equal(running, after) {
+		t.Fatal("another login modified the original profile")
+	}
+	if err := writeProfile(changed.control, false); err == nil {
+		t.Fatal("reported success while the managed URL still could not be saved")
+	}
+	stopped, err := openStore().ReadState(profileKey)
+	if err != nil || !bytes.Equal(stopped, before) {
+		t.Fatal("restarting lost a manual stop following a managed URL change")
+	}
 	disk.blocked = false
 	if err := writeProfile(changed.control, false); err != nil {
 		t.Fatal(err)
