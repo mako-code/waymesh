@@ -22,6 +22,59 @@ import (
 	"tailscale.com/types/key"
 )
 
+// A login is complete when the network map contains the new node. A
+// previous login can still be in the Starting state during reauthentication.
+func waitForLogin(t *testing.T, ctx context.Context, s *tsnet.Server, previous key.NodePublic) {
+	t.Helper()
+	lc, err := s.LocalClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := lc.WatchIPNBus(ctx, ipn.NotifyInitialState|ipn.NotifyInitialPrefs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	b := tsnet.TestHooks.LocalBackend(s)
+	for {
+		if _, err := w.Next(); err != nil {
+			t.Fatal(err)
+		}
+		if self := b.NodeBackend().Self(); self.Valid() && self.Key() != previous && self.Key() == b.NodeKey() {
+			return
+		}
+	}
+}
+
+func requestLogout(t *testing.T, ctx context.Context, h http.Handler, want int) {
+	t.Helper()
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/localapi/v0/logout", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != want {
+		t.Fatalf("logout returned %d, want %d", w.Code, want)
+	}
+}
+
+func newTestControl() *testcontrol.Server {
+	return &testcontrol.Server{
+		DERPMap:   &tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{}},
+		AllOnline: true,
+	}
+}
+
+func registrationRequest(t *testing.T, r *http.Request) tailcfg.RegisterRequest {
+	t.Helper()
+	body, err := io.ReadAll(r.Body)
+	r.Body.Close()
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var req tailcfg.RegisterRequest
+	if err != nil || json.Unmarshal(body, &req) != nil {
+		t.Error("invalid registration")
+	}
+	return req
+}
+
 func TestInterruptedLogout(t *testing.T) {
 	for _, failure := range []string{"cancellation", "timeout", "rate limit", "key timeout", "key rate limit"} {
 		t.Run(failure, func(t *testing.T) { testLogout(t, failure) })
@@ -43,22 +96,13 @@ func testLogout(t *testing.T, failure string) {
 	var mu sync.Mutex
 	var calls []registration
 	signingIn := make(chan key.NodePublic, 1)
-	control := &testcontrol.Server{
-		DERPMap:   &tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{}},
-		AllOnline: true,
-	}
+	control := newTestControl()
 	// Stall a real expiration request. A raw connection read could just be a map update.
 	control.MaybeRejectRequest = func(r *http.Request) (int, string, string) {
 		if r.URL.Path != "/machine/register" {
 			return 0, "", ""
 		}
-		body, err := io.ReadAll(r.Body)
-		r.Body.Close()
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		var req tailcfg.RegisterRequest
-		if err != nil || json.Unmarshal(body, &req) != nil {
-			return http.StatusBadRequest, "", "invalid registration"
-		}
+		req := registrationRequest(t, r)
 		if failure == "rate limit" && !req.OldNodeKey.IsZero() && req.Expiry.IsZero() {
 			signingIn <- req.OldNodeKey
 			select {
@@ -104,25 +148,7 @@ func testLogout(t *testing.T, failure string) {
 	defer srv.Close()
 	s := &tsnet.Server{Dir: t.TempDir(), ControlURL: srv.URL, Hostname: "logout-test"}
 	defer s.Close()
-	lc, err := s.LocalClient()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// No external DERP is needed. Starting means the node is registered.
-	w, err := lc.WatchIPNBus(ctx, ipn.NotifyInitialState)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for {
-		n, err := w.Next()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n.State != nil && (*n.State == ipn.Starting || *n.State == ipn.Running) {
-			break
-		}
-	}
-	w.Close()
+	waitForLogin(t, ctx, s, key.NodePublic{})
 	b := tsnet.TestHooks.LocalBackend(s)
 	// An expired session can still have WantRunning set when Android logs out.
 	if failure != "rate limit" {
@@ -138,13 +164,13 @@ func testLogout(t *testing.T, failure string) {
 	if failure == "timeout" || keyFailure {
 		h.firstAttempt = 2 * time.Second
 	}
-	request := func(ctx context.Context, want int) {
+	reselect := func() {
 		t.Helper()
-		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/localapi/v0/logout", nil)
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		if w.Code != want {
-			t.Fatalf("logout returned %d, want %d", w.Code, want)
+		if err := b.NewProfile(); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.SwitchProfile(owner.profile); err != nil {
+			t.Fatal(err)
 		}
 	}
 	rejectServerChange := func() {
@@ -169,7 +195,7 @@ func testLogout(t *testing.T, failure string) {
 		if changed.profile != owner.profile || changed.node != owner.node || changed.control != other.URL {
 			t.Fatal("expected only the control server to change")
 		}
-		request(ctx, http.StatusBadGateway)
+		requestLogout(t, ctx, h, http.StatusBadGateway)
 		// Starting a login on another server still preserves the previous
 		// node until authentication completes.
 		prefs := b.Prefs().AsStruct()
@@ -178,7 +204,9 @@ func testLogout(t *testing.T, failure string) {
 		if err := b.Start(ipn.Options{UpdatePrefs: prefs}); err != nil {
 			t.Fatal(err)
 		}
-		request(ctx, http.StatusBadGateway)
+		requestLogout(t, ctx, h, http.StatusBadGateway)
+		reselect()
+		requestLogout(t, ctx, h, http.StatusBadGateway)
 		if diverted.Load() {
 			t.Fatal("sent a logout to a different control server")
 		}
@@ -192,18 +220,13 @@ func testLogout(t *testing.T, failure string) {
 	}
 	blockKey.Store(keyFailure)
 	if failure != "timeout" && failure != "key timeout" {
-		request(first, http.StatusBadGateway)
+		requestLogout(t, first, h, http.StatusBadGateway)
 		if h.current() != owner || b.Prefs().WantRunning() {
 			t.Fatal("interrupted logout changed the account or restarted the VPN")
 		}
 		if failure == "cancellation" || failure == "rate limit" {
 			// Reload the saved profile instead of relying on the live backend copy.
-			if err := b.NewProfile(); err != nil {
-				t.Fatal(err)
-			}
-			if err := b.SwitchProfile(owner.profile); err != nil {
-				t.Fatal(err)
-			}
+			reselect()
 		}
 		switch failure {
 		case "rate limit":
@@ -235,7 +258,7 @@ func testLogout(t *testing.T, failure string) {
 			t.Fatal("lost the original account before manual retry")
 		}
 	}
-	request(ctx, http.StatusNoContent)
+	requestLogout(t, ctx, h, http.StatusNoContent)
 	if len(b.ListProfiles()) != 0 {
 		t.Fatal("profile still present after logout")
 	}
@@ -258,6 +281,62 @@ func testLogout(t *testing.T, failure string) {
 		if i > 0 && call.addr == calls[i-1].addr {
 			t.Fatalf("request %d reused the old control connection", i)
 		}
+	}
+}
+
+func TestLogoutAfterReauthentication(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	a := httptest.NewServer(newTestControl())
+	defer a.Close()
+	second := newTestControl()
+	var expired atomic.Pointer[key.NodePublic]
+	second.MaybeRejectRequest = func(r *http.Request) (int, string, string) {
+		if r.URL.Path == "/machine/register" {
+			req := registrationRequest(t, r)
+			if !req.Expiry.IsZero() && req.Expiry.Before(time.Now()) {
+				expired.Store(&req.NodeKey)
+			}
+		}
+		return 0, "", ""
+	}
+	other := httptest.NewServer(second)
+	defer other.Close()
+	s := &tsnet.Server{Dir: t.TempDir(), ControlURL: a.URL, Hostname: "switch-test"}
+	defer s.Close()
+	waitForLogin(t, ctx, s, key.NodePublic{})
+	b := tsnet.TestHooks.LocalBackend(s)
+	h := Wrap(http.NotFoundHandler(), b).(*handler)
+	old := h.current()
+	prefs := b.Prefs().AsStruct()
+	prefs.ControlURL = other.URL
+	prefs.LoggedOut = true
+	prefs.WantRunning = true
+	if err := b.Start(ipn.Options{UpdatePrefs: prefs}); err != nil {
+		t.Fatal(err)
+	}
+	// Both profile URLs now name the new server, but the login was abandoned.
+	// Recreate the extension against exactly the state available on restart.
+	reloaded := &controlServer{store: s.Store}
+	reloaded.load()
+	if !reloaded.matches(old) || reloaded.matches(h.current()) {
+		t.Fatal("lost the original server on restart")
+	}
+	if err := b.StartLoginInteractive(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitForLogin(t, ctx, s, old.node)
+	next := h.current()
+	if next.profile != old.profile || next.node == old.node || next.control != other.URL {
+		t.Fatal("expected a new login on the same saved profile")
+	}
+	requestLogout(t, ctx, h, http.StatusNoContent)
+	if got := expired.Load(); got == nil || *got != next.node || len(b.ListProfiles()) != 0 {
+		t.Fatal("did not log out the new account on its own server")
+	}
+	reloaded.load()
+	if len(reloaded.known) != 0 {
+		t.Fatal("retained a deleted account")
 	}
 }
 

@@ -16,41 +16,9 @@ import (
 
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnauth"
-	"tailscale.com/ipn/ipnext"
 	"tailscale.com/ipn/ipnlocal"
-	"tailscale.com/syncs"
 	"tailscale.com/types/key"
-	"tailscale.com/types/logger"
-	"tailscale.com/util/syspolicy/policyclient"
 )
-
-// A policy update can rewrite both the profile and prefs while its node
-// still belongs to the old server. Remember the server on profile selection,
-// including changes made while setting up a new account. Restarting control
-// for an unfinished sign-in does not move the saved node to another server.
-type controlServer struct {
-	policy policyclient.Client
-	url    syncs.AtomicValue[string]
-}
-
-func init() {
-	ipnext.RegisterExtension("waymesh-signout", func(_ logger.Logf, b ipnext.SafeBackend) (ipnext.Extension, error) {
-		return &controlServer{policy: b.Sys().PolicyClientOrDefault()}, nil
-	})
-}
-
-func (*controlServer) Name() string    { return "waymesh-signout" }
-func (*controlServer) Shutdown() error { return nil }
-
-func (s *controlServer) Init(h ipnext.Host) error {
-	s.url.Store(h.Profiles().CurrentPrefs().ControlURLOrDefault(s.policy))
-	h.Hooks().ProfileStateChange.Add(func(p ipn.LoginProfileView, prefs ipn.PrefsView, sameNode bool) {
-		if !sameNode || p.ID() == "" {
-			s.url.Store(prefs.ControlURLOrDefault(s.policy))
-		}
-	})
-	return nil
-}
 
 type identity struct {
 	profile ipn.ProfileID
@@ -87,6 +55,11 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer h.mu.Unlock()
+		if path == "logout" || path == "reset-auth" || r.Method == http.MethodDelete {
+			if server, ok := ipnlocal.GetExt[*controlServer](h.backend); ok {
+				defer server.prune(h.backend.ListProfiles)
+			}
+		}
 	}
 	if r.Method != http.MethodPost || r.URL.Path != "/localapi/v0/logout" {
 		h.next.ServeHTTP(w, r)
@@ -104,7 +77,7 @@ func (h *handler) current() identity {
 	return identity{
 		profile: b.CurrentProfile().ID(),
 		node:    b.NodeKey(),
-		control: b.Prefs().ControlURLOrDefault(b.PolicyClient()),
+		control: serverURL(b.Prefs().ControlURLOrDefault(b.PolicyClient())),
 	}
 }
 
@@ -161,7 +134,7 @@ func (h *handler) prepare(ctx context.Context, owner identity, retry bool) error
 		return err
 	}
 	server, ok := ipnlocal.GetExt[*controlServer](b)
-	if !ok || server.url.Load() != owner.control || owner != h.current() || (retry && !paused()) {
+	if !ok || !server.matches(owner) || owner != h.current() || (retry && !paused()) {
 		return errSessionChanged
 	}
 
@@ -185,7 +158,7 @@ func (h *handler) prepare(ctx context.Context, owner identity, retry bool) error
 	if startErr := b.Start(ipn.Options{}); err != nil || startErr != nil {
 		return errors.Join(err, startErr)
 	}
-	if server.url.Load() != owner.control || owner != h.current() || !paused() {
+	if !server.matches(owner) || owner != h.current() || !paused() {
 		return errSessionChanged
 	}
 	return ctx.Err()
