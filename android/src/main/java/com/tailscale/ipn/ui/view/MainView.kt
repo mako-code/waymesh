@@ -80,9 +80,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.withResumed
 import com.tailscale.ipn.App
+import com.tailscale.ipn.Everyday
+import com.tailscale.ipn.EverydayTools
 import com.tailscale.ipn.R
+import com.tailscale.ipn.allowAutomaticStart
 import com.tailscale.ipn.isAnotherVpnActive
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.mdm.ShowHide
@@ -94,6 +97,7 @@ import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.Permissions
 import com.tailscale.ipn.ui.model.Tailcfg
+import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.theme.customErrorContainer
 import com.tailscale.ipn.ui.theme.disabled
 import com.tailscale.ipn.ui.theme.errorButton
@@ -120,6 +124,7 @@ import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import com.tailscale.ipn.ui.viewModel.LoginStatus
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 import com.tailscale.ipn.ui.viewModel.isConnecting
+import com.tailscale.ipn.ui.viewModel.peerForAction
 import com.tailscale.ipn.util.FeatureFlags
 
 // Navigation actions for the MainView
@@ -230,22 +235,15 @@ fun MainView(
             )
         when (state) {
           Ipn.State.Running -> {
-            // Request once on entry, never from a recomposition or after a denial.
-            LaunchedEffect(state) {
-              if (!viewModel.isVpnActive.value && viewModel.isVpnPrepared.value) {
-                if (!context.isAnotherVpnActive()) viewModel.maybeRequestVpnPermission()
-                // Sign-in is done but no tunnel start will replace its foreground service.
-                else App.get().awaitingBrowser.value = false
-              }
-            }
-            LaunchVpnPermissionIfNeeded(viewModel)
+            val lifecycle = LocalLifecycleOwner.current.lifecycle
+            LaunchedEffect(lifecycle, viewModel) { lifecycle.attachRunningVpn(viewModel) }
             // Phone notification consent is requested in context via Live connection status.
             if (isAndroidTV() || android.os.Build.VERSION.SDK_INT < 30)
                 PromptForMissingPermissions(viewModel)
 
             if (showKeyExpiry) {
               val netmap by viewModel.netmap.collectAsStateWithLifecycle()
-              netmap?.let { ExpiryNotification(netmap = it, action = { viewModel.login() }) }
+              netmap?.let { ExpiryNotification(netmap = it, action = viewModel::startBrowserLogin) }
             }
             if (isAndroidTV() && showExitNodePicker.value == ShowHide.Show) {
               ExitNodeStatus(
@@ -290,19 +288,30 @@ fun MainView(
           else -> {
             val isPrepared by viewModel.isVpnPrepared.collectAsStateWithLifecycle()
             val self by viewModel.selfNode.collectAsStateWithLifecycle()
+            val current = viewModel.currentProfile.collectAsStateWithLifecycle().value
+            if (current == null || current.state != state) {
+              Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                WaymeshProgress(Modifier.size(58.dp))
+              }
+              return@Column
+            }
             ConnectView(
                 state,
                 isPrepared,
                 // If Tailscale is stopping, don't automatically restart; wait for user to take
                 // action (eg, if the user connected to another VPN).
                 isAndroidTV() && state != Ipn.State.Stopping,
-                user,
-                { viewModel.toggleVpn(desiredState = true) },
-                { if (isAndroidTV()) viewModel.login() else viewModel.startBrowserLogin() },
+                current.user,
+                current.needsLogin,
+                { if (viewModel.isCurrent(current)) viewModel.toggleVpn(desiredState = true) },
+                { if (viewModel.isCurrent(current)) viewModel.startBrowserLogin() },
                 loginAtUrl,
                 self,
                 {
-                  if (!context.isAnotherVpnActive())
+                  if (
+                      current.matches(viewModel.ipnState.value, viewModel.selfNode.value) &&
+                          !context.isAnotherVpnActive()
+                  )
                       viewModel.showVPNPermissionLauncherIfUnauthorized()
                 },
                 loginStatus = viewModel.browserLogin.state.collectAsStateWithLifecycle().value,
@@ -360,22 +369,45 @@ private fun TaildropDirectoryPickerPromptPreview() {
   TaildropDirectoryPickerPrompt()
 }
 
-@Composable
-private fun LaunchVpnPermissionIfNeeded(viewModel: MainViewModel) {
-  val lifecycleOwner = LocalLifecycleOwner.current
-  val shouldRequest by viewModel.requestVpnPermission.collectAsStateWithLifecycle()
-  LaunchedEffect(shouldRequest) {
-    if (!shouldRequest) return@LaunchedEffect
-    // Defer showing permission launcher until activity is resumed to avoid silent RESULT_CANCELED
-    lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-      viewModel.showVPNPermissionLauncherIfUnauthorized()
-    }
+// Check once on resume. A stop can detach the tunnel before the engine leaves Running.
+// Return false when setup should offer an explicit Connect instead.
+internal suspend fun Lifecycle.attachRunningVpn(
+    viewModel: MainViewModel,
+    app: App = App.get(),
+    tools: EverydayTools = Everyday,
+): Boolean = withResumed {
+  if (viewModel.ipnState.value != Ipn.State.Running) return@withResumed false
+  if (
+      viewModel.isVpnActive.value || viewModel.isToggleInProgress.value || app.tunnelRequested.value
+  )
+      return@withResumed true
+  if (
+      viewModel.isVpnPrepared.value &&
+          allowAutomaticStart(tools.held(), tools.deadline(), 0) &&
+          !app.isAnotherVpnActive()
+  ) {
+    // The service rechecks the hold and pause on delivery.
+    if (app.startAutomaticVPN()) return@withResumed true
+    app.notifyVpnFailure(R.string.title_connection_failed)
   }
+  // Sign-in is done but no tunnel start will replace its foreground service.
+  app.awaitingBrowser.value = false
+  false
 }
+
+internal fun showExitNodeAction(state: NodeState, forcedExitNodeId: String?): Boolean =
+    when (state) {
+      NodeState.NONE,
+      NodeState.OFFLINE_MDM -> false
+      // Stopping this device from advertising is independent of the forced remote exit.
+      NodeState.RUNNING_AS_EXIT_NODE -> true
+      else -> forcedExitNodeId == null
+    }
 
 @Composable
 private fun ExitNodeStatus(navAction: () -> Unit, viewModel: MainViewModel) {
   val nodeState by viewModel.nodeState.collectAsStateWithLifecycle()
+  val forcedExitNodeId by MDMSettings.exitNodeID.flow.collectAsStateWithLifecycle()
   val maybePrefs by viewModel.prefs.collectAsStateWithLifecycle()
   val netmap by viewModel.netmap.collectAsStateWithLifecycle()
   val managedByOrganization by viewModel.managedByOrganization.collectAsStateWithLifecycle()
@@ -471,13 +503,12 @@ private fun ExitNodeStatus(navAction: () -> Unit, viewModel: MainViewModel) {
             }
           },
           trailingContent = {
-            if (nodeState != NodeState.NONE) {
+            if (showExitNodeAction(nodeState, forcedExitNodeId.value)) {
               Button(
                   colors =
                       when (nodeState) {
                         NodeState.OFFLINE_ENABLED -> MaterialTheme.colorScheme.errorButton
                         NodeState.OFFLINE_DISABLED -> MaterialTheme.colorScheme.errorButton
-                        NodeState.OFFLINE_MDM -> MaterialTheme.colorScheme.errorButton
                         NodeState.RUNNING_AS_EXIT_NODE -> MaterialTheme.colorScheme.warningButton
                         NodeState.ACTIVE_NOT_RUNNING ->
                             MaterialTheme.colorScheme.exitNodeToggleButton
@@ -567,6 +598,7 @@ fun ConnectView(
     isPrepared: Boolean,
     shouldStartAutomatically: Boolean,
     user: IpnLocal.LoginProfile?,
+    needsLogin: Boolean,
     connectAction: () -> Unit,
     loginAction: () -> Unit,
     loginAtUrlAction: (String) -> Unit,
@@ -582,7 +614,7 @@ fun ConnectView(
   if (!isAndroidTV()) {
     ConnectionLanding(
         isPrepared,
-        state == Ipn.State.NeedsLogin || user == null || user.isEmpty(),
+        needsLogin,
         loginStatus,
         connectAction,
         loginAction,
@@ -651,15 +683,16 @@ fun ConnectView(
           )
           Spacer(modifier = Modifier.size(1.dp))
 
-          selfNode?.let {
-            PrimaryActionButton(onClick = { loginAtUrlAction(it.nodeAdminUrl) }) {
+          val prefs by Notifier.prefs.collectAsStateWithLifecycle()
+          if (canOpenAdminConsole(prefs) && selfNode != null) {
+            PrimaryActionButton(onClick = { loginAtUrlAction(selfNode.nodeAdminUrl) }) {
               Text(
                   text = stringResource(id = R.string.open_admin_console),
                   fontSize = MaterialTheme.typography.titleMedium.fontSize,
               )
             }
           }
-        } else if (state != Ipn.State.NeedsLogin && user != null && !user.isEmpty()) {
+        } else if (!needsLogin) {
           Icon(
               painter = painterResource(id = R.drawable.power),
               contentDescription = null,
@@ -673,18 +706,21 @@ fun ConnectView(
               textAlign = TextAlign.Center,
               fontFamily = MaterialTheme.typography.titleMedium.fontFamily,
           )
-          Text(
-              buildAnnotatedString {
-                append(stringResource(id = R.string.connect_to_tailnet_prefix))
-                pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-                append(user.NetworkProfile?.tailnetNameForDisplay() ?: "")
-                pop()
-                append(stringResource(id = R.string.connect_to_tailnet_suffix))
-              },
-              fontSize = MaterialTheme.typography.titleMedium.fontSize,
-              fontWeight = FontWeight.Normal,
-              textAlign = TextAlign.Center,
-          )
+          val name = user?.NetworkProfile?.tailnetNameForDisplay()
+          if (!name.isNullOrBlank()) {
+            Text(
+                buildAnnotatedString {
+                  append(stringResource(id = R.string.connect_to_tailnet_prefix))
+                  pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
+                  append(name)
+                  pop()
+                  append(stringResource(id = R.string.connect_to_tailnet_suffix))
+                },
+                fontSize = MaterialTheme.typography.titleMedium.fontSize,
+                fontWeight = FontWeight.Normal,
+                textAlign = TextAlign.Center,
+            )
+          }
           Spacer(modifier = Modifier.size(1.dp))
           PrimaryActionButton(onClick = connectAction) {
             Text(
@@ -706,17 +742,15 @@ fun ConnectView(
               textAlign = TextAlign.Center,
           )
           Spacer(modifier = Modifier.size(1.dp))
-          val error =
-              when (loginStatus) {
-                LoginStatus.Failed,
-                LoginStatus.TimedOut,
-                is LoginStatus.Rejected -> loginMessage(loginStatus)
-                else -> null
-              }
-          if (error != null) {
+          val message = loginMessage(loginStatus)
+          if (message != null) {
             Text(
-                text = error,
-                color = MaterialTheme.colorScheme.error,
+                text = message,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color =
+                    if (loginStatus == LoginStatus.Delayed)
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
             )
           }
@@ -725,7 +759,7 @@ fun ConnectView(
             val label =
                 when {
                   waiting -> R.string.login_waiting
-                  error != null -> R.string.try_again
+                  message != null -> R.string.try_again
                   else -> R.string.log_in
                 }
             Text(
@@ -781,6 +815,7 @@ private fun ConnectViewPreview() {
         isPrepared = isPrepared,
         shouldStartAutomatically = false,
         user = if (showUser) user else null,
+        needsLogin = state == Ipn.State.NeedsLogin || !showUser,
         connectAction = {},
         loginAction = {},
         loginAtUrlAction = {},
@@ -799,15 +834,17 @@ fun PeerList(
 ) {
   val searchTermStr by viewModel.searchTerm.collectAsStateWithLifecycle()
   val self by viewModel.selfNode.collectAsStateWithLifecycle()
+  val selfId = self?.StableID
   val peerList =
       if (searchTermStr.isBlank())
           viewModel.homeDevices
               .collectAsStateWithLifecycle()
               .value
-              .takeIf { it.selfId == self?.StableID }
+              .takeIf { it.selfId == selfId }
               ?.groups
               .orEmpty()
-      else viewModel.searchViewPeers.collectAsStateWithLifecycle().value
+      else
+          viewModel.searchViewPeers.collectAsStateWithLifecycle().value?.groupsFor(selfId).orEmpty()
   val expandedPeer by viewModel.expandedMenuPeer.collectAsStateWithLifecycle()
   val showNoResults = searchTermStr.isNotEmpty() && peerList.isEmpty()
 
@@ -853,8 +890,14 @@ fun PeerList(
           ListItem(
               modifier =
                   Modifier.combinedClickable(
-                      onClick = { onNavigateToPeerDetails(peer) },
-                      onLongClick = { viewModel.expandedMenuPeer.set(peer) },
+                      onClick = {
+                        viewModel.peerForAction(selfId, peer.StableID)?.let(onNavigateToPeerDetails)
+                      },
+                      onLongClick = {
+                        viewModel.peerForAction(selfId, peer.StableID)?.let {
+                          viewModel.expandedMenuPeer.set(it)
+                        }
+                      },
                   ),
               colors = MaterialTheme.colorScheme.listItem,
               headlineContent = {
@@ -867,7 +910,7 @@ fun PeerList(
                           Modifier.padding(top = 2.dp)
                               .size(10.dp)
                               .background(
-                                  color = peer.connectedColor(self?.StableID),
+                                  color = peer.connectedColor(selfId),
                                   shape = RoundedCornerShape(percent = 50),
                               ),
                   )
@@ -1066,8 +1109,6 @@ fun Search(
     onSearchBarClick: () -> Unit, // Callback for navigating to SearchView
     backgroundColor: Color = MaterialTheme.colorScheme.background, // Default background color
 ) {
-  // Prevent multiple taps
-  var isNavigating by remember { mutableStateOf(false) }
   Box(
       modifier =
           Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(top = 8.dp),
@@ -1079,10 +1120,7 @@ fun Search(
                 .height(56.dp)
                 .clip(MaterialTheme.shapes.extraLarge) // Rounded corners for search bar
                 .background(backgroundColor) // Search bar background
-                .clickable(enabled = !isNavigating) { // Intercept taps
-                  isNavigating = true
-                  onSearchBarClick()
-                }
+                .clickable(onClick = onSearchBarClick)
                 .padding(horizontal = 16.dp), // Internal padding
     ) {
       Row(

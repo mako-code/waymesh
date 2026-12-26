@@ -8,14 +8,20 @@ import androidx.core.content.edit
 import com.tailscale.ipn.mdm.MDMSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 
-private val nextDnsProfile =
-    Regex(
-        "(?:https://dns\\.nextdns\\.io/)?(?:[a-z0-9-]+-)?([0-9a-f]{6})(?:\\.dns\\.nextdns\\.io)?(?:/.*)?",
+private const val PROFILE_ID = "([0-9a-f]{6})"
+private val nextDnsProfiles =
+    listOf(
+        Regex(PROFILE_ID),
+        // The device name, hyphen and six-character ID share a 63-character DNS label.
+        Regex("""(?:[a-z0-9][a-z0-9-]{0,55}-)?$PROFILE_ID\.dns\.nextdns\.io"""),
+        Regex("""https://dns\.nextdns\.io/$PROFILE_ID(?:/[^\s?#]*)?"""),
     )
 
 /** Accepts a profile ID or any of the addresses that NextDNS shows for it. */
-internal fun nextDnsProfileId(text: String): String? =
-    nextDnsProfile.matchEntire(text.trim().lowercase())?.groupValues?.get(1)
+internal fun nextDnsProfileId(text: String): String? {
+  val value = text.trim().lowercase()
+  return nextDnsProfiles.firstNotNullOfOrNull { it.matchEntire(value)?.groupValues?.get(1) }
+}
 
 /** The first line of the DNS configuration for Go: the servers that answer public names. */
 internal fun upstreamDns(profile: String?, managed: Boolean, network: List<String>): String =
@@ -64,6 +70,12 @@ internal object NextDns {
   }
 
   fun set(context: Context, id: String?) {
+    // An open editor can deliver Save or Remove before the policy change reaches Compose.
+    if (
+        MDMSettings.isMDMConfigured ||
+            MDMSettings.useTailscaleDNSSettings.flow.value.value.hiddenFromUser
+    )
+        return
     context.toolsPrefs().edit { if (id == null) remove(KEY) else putString(KEY, id) }
     profile.value = id
     NetworkChangeCallback.republishDns()

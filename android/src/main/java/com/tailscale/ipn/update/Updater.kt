@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
@@ -32,6 +33,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -40,9 +43,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -185,6 +193,90 @@ internal fun copyVerified(
   if (sha256(digest.digest()) != sha256) throw ChecksumException()
 }
 
+/** One request, including redirects. Cancellation must never disconnect a later download. */
+internal class UpdateRequest {
+  @Volatile private var open: HttpURLConnection? = null
+
+  fun disconnect() {
+    open?.disconnect()
+  }
+
+  suspend fun <T> read(start: URL, body: (InputStream) -> T): T {
+    var url = start
+    repeat(5) {
+      if (!isTrustedUrl(url)) throw IOException("Untrusted address")
+      val connection = url.openConnection() as HttpURLConnection
+      open = connection
+      try {
+        currentCoroutineContext().ensureActive()
+        connection.instanceFollowRedirects = false
+        connection.connectTimeout = 15_000
+        connection.readTimeout = 30_000
+        // The default names the phone model and Android build.
+        connection.setRequestProperty("User-Agent", "Waymesh")
+        connection.setRequestProperty("Accept-Encoding", "identity")
+        when (val code = connection.responseCode) {
+          200 -> return connection.inputStream.use(body)
+          301,
+          302,
+          303,
+          307,
+          308 -> {
+            val location = connection.getHeaderField("Location")
+            url = URL(url, location ?: throw IOException("Redirect without an address"))
+          }
+          else -> throw IOException("HTTP $code")
+        }
+      } finally {
+        open = null
+        connection.disconnect()
+      }
+    }
+    throw IOException("Too many redirects")
+  }
+}
+
+/** The activity and policy observer update this gate on the main thread. */
+internal class UpdateLifecycle(
+    private val managed: StateFlow<Boolean>,
+    private val restore: () -> Unit,
+    private val withdraw: () -> Unit,
+) {
+  private var initialized = false
+  private var resumed = false
+  private val _ready = MutableStateFlow(false)
+  val ready: StateFlow<Boolean> = _ready
+
+  suspend fun whileResumed(
+      scope: CoroutineScope,
+      reload: suspend () -> Unit,
+      open: suspend () -> Unit,
+  ) {
+    reload()
+    currentCoroutineContext().ensureActive()
+    if (!initialized) {
+      // Settings may become eligible without another resume. Restore orphaned sessions and start
+      // observing even on a managed first open, before enabling any manual operation.
+      restore()
+      initialized = true
+      scope.launch(Dispatchers.Main.immediate) {
+        managed.collect {
+          _ready.value = resumed && !it
+          if (it) withdraw()
+        }
+      }
+    }
+    resumed = true
+    _ready.value = !managed.value
+    try {
+      open()
+    } finally {
+      resumed = false
+      _ready.value = false
+    }
+  }
+}
+
 /**
  * Finds, downloads and installs new releases from GitHub.
  *
@@ -197,8 +289,6 @@ internal object Updater {
   private const val CHECKED_AT = "updateCheckedAt"
   private const val FOUND = "updateFound"
   private const val SESSION = "updateSession"
-  // The VPN is off only because an install is pending. Android can end this process meanwhile.
-  private const val RECONNECT = "updateReconnect"
 
   // The production signing certificate, as published in SECURITY.md. Android would refuse the
   // release on a build signed with any other key, so do not offer it there.
@@ -219,16 +309,17 @@ internal object Updater {
   private val _automatic = MutableStateFlow(true)
   val automatic: StateFlow<Boolean> = _automatic
 
-  /** Android's confirmation screen, for the activity to open. */
-  val confirmation = MutableStateFlow<Intent?>(null)
+  /** Android's confirmation screen, for the activity to open once for this install. */
+  private class Confirmation(val session: Int, val intent: Intent)
 
-  /** Whether the user is looking at the app. */
-  val resumed = MutableStateFlow(false)
+  private val confirmation = MutableStateFlow<Confirmation?>(null)
 
-  private var restored = false
+  private val lifecycle = UpdateLifecycle(MDMSettings.isMDMConfiguredFlow, ::restore, ::withdraw)
   private var checking: Job? = null
   private var installing: Job? = null
-  @Volatile private var connection: HttpURLConnection? = null
+  private val installs = Mutex()
+  private var pending: CompletableDeferred<Int>? = null
+  private var downloadRequest: UpdateRequest? = null
 
   /** Stores and administrators update their own installs. */
   fun isSupported(context: Context): Boolean {
@@ -256,13 +347,19 @@ internal object Updater {
     return sha256(MessageDigest.getInstance("SHA-256").digest(signer.toByteArray())) == SIGNER
   }
 
-  /** Called whenever the app comes to the front. */
+  suspend fun whileResumed(reload: suspend () -> Unit, confirm: (Intent) -> Unit) {
+    lifecycle.whileResumed(app.applicationScope, reload) {
+      onOpen()
+      confirmation.filterNotNull().collect { prompt -> takeConfirmation(prompt)?.let(confirm) }
+    }
+  }
+
   @Synchronized
-  fun onOpen(context: Context) {
-    if (!isSupported(context)) return
-    if (!restored) {
-      restored = true
-      restore()
+  private fun onOpen() {
+    if (!busy() && UpdateReconnect.pending(prefs)) recover()
+    if (!eligible()) {
+      withdraw()
+      return
     }
     // Keep a failure readable, and never disturb an install.
     val state = _state.value
@@ -277,13 +374,42 @@ internal object Updater {
         check(quiet = true)
   }
 
+  private fun eligible() = lifecycle.ready.value && isSupported(app)
+
+  @Synchronized
+  private fun takeConfirmation(prompt: Confirmation): Intent? {
+    if (
+        confirmation.value !== prompt ||
+            pending == null ||
+            installing?.isActive != true ||
+            prefs.getInt(SESSION, -1) != prompt.session ||
+            !eligible()
+    )
+        return null
+    confirmation.value = null
+    return prompt.intent
+  }
+
+  @Synchronized
+  private fun withdraw() {
+    checking?.cancel()
+    cancel()
+    _state.value = UpdateState.Idle
+  }
+
+  @Synchronized
   private fun restore() {
     _automatic.value = prefs.getBoolean(AUTOMATIC, true)
     // An install that was still pending when Android ended the process. Opening the app closed
     // Android's prompt.
-    prefs.getInt(SESSION, -1).takeIf { it != -1 }?.let(::abandon)
-    if (prefs.getBoolean(RECONNECT, false)) app.applicationScope.launch { restoreTunnel() }
-    if (_state.value !is UpdateState.Idle) return
+    prefs
+        .getInt(SESSION, -1)
+        .takeIf { it != -1 && pending == null }
+        ?.let {
+          forgetSession()
+          abandon(it)
+        }
+    if (_state.value !is UpdateState.Idle || !isSupported(app)) return
     val found =
         prefs.getString(FOUND, null)?.let {
           runCatching { json.decodeFromString<Release>(it) }.getOrNull()
@@ -292,7 +418,9 @@ internal object Updater {
         _state.value = UpdateState.Available(found)
   }
 
+  @Synchronized
   fun setAutomatic(enabled: Boolean) {
+    if (!eligible()) return
     prefs.edit { putBoolean(AUTOMATIC, enabled) }
     _automatic.value = enabled
   }
@@ -300,7 +428,7 @@ internal object Updater {
   /** A [quiet] check reports only a new version. A manual one replaces it. */
   @Synchronized
   fun check(quiet: Boolean = false) {
-    if (installing?.isActive == true || _state.value is UpdateState.Installing) return
+    if (!eligible() || busy()) return
     checking?.cancel()
     val before = _state.value
     if (!quiet) _state.value = UpdateState.Checking
@@ -308,89 +436,121 @@ internal object Updater {
     prefs.edit { putLong(CHECKED_AT, System.currentTimeMillis()) }
     checking =
         app.applicationScope.launch(Dispatchers.IO) {
-          val next =
+          val latest =
               try {
-                val latest = fetchLatest()
-                val newer = latest.version?.let { isNewer(it, BuildConfig.VERSION_NAME) } == true
-                if (!newer || latest.release != null)
-                    prefs.edit {
-                      putString(FOUND, latest.release.takeIf { newer }?.let(json::encodeToString))
-                    }
-                when {
-                  newer && latest.release != null -> UpdateState.Available(latest.release)
-                  quiet -> if (newer) before else UpdateState.Idle
-                  // Published a moment ago, with the APK still uploading.
-                  newer -> UpdateState.Failed(null, R.string.update_failed_incomplete)
-                  else -> UpdateState.UpToDate
-                }
+                fetchLatest()
               } catch (e: Exception) {
+                ensureActive()
                 TSLog.w(TAG, "Update check failed: ${e.javaClass.simpleName}")
-                if (quiet) before
-                else UpdateState.Failed(before.release, R.string.update_failed_network)
+                publish(
+                    if (quiet) before
+                    else UpdateState.Failed(before.release, R.string.update_failed_network),
+                )
+                return@launch
               }
-          publish(next)
+          val newer = latest.version?.let { isNewer(it, BuildConfig.VERSION_NAME) } == true
+          val next =
+              when {
+                newer && latest.release != null -> UpdateState.Available(latest.release)
+                quiet -> if (newer) before else UpdateState.Idle
+                // Published a moment ago, with the APK still uploading.
+                newer -> UpdateState.Failed(null, R.string.update_failed_incomplete)
+                else -> UpdateState.UpToDate
+              }
+          publish(next) {
+            if (!newer || latest.release != null)
+                prefs.edit {
+                  putString(FOUND, latest.release.takeIf { newer }?.let(json::encodeToString))
+                }
+          }
         }
   }
 
   // A cancelled job can still be finishing a blocked read. It must not report over its successor.
-  private suspend fun publish(state: UpdateState) {
+  private suspend inline fun publish(state: UpdateState, persist: () -> Unit = {}) {
     val context = currentCoroutineContext()
-    synchronized(this) { if (context.isActive) _state.value = state }
+    synchronized(this) {
+      if (!context.isActive) return
+      persist()
+      _state.value = state
+    }
   }
+
+  private fun busy() =
+      _state.value is UpdateState.Downloading || _state.value is UpdateState.Installing
 
   @Synchronized
   fun install() {
-    if (installing?.isActive == true) return
+    if (!eligible() || busy()) return
     val release = _state.value.release ?: return
     checking?.cancel()
+    val request = UpdateRequest()
+    downloadRequest = request
     _state.value = UpdateState.Downloading(release, 0)
     installing =
         app.applicationScope.launch(Dispatchers.IO) {
-          var session = -1
-          try {
-            // Space reserved by a download that died with an earlier process.
-            for (old in installer.mySessions) abandon(old.sessionId)
-            session = createSession(release)
-            installer.openSession(session).use { target ->
-              download(release, target)
-              // Installing can turn the VPN off. Never do that behind the user's back.
-              resumed.first { it }
-              releaseExitNode()
-              publish(UpdateState.Installing(release))
-              currentCoroutineContext().ensureActive()
-              prefs.edit { putInt(SESSION, session) }
-              target.commit(statusSender(session))
-            }
-          } catch (e: Exception) {
-            if (session != -1) abandon(session)
-            // cancel() already reported the state.
-            publish(UpdateState.Failed(release, failureMessage(e)))
-            if (e !is CancellationException)
-                TSLog.w(TAG, "Update failed: ${e.javaClass.simpleName}")
-            withContext(NonCancellable) { restoreTunnel() }
-          }
+          // A retry must wait for the previous attempt to release its session and restore the VPN.
+          installs.withLock { install(release, request) }
         }
+  }
+
+  private suspend fun install(release: Release, request: UpdateRequest) {
+    val context = currentCoroutineContext()
+    val result = CompletableDeferred<Int>()
+    var session = -1
+    try {
+      context.ensureActive()
+      kotlin.check(isSupported(app))
+      // Space reserved by a download that died with an earlier process.
+      for (old in installer.mySessions) abandon(old.sessionId)
+      session = createSession(release)
+      installer.openSession(session).use { target ->
+        download(release, target, request)
+        // Installing can turn the VPN off. Never do that behind the user's back.
+        lifecycle.ready.first { it }
+        context.ensureActive()
+        kotlin.check(eligible())
+        releaseExitNode(session)
+        val sender = statusSender(session)
+        synchronized(this) {
+          context.ensureActive()
+          kotlin.check(eligible())
+          prefs.edit { putInt(SESSION, session) }
+          pending = result
+          _state.value = UpdateState.Installing(release)
+        }
+        // Binder may block. Keep cancel() responsive and this job responsible for cleanup
+        // until Android returns a final result, even if cancellation races commit().
+        context.ensureActive()
+        target.commit(sender)
+      }
+      if (result.await() == PackageInstaller.STATUS_SUCCESS) return
+    } catch (e: Exception) {
+      synchronized(this) { if (pending === result) forgetSession() }
+      if (session != -1 && !result.isCompleted) abandon(session)
+      if (!result.isCompleted) publish(UpdateState.Failed(release, failureMessage(e)))
+      if (e !is CancellationException) TSLog.w(TAG, "Update failed: ${e.javaClass.simpleName}")
+    }
+    withContext(NonCancellable) { restoreTunnel() }
   }
 
   /** Stops a download, or withdraws an install that Android is still asking about. */
   @Synchronized
   fun cancel() {
+    if (!busy()) return
     val release = _state.value.release ?: return
-    val wasInstalling = _state.value is UpdateState.Installing
-    val downloading = installing?.isActive == true
-    if (!wasInstalling && !downloading) return
+    val request = downloadRequest
+    downloadRequest = null
     installing?.cancel()
+    if (pending != null) forgetSession()
     _state.value = UpdateState.Available(release)
+    if (request != null) app.applicationScope.launch(Dispatchers.IO) { request.disconnect() }
+  }
+
+  private fun forgetSession() {
+    prefs.edit { remove(SESSION) }
+    pending = null
     confirmation.value = null
-    val open = connection
-    app.applicationScope.launch(Dispatchers.IO) {
-      // Ends a read that is waiting for a stalled server.
-      open?.disconnect()
-      if (!downloading) {
-        prefs.getInt(SESSION, -1).takeIf { it != -1 }?.let(::abandon)
-        restoreTunnel()
-      }
-    }
   }
 
   private fun createSession(release: Release): Int {
@@ -413,7 +573,6 @@ internal object Updater {
       }
 
   private fun abandon(session: Int) {
-    if (prefs.getInt(SESSION, -1) == session) prefs.edit { remove(SESSION) }
     runCatching { installer.abandonSession(session) }
   }
 
@@ -426,38 +585,35 @@ internal object Updater {
         else -> R.string.update_failed_install
       }
 
-  private suspend fun download(release: Release, target: PackageInstaller.Session) {
+  private suspend fun download(
+      release: Release,
+      target: PackageInstaller.Session,
+      request: UpdateRequest,
+  ) {
     val context = currentCoroutineContext()
-    val connection = open(URL(release.url))
-    try {
-      connection.inputStream.use { input ->
-        reservingSpace { target.openWrite("waymesh.apk", 0, release.size) }
-            .use { output ->
-              var shown = 0L
-              copyVerified(input, output, release.size, release.sha256) { bytes ->
-                context.ensureActive()
-                // One percent at a time is enough for a progress bar.
-                if (bytes - shown >= release.size / 100 || bytes == release.size) {
-                  shown = bytes
-                  synchronized(this) {
-                    if (context.isActive) _state.value = UpdateState.Downloading(release, bytes)
-                  }
+    request.read(URL(release.url)) { input ->
+      reservingSpace { target.openWrite("waymesh.apk", 0, release.size) }
+          .use { output ->
+            var shown = 0L
+            copyVerified(input, output, release.size, release.sha256) { bytes ->
+              context.ensureActive()
+              // One percent at a time is enough for a progress bar.
+              if (bytes - shown >= release.size / 100 || bytes == release.size) {
+                shown = bytes
+                synchronized(this) {
+                  if (context.isActive) _state.value = UpdateState.Downloading(release, bytes)
                 }
               }
-              target.fsync(output)
             }
-      }
-    } finally {
-      this.connection = null
-      connection.disconnect()
+            target.fsync(output)
+          }
     }
   }
 
-  private fun fetchLatest(): Latest {
-    val connection = open(URL("https://api.github.com/repos/$REPOSITORY/releases/latest"))
-    try {
-      val body = ByteArrayOutputStream()
-      connection.inputStream.use { input ->
+  private suspend fun fetchLatest(): Latest =
+      UpdateRequest().read(URL("https://api.github.com/repos/$REPOSITORY/releases/latest")) { input
+        ->
+        val body = ByteArrayOutputStream()
         val buffer = ByteArray(16 * 1024)
         while (true) {
           val count = input.read(buffer)
@@ -465,70 +621,37 @@ internal object Updater {
           body.write(buffer, 0, count)
           if (body.size() > 1024 * 1024) throw IOException("Unexpected response size")
         }
+        parseLatest(body.toString("UTF-8"))
       }
-      return parseLatest(body.toString("UTF-8"))
-    } finally {
-      connection.disconnect()
-    }
-  }
-
-  private fun open(start: URL): HttpURLConnection {
-    var url = start
-    repeat(5) {
-      if (!isTrustedUrl(url)) throw IOException("Untrusted address")
-      val connection = url.openConnection() as HttpURLConnection
-      this.connection = connection
-      connection.instanceFollowRedirects = false
-      connection.connectTimeout = 15_000
-      connection.readTimeout = 30_000
-      // The default names the phone model and Android build.
-      connection.setRequestProperty("User-Agent", "Waymesh")
-      connection.setRequestProperty("Accept-Encoding", "identity")
-      when (val code = connection.responseCode) {
-        200 -> return connection
-        301,
-        302,
-        303,
-        307,
-        308 -> {
-          val location = connection.getHeaderField("Location")
-          connection.disconnect()
-          url = URL(url, location ?: throw IOException("Redirect without an address"))
-        }
-        else -> {
-          connection.disconnect()
-          throw IOException("HTTP $code")
-        }
-      }
-    }
-    throw IOException("Too many redirects")
-  }
 
   // Android 10 and later can cut an app off from the network when it is replaced while its VPN
   // carries all traffic, until the phone restarts. Disconnect first. The VPN returns after the
   // update.
-  private suspend fun releaseExitNode() {
+  private suspend fun releaseExitNode(session: Int) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
     val active = app.getAppScopedViewModel().vpnActive
-    if (!active.value || Notifier.prefs.value?.activeExitNodeID == null) return
-    prefs.edit(commit = true) { putBoolean(RECONNECT, true) }
-    app.startService(
-        Intent(app, IPNService::class.java).setAction(IPNService.ACTION_STOP_FOR_UPDATE),
-    )
-    // An always-on VPN refuses to stop.
-    withTimeoutOrNull(5_000) { active.first { !it } } ?: throw ExitNodeException()
+    if (Notifier.prefs.value?.activeExitNodeID == null) return
+    val stopped =
+        UpdateReconnect.stop(prefs, active, session, lifecycle.ready) {
+          eligible() &&
+              app.startService(
+                  Intent(app, IPNService::class.java)
+                      .setAction(IPNService.ACTION_STOP_FOR_UPDATE)
+                      .putExtra(UpdateReconnect.STOP_SESSION, session),
+              ) != null
+        }
     // Android removes the VPN's network rules shortly after the tunnel closes.
-    delay(1_500)
+    if (stopped) delay(1_500)
+  }
+
+  private fun recover() {
+    app.applicationScope.launch { installs.withLock { restoreTunnel() } }
   }
 
   private suspend fun restoreTunnel() {
-    if (!prefs.getBoolean(RECONNECT, false)) return
-    prefs.edit { remove(RECONNECT) }
-    // The stop may still be under way. If the VPN stays on, the user already reconnected.
-    val stopped =
-        withTimeoutOrNull(5_000) { app.getAppScopedViewModel().vpnActive.first { !it } } != null
-    // Respects a manual stop, a pause and another VPN.
-    if (stopped) Everyday.reconnectAfterUpdate(app, wasActive = true)
+    UpdateReconnect.restore(prefs, app.getAppScopedViewModel().vpnActive) {
+      Everyday.reconnectAfterUpdate(app, wasActive = true)
+    }
   }
 
   private fun statusSender(session: Int) =
@@ -546,13 +669,16 @@ internal object Updater {
   @Synchronized
   internal fun onInstallStatus(session: Int, status: Int, confirm: Intent?) {
     // An abandoned session still reports that it ended.
-    if (session != prefs.getInt(SESSION, -1)) return
+    if (session < 0 || session != prefs.getInt(SESSION, -1)) return
     if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-      confirmation.value = confirm
+      if (!isSupported(app)) withdraw()
+      else if (pending != null && installing?.isActive == true && confirm != null)
+          confirmation.value = Confirmation(session, confirm)
       return
     }
-    prefs.edit { remove(SESSION) }
-    confirmation.value = null
+    val result = pending
+    forgetSession()
+    result?.complete(status)
     // On success Android has already replaced this process.
     if (status == PackageInstaller.STATUS_SUCCESS) return
     TSLog.w(TAG, "Android did not install the update: $status")
@@ -565,7 +691,141 @@ internal object Updater {
               UpdateState.Failed(release, R.string.update_failed_storage)
           else -> UpdateState.Failed(release, R.string.update_failed_install)
         }
-    app.applicationScope.launch { restoreTunnel() }
+    // This broadcast may have started a new process with no live install job.
+    if (result == null) recover()
+  }
+}
+
+// Only the live install can authorize a stop. Recovery survives that job and even process death.
+internal object UpdateReconnect {
+  private const val KEY = "updateReconnect"
+  const val STOP_SESSION = "updateSession"
+
+  private class Stop(val session: Int, val owner: Job, val ready: StateFlow<Boolean>) {
+    var claimed = false
+  }
+
+  private val stopping = MutableStateFlow<Stop?>(null)
+  private val starting = MutableStateFlow(false)
+
+  fun pending(prefs: SharedPreferences) = prefs.getBoolean(KEY, false)
+
+  @Synchronized
+  fun clear(prefs: SharedPreferences) {
+    // Retire the request before waking any restore or retry waiting for this stop.
+    if (pending(prefs)) prefs.edit { remove(KEY) }
+    stopping.value = null
+    starting.value = false
+  }
+
+  @Synchronized
+  fun onTunnelActive(prefs: SharedPreferences) {
+    // Repeated reports from the tunnel we're closing aren't a successful restart.
+    if (stopping.value == null) clear(prefs)
+  }
+
+  @Synchronized
+  fun onTunnelClosed() {
+    // A replacement may be active before restore starts collecting vpnActive. Remember the
+    // claimed tunnel's close, but keep the recovery preference until activation.
+    if (stopping.value?.claimed == true) stopping.value = null
+  }
+
+  @Synchronized
+  fun onStartFailed() {
+    starting.value = false
+  }
+
+  @Synchronized
+  fun afterReplacement(
+      prefs: SharedPreferences,
+      active: Boolean,
+      wasActive: Boolean,
+      start: () -> Boolean,
+  ) {
+    if (active) return onTunnelActive(prefs)
+    if (stopping.value != null) return
+    // Android also replaces packages installed outside the updater, without a prior exit-node stop.
+    if (wasActive && !pending(prefs)) prefs.edit { putBoolean(KEY, true) }
+    requestStart(prefs, start)
+  }
+
+  private fun requestStart(prefs: SharedPreferences, start: () -> Boolean) {
+    if (!pending(prefs) || starting.value) return
+    // Dispatch can fail in the service or engine even after Android accepted the command.
+    starting.value = true
+    var accepted = false
+    try {
+      accepted = start()
+    } finally {
+      if (!accepted) starting.value = false
+    }
+  }
+
+  @Synchronized
+  fun claimStop(session: Int): Boolean {
+    val stop = stopping.value ?: return false
+    if (stop.session != session || stop.claimed || !stop.owner.isActive || !stop.ready.value)
+        return false
+    stop.claimed = true
+    return true
+  }
+
+  @SuppressLint("UseKtx") // The KTX editor discards the commit result needed before stopping.
+  suspend fun stop(
+      prefs: SharedPreferences,
+      active: StateFlow<Boolean>,
+      session: Int,
+      ready: StateFlow<Boolean>,
+      dispatch: () -> Boolean,
+  ): Boolean {
+    return withTimeoutOrNull(5_000) {
+      // An immediate retry must not commit while the previous attempt's VPN is still coming up.
+      if (!active.value) starting.first { !it }
+      val stop = Stop(session, currentCoroutineContext().job, ready)
+      synchronized(this@UpdateReconnect) {
+        stop.owner.ensureActive()
+        if (!active.value) return@withTimeoutOrNull false
+        starting.value = false
+        // Even a failed commit changes the in-memory preference.
+        if (!prefs.edit().putBoolean(KEY, true).commit()) {
+          clear(prefs)
+          throw ExitNodeException()
+        }
+        stopping.value = stop
+      }
+      var closed = false
+      try {
+        stop.owner.ensureActive()
+        if (!dispatch()) throw ExitNodeException()
+        active.first { !it }
+        closed = true
+        true
+      } finally {
+        synchronized(this@UpdateReconnect) {
+          if (stopping.value === stop) {
+            if (!stop.claimed) clear(prefs) // Refused, timed out or cancelled before delivery.
+            else if (closed) stopping.value = null
+          }
+        }
+      }
+    } ?: throw ExitNodeException()
+  }
+
+  suspend fun restore(prefs: SharedPreferences, active: StateFlow<Boolean>, start: () -> Boolean) {
+    if (!pending(prefs)) return
+    val stop = stopping.value
+    if (stop != null) {
+      // Cancellation or a timeout after the service claimed the stop. Wait for the real close,
+      // unless a manual disconnect or boot has already ended recovery.
+      combine(active, stopping) { up, current -> up && current === stop }.first { !it }
+    }
+    synchronized(this) {
+      // The close callback may already have released this stop. Never release a newer one.
+      if (stopping.value != null && stopping.value !== stop) return
+      stopping.value = null
+      if (active.value) onTunnelActive(prefs) else requestStart(prefs, start)
+    }
   }
 }
 

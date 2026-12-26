@@ -24,10 +24,13 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.R
+import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.components.Header
 import com.tailscale.ipn.ui.dataSource.ExitNodePickerDataSource
 import com.tailscale.ipn.ui.model.ExitNode
 import com.tailscale.ipn.ui.theme.AppTheme
+import com.tailscale.ipn.ui.theme.disabledListItem
+import com.tailscale.ipn.ui.theme.listItem
 import com.tailscale.ipn.ui.util.AndroidTVUtil
 import com.tailscale.ipn.ui.util.LoadingIndicator
 import com.tailscale.ipn.ui.util.flag
@@ -45,6 +48,8 @@ fun MullvadExitNodePickerListView(
   val factory = remember(dataSource) { ExitNodePickerViewModelFactory(dataSource) }
   val exitNodePickerViewModel: ExitNodePickerViewModel = viewModel(factory = factory)
   val choices by exitNodePickerViewModel.choices.collectAsStateWithLifecycle()
+  val isRunningExitNode by exitNodePickerViewModel.isRunningExitNode.collectAsStateWithLifecycle()
+  val forcedExitNodeId by MDMSettings.exitNodeID.flow.collectAsStateWithLifecycle()
   val sortedCountries =
       choices.mullvadNodesByCountryCode.entries.toList().sortedBy {
         it.value.first().country.lowercase()
@@ -57,6 +62,10 @@ fun MullvadExitNodePickerListView(
         state =
             MullvadExitNodePickerListUIState(
                 mullvadExitNodesSortedByCountry = sortedCountries,
+                bestByCountry = choices.mullvadBestByCountry,
+                loaded = choices.loaded,
+                forcedExitNodeId = forcedExitNodeId.value,
+                isRunningExitNode = isRunningExitNode,
             ),
         setExitNode = { node ->
           actionScope.launch {
@@ -80,7 +89,27 @@ fun MullvadExitNodePickerListView(
 
 private data class MullvadExitNodePickerListUIState(
     val mullvadExitNodesSortedByCountry: List<Map.Entry<String, List<ExitNode>>>,
+    val bestByCountry: Map<String, ExitNode>,
+    val loaded: Boolean,
+    val forcedExitNodeId: String?,
+    val isRunningExitNode: Boolean,
 )
+
+// The city row keeps its selection checkmark even if that peer goes offline.
+internal fun mullvadSingleCityExit(nodes: List<ExitNode>, best: ExitNode?) =
+    nodes.singleOrNull()?.let { city -> if (city.online) city else best?.takeIf { it.online } }
+
+// Multi-city rows only open the list. A single city selects an exit directly.
+internal fun mullvadCountryEnabled(
+    nodes: List<ExitNode>,
+    forcedExitNodeId: String?,
+    isRunningExitNode: Boolean,
+    best: ExitNode?,
+) =
+    nodes.size > 1 ||
+        (mullvadSingleCityExit(nodes, best) != null &&
+            forcedExitNodeId == null &&
+            !isRunningExitNode)
 
 @Composable
 private fun MullvadExitNodePickerListScreen(
@@ -99,19 +128,28 @@ private fun MullvadExitNodePickerListScreen(
       },
   ) { innerPadding ->
     LazyColumn(modifier = Modifier.padding(innerPadding)) {
+      if (state.loaded && state.mullvadExitNodesSortedByCountry.isEmpty()) {
+        item { Hint(stringResource(R.string.tools_no_exits)) }
+      }
       settingsItems(state.mullvadExitNodesSortedByCountry) { (countryCode, nodes) ->
         val first = nodes.first()
+        val best = state.bestByCountry[countryCode]
+        val enabled =
+            mullvadCountryEnabled(nodes, state.forcedExitNodeId, state.isRunningExitNode, best)
 
         Box {
           ListItem(
               modifier =
-                  Modifier.clickable {
+                  Modifier.clickable(enabled = enabled) {
                     if (nodes.size > 1) {
                       nav.onNavigateToMullvadCountry(countryCode)
                     } else {
-                      setExitNode(first)
+                      mullvadSingleCityExit(nodes, best)?.let(setExitNode)
                     }
                   },
+              colors =
+                  if (enabled) MaterialTheme.colorScheme.listItem
+                  else MaterialTheme.colorScheme.disabledListItem,
               leadingContent = {
                 Text(
                     countryCode.flag(),
@@ -180,6 +218,10 @@ private fun MullvadExitNodePickerPreview() {
             MullvadExitNodePickerListUIState(
                 mullvadExitNodesSortedByCountry =
                     mapOf("CA" to listOf(node1, node2)).entries.toList(),
+                bestByCountry = mapOf("CA" to node1),
+                loaded = true,
+                forcedExitNodeId = null,
+                isRunningExitNode = false,
             ),
         setExitNode = {},
         nav =

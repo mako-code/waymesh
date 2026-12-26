@@ -24,9 +24,9 @@ func isCheckedSwitch(n uiNode) bool {
 	return n.Checkable && n.Checked
 }
 
-func requireNoDebugPolicies(t *testing.T) {
+func requireNoDebugPolicies(t *testing.T, apk string) {
 	t.Helper()
-	r, err := zip.OpenReader(*apkPath)
+	r, err := zip.OpenReader(apk)
 	if err != nil {
 		t.Fatal(err)
 	}

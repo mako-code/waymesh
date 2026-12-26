@@ -42,6 +42,7 @@ import com.tailscale.ipn.ui.viewModel.BugReportViewModel
 @Composable
 fun BugReportView(backToSettings: () -> Unit, model: BugReportViewModel = viewModel()) {
   val bugReportID by model.bugReportID.collectAsStateWithLifecycle()
+  val logsUploaded by model.logsUploaded.collectAsStateWithLifecycle(initialValue = false)
 
   Scaffold(
       topBar = {
@@ -89,7 +90,7 @@ fun BugReportView(backToSettings: () -> Unit, model: BugReportViewModel = viewMo
         OpenURLButton(stringResource(R.string.wm_project_help), Links.WAYMESH_ISSUES)
         Lists.InfoItem(stringResource(R.string.wm_diagnostic_note))
         when {
-          !model.logsUploaded -> Lists.InfoItem(stringResource(R.string.bug_report_logging_off))
+          !logsUploaded -> Lists.InfoItem(stringResource(R.string.bug_report_logging_off))
           loading -> androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
           bugReportID.isBlank() ->
               androidx.compose.material3.Button(
@@ -101,7 +102,7 @@ fun BugReportView(backToSettings: () -> Unit, model: BugReportViewModel = viewMo
           else -> ClipboardValueView(bugReportID, title = stringResource(R.string.bug_report_id))
         }
 
-        if (bugReportID.isNotBlank()) {
+        if (logsUploaded && bugReportID.isNotBlank()) {
           Lists.InfoItem(stringResource(id = R.string.bug_report_id_desc))
           Lists.MultilineDescription {
             Text(text = contactText(), style = MaterialTheme.typography.bodyMedium)

@@ -125,11 +125,12 @@ class PeerCategorizerTest {
 
   @Test
   fun currentUserSectionSortsFirstThenAlphabetically() {
-    regenerate()
+    val me = profile(ME_ID, "zoe", "zoe@example.com")
+    regenerate(netmap.copy(UserProfiles = netmap.UserProfiles + (ME_ID.toString() to me)))
 
     assertEquals(listOf(ME_ID, BOB_ID, TAGGED_ID, ZEKE_ID), sectionIds())
     assertEquals(
-        listOf("alice", "bob", "tagged-devices", "zeke"),
+        listOf("zoe", "bob", "tagged-devices", "zeke"),
         categorizer.peerSets.map { it.title },
     )
   }
@@ -166,9 +167,11 @@ class PeerCategorizerTest {
     hideDevices("other-users")
     regenerate()
 
-    val sets = categorizer.peerSets.withPinnedSection(listOf("d1"))
+    val sets = categorizer.peerSets.withPinnedSection(listOf("d1", "b1"))
 
+    assertEquals(listOf(PeerSet.FAVORITES_ID, ME_ID), sectionIds(sets))
     assertEquals(listOf("d1"), stableIds(section(PeerSet.FAVORITES_ID, sets)))
+    assertTrue(sets.none { set -> set.nodes.any { it.StableID == "b1" } })
   }
 
   @Test
@@ -224,11 +227,14 @@ class PeerCategorizerTest {
 
   @Test
   fun incrementalSearchNarrowsThePreviousResult() {
-    regenerate()
+    val workstation = node(8, "t2", "workstation", TAGGED_ID, "100.64.0.8/32")
+    regenerate(netmap.copy(Peers = netmap.Peers.orEmpty() + workstation))
 
     // "tagg" matches the "tagged-devices" section title, so the whole section
     // comes back and is cached as lastSearchResult.
-    assertEquals(listOf(TAGGED_ID), categorizer.groupedAndFilteredPeers("tagg").map { it.id })
+    val prefix = categorizer.groupedAndFilteredPeers("tagg")
+    assertEquals(listOf(TAGGED_ID), sectionIds(prefix))
+    assertEquals(listOf("t1", "t2"), stableIds(prefix.single()))
 
     // "tagged-box" no longer matches the title but does match the node, and is
     // resolved against the cached result rather than all peerSets.

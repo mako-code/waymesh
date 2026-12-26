@@ -61,16 +61,17 @@ object DebugPolicies {
           context.assets.open(ASSET_NAME).bufferedReader().use { it.readText() }
         } catch (_: FileNotFoundException) {
           return null
-        } catch (e: Exception) {
-          TSLog.e(TAG, "Could not read assets/$ASSET_NAME: $e")
+        } catch (_: Exception) {
+          TSLog.e(TAG, "Could not read assets/$ASSET_NAME")
           return null
         }
 
     val root =
         try {
           json.parseToJsonElement(text).jsonObject
-        } catch (e: Exception) {
-          TSLog.e(TAG, "assets/$ASSET_NAME is not a valid JSON object: $e")
+        } catch (_: Exception) {
+          // A parser exception can include the original JSON, including credentials.
+          TSLog.e(TAG, "assets/$ASSET_NAME is not a valid JSON object")
           return null
         }
 
@@ -98,14 +99,14 @@ object DebugPolicies {
       if (key.startsWith("_")) continue
       val setting = MDMSettings.allSettingsByKey[key]
       if (setting == null) {
-        TSLog.e(TAG, "assets/$ASSET_NAME: unknown policy key \"$key\". Ignoring it.")
+        TSLog.e(TAG, "assets/$ASSET_NAME: ignoring unknown policy key.")
         continue
       }
       if (put(bundle, setting, element)) {
         applied++
-        TSLog.d(TAG, "assets/$ASSET_NAME: $key = $element")
+        TSLog.d(TAG, "assets/$ASSET_NAME: applied ${setting.key}")
       } else if (element is JsonNull) {
-        TSLog.d(TAG, "assets/$ASSET_NAME: $key = null, leaving it unset")
+        TSLog.d(TAG, "assets/$ASSET_NAME: leaving ${setting.key} unset")
       }
     }
 
@@ -129,34 +130,34 @@ object DebugPolicies {
       is BooleanMDMSetting -> {
         val value =
             element.asPrimitive()?.let { it.booleanOrNull ?: it.content.toBooleanStrictOrNull() }
-                ?: return typeError(key, "true or false", element)
+                ?: return invalidPolicy(key, "true or false")
         bundle.putBoolean(key, value)
       }
 
       is StringMDMSetting -> {
-        val value = element.asString() ?: return typeError(key, "a string", element)
+        val value = element.asString() ?: return invalidPolicy(key, "a string")
         bundle.putString(key, value)
       }
 
       is StringArrayListMDMSetting -> {
-        val array = element as? JsonArray ?: return typeError(key, "an array of strings", element)
+        val array = element as? JsonArray ?: return invalidPolicy(key, "an array of strings")
         val values = array.map {
-          it.asString() ?: return typeError(key, "an array of strings", element)
+          it.asString() ?: return invalidPolicy(key, "an array of strings")
         }
         bundle.putStringArray(key, values.toTypedArray())
       }
 
       is AlwaysNeverUserDecidesMDMSetting -> {
-        val value = element.asString() ?: return typeError(key, "a string", element)
+        val value = element.asString() ?: return invalidPolicy(key, "a string")
         val allowed = AlwaysNeverUserDecides.values().map { it.value }
-        if (value !in allowed) return valueError(key, value, allowed)
+        if (value !in allowed) return invalidPolicy(key, "one of ${allowed.joinToString(", ")}")
         bundle.putString(key, value)
       }
 
       is ShowHideMDMSetting -> {
-        val value = element.asString() ?: return typeError(key, "a string", element)
+        val value = element.asString() ?: return invalidPolicy(key, "a string")
         val allowed = ShowHide.values().map { it.value }
-        if (value !in allowed) return valueError(key, value, allowed)
+        if (value !in allowed) return invalidPolicy(key, "one of ${allowed.joinToString(", ")}")
         bundle.putString(key, value)
       }
 
@@ -178,20 +179,8 @@ object DebugPolicies {
    */
   private fun JsonElement.asString(): String? = asPrimitive()?.takeIf { it.isString }?.content
 
-  private fun typeError(key: String, expected: String, element: JsonElement): Boolean {
-    TSLog.e(
-        TAG,
-        "assets/$ASSET_NAME: policy \"$key\" must be $expected, got $element. Ignoring it.",
-    )
-    return false
-  }
-
-  private fun valueError(key: String, value: String, allowed: List<String>): Boolean {
-    TSLog.e(
-        TAG,
-        "assets/$ASSET_NAME: policy \"$key\" must be one of ${allowed.joinToString(", ")}, " +
-            "got \"$value\". Ignoring it.",
-    )
+  private fun invalidPolicy(key: String, expected: String): Boolean {
+    TSLog.e(TAG, "assets/$ASSET_NAME: policy \"$key\" must be $expected. Ignoring it.")
     return false
   }
 }

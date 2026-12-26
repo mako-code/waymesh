@@ -5,7 +5,6 @@ package com.tailscale.ipn.ui.view
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
@@ -26,6 +25,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
@@ -43,7 +44,8 @@ fun Avatar(
 ) {
   val isFocused = remember { mutableStateOf(false) }
   val focusManager = LocalFocusManager.current
-  val isIconLoaded = remember { mutableStateOf(false) }
+  val pictureUrl = profile?.UserProfile?.ProfilePicURL
+  val isIconLoaded = remember(pictureUrl) { mutableStateOf(false) }
   val interactionSource = remember { MutableInteractionSource() }
 
   // Outer Box for the larger focusable and clickable area
@@ -66,7 +68,8 @@ fun Avatar(
               .conditional(
                   action != null,
                   {
-                    focusable() // Make this outer Box focusable (after onFocusChanged)
+                    val label = stringResource(R.string.settings_title)
+                    semantics { contentDescription = label }
                         .clickable(
                             interactionSource = interactionSource,
                             indication = ripple(bounded = true), // Ripple inside circular bounds
@@ -83,11 +86,10 @@ fun Avatar(
         contentAlignment = Alignment.Center,
         modifier = Modifier.size(size.dp).clip(CircleShape),
     ) {
-      // Always display the default icon as a background layer
       if (!isIconLoaded.value) {
         Icon(
             imageVector = Icons.Default.Person,
-            contentDescription = action?.let { stringResource(R.string.settings_title) },
+            contentDescription = null,
             modifier =
                 Modifier.conditional(
                         isTv,
@@ -98,16 +100,12 @@ fun Avatar(
       }
 
       // Overlay the profile picture if available
-      profile?.UserProfile?.ProfilePicURL?.let { url ->
+      pictureUrl?.let { url ->
         AsyncImage(
             model = url,
             modifier = Modifier.size(size.dp).clip(CircleShape),
             contentDescription = null,
-            onState = { state ->
-              if (state is AsyncImagePainter.State.Success) {
-                isIconLoaded.value = true
-              }
-            },
+            onState = { state -> isIconLoaded.value = state is AsyncImagePainter.State.Success },
         )
       }
     }

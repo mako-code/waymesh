@@ -18,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -48,8 +49,15 @@ fun SplitTunnelAppPickerView(
   var confirmSwitch by rememberSaveable { mutableStateOf(false) }
   var confirmDiscard by rememberSaveable { mutableStateOf(false) }
   val leave: () -> Unit = { if (dirty) confirmDiscard = true else backToSettings() }
+  val context = LocalContext.current
   val apply: () -> Unit = {
-    model.save()
+    if (!model.save())
+        android.widget.Toast.makeText(
+                context,
+                R.string.tools_review,
+                android.widget.Toast.LENGTH_LONG,
+            )
+            .show()
     backToSettings()
   }
   BackHandler(enabled = dirty, onBack = leave)

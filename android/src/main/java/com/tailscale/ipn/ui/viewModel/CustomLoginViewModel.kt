@@ -6,13 +6,18 @@ package com.tailscale.ipn.ui.viewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.tailscale.ipn.App
+import com.tailscale.ipn.Everyday
+import com.tailscale.ipn.awaitSingleCallback
 import com.tailscale.ipn.ui.dataSource.AuthKeyLoginDataSource
 import com.tailscale.ipn.ui.dataSource.CustomControlURLLoginDataSource
 import com.tailscale.ipn.ui.view.ErrorDialogType
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 data class CustomLoginNav(
     val backToSettings: () -> Unit,
@@ -24,13 +29,36 @@ internal class TrackedLoginDataSource(
     private val browserLogin: BrowserLogin,
     private val authKeyLogin: AuthKeyLoginDataSource,
     private val controlURLLogin: CustomControlURLLoginDataSource,
+    private val onManualConnect: () -> Unit = { Everyday.onManualConnect() },
+    private val appScope: () -> CoroutineScope = { App.get().applicationScope },
 ) : AuthKeyLoginDataSource, CustomControlURLLoginDataSource {
+  private fun submit(
+      formScope: CoroutineScope,
+      completionHandler: (Result<Unit>) -> Unit,
+      request: (CoroutineScope, (Result<Unit>) -> Unit) -> Unit,
+  ) {
+    // Claim the account before replacing the browser attempt. Back, browser
+    // handoff and the UI timeout must all leave the backend request intact.
+    val operation =
+        AccountMutations.start(appScope()) {
+          onManualConnect()
+          coroutineScope { awaitSingleCallback<Unit> { done -> request(this, done) } }
+        }
+    if (operation != null) browserLogin.submit(operation)
+    formScope.launch {
+      completionHandler(
+          operation?.awaitAccountResult()
+              ?: Result.failure(IllegalStateException("Account change in progress")),
+      )
+    }
+  }
+
   override fun loginWithAuthKey(
       scope: CoroutineScope,
       authKey: String,
       completionHandler: (Result<Unit>) -> Unit,
   ) =
-      browserLogin.submit(scope, completionHandler) { loginScope, done ->
+      submit(scope, completionHandler) { loginScope, done ->
         authKeyLogin.loginWithAuthKey(loginScope, authKey, done)
       }
 
@@ -39,7 +67,7 @@ internal class TrackedLoginDataSource(
       controlURL: String,
       completionHandler: (Result<Unit>) -> Unit,
   ) =
-      browserLogin.submit(scope, completionHandler) { loginScope, done ->
+      submit(scope, completionHandler) { loginScope, done ->
         controlURLLogin.loginWithCustomControlURL(loginScope, controlURL, done)
       }
 }

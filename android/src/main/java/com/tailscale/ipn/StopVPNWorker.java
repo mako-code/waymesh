@@ -37,7 +37,6 @@ public final class StopVPNWorker extends Worker {
         if (com.tailscale.ipn.mdm.MDMSettings.INSTANCE.getForceEnabled().getFlow().getValue().getValue()) {
             return Result.failure();
         }
-        UninitializedApp.get().stopVPN();
-        return Result.success();
+        return UninitializedApp.get().stopVPN() ? Result.success() : Result.failure();
     }
 }

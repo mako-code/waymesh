@@ -11,6 +11,7 @@ import com.tailscale.ipn.ui.model.*
 import com.tailscale.ipn.util.readPreview
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.*
@@ -19,6 +20,17 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class WaymeshReliabilityTest {
+  private val sender = MutableStateFlow<Netmap.NetworkMap?>(shareMap()).currentTaildropSender()!!
+
+  private fun shareMap() =
+      Netmap.NetworkMap(
+          Tailcfg.Node(StableID = "self", User = 1, Key = "nodekey:" + "a".repeat(64)),
+          emptyList(),
+          "test",
+          emptyMap(),
+          false,
+      )
+
   @Test
   fun singleRetryKeepsSuccessfulSiblingAndIgnoresDoubleTap() = runTest {
     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
@@ -33,6 +45,7 @@ class WaymeshReliabilityTest {
         }
     val source =
         object : TaildropDataSource {
+          override val netmap = MutableStateFlow<Netmap.NetworkMap?>(shareMap())
           override val state = MutableStateFlow(Ipn.State.Running)
           override val vpnActive = MutableStateFlow(true)
           override val requestedTransfers = MutableStateFlow(originals)
@@ -41,11 +54,12 @@ class WaymeshReliabilityTest {
           override fun loadPeers(
               scope: CoroutineScope,
               completionHandler: (Result<TaildropPeers>) -> Unit,
-          ) = Unit
+          ) = completionHandler(Result.success(TaildropPeers(sender, emptyList(), listOf(node))))
 
           override fun startVPN() = Unit
 
           override fun sendFiles(
+              sender: TaildropSender,
               peer: Tailcfg.Node,
               files: List<Ipn.OutgoingFile>,
               completionHandler: (String, Result<String>) -> Unit,
@@ -55,9 +69,10 @@ class WaymeshReliabilityTest {
           }
         }
     val vm = TaildropViewModel(source)
+    val discovery = backgroundScope.launch { vm.discover() }
     try {
       runCurrent()
-      vm.share(node)
+      vm.share(node, sender)
       val (ok, bad) = batches.single()
       source.outgoingFiles.value =
           listOf(
@@ -82,7 +97,8 @@ class WaymeshReliabilityTest {
       assertEquals(setOf(ok.ID, retry.ID), vm.transfers.value.map { it.ID }.toSet())
       assertTrue(vm.transfers.value.all { it.Succeeded })
     } finally {
-      vm.viewModelScope.cancel()
+      discovery.cancelAndJoin()
+      vm.viewModelScope.coroutineContext.job.cancelAndJoin()
       Dispatchers.resetMain()
     }
   }
@@ -169,6 +185,7 @@ class WaymeshReliabilityTest {
   @Test
   fun failureToSaveExitNodeIsReported() = runTest {
     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    val writes = mutableListOf<Ipn.MaskedPrefs>()
     val source =
         object : ExitNodePickerDataSource {
           override val netmap = MutableStateFlow<Netmap.NetworkMap?>(null)
@@ -179,16 +196,47 @@ class WaymeshReliabilityTest {
               prefsOut: Ipn.MaskedPrefs,
               callback: (Result<Ipn.Prefs>) -> Unit,
           ) {
+            writes += prefsOut
             callback(Result.failure(IllegalStateException("rejected")))
           }
         }
     val vm = ExitNodePickerViewModel(source)
+    val observer =
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.choices.collect {} }
     try {
-      val result = vm.setExitNode(ExitNode("id", "label", true, false))
+      assertEquals("no prefs", vm.toggleAllowLANAccess(true).exceptionOrNull()?.message)
+      assertTrue(writes.isEmpty())
+
+      val exit =
+          Tailcfg.Node(
+              StableID = "id",
+              Name = "label",
+              Online = true,
+              AllowedIPs = listOf("0.0.0.0/0", "::/0"),
+          )
+      source.prefs.value = Ipn.Prefs(ExitNodeAllowLANAccess = false)
+      source.netmap.value =
+          Netmap.NetworkMap(
+              Tailcfg.Node(StableID = "self"),
+              listOf(exit),
+              "test",
+              emptyMap(),
+              false,
+          )
+      val available = vm.choices.first { it.loaded }.tailnetNodes.single()
+      val result = vm.setExitNode(available)
       assertEquals("rejected", result.exceptionOrNull()?.message)
+      assertEquals("id", writes.single().ExitNodeID)
       assertFalse(vm.choices.value.anyActive)
-      assertTrue(vm.toggleAllowLANAccess().isFailure)
+
+      val lan = vm.toggleAllowLANAccess(true)
+      assertEquals("rejected", lan.exceptionOrNull()?.message)
+      assertEquals(2, writes.size)
+      assertEquals(true, writes.last().ExitNodeAllowLANAccessSet)
+      assertEquals(true, writes.last().ExitNodeAllowLANAccess)
+      assertEquals(false, source.prefs.value?.ExitNodeAllowLANAccess)
     } finally {
+      observer.cancel()
       vm.viewModelScope.cancel()
       Dispatchers.resetMain()
     }
@@ -200,7 +248,7 @@ class WaymeshReliabilityTest {
     val requests = mutableListOf<(Result<TaildropPeers>) -> Unit>()
     val source =
         object : TaildropDataSource {
-          override val peerChanges = MutableStateFlow(0)
+          override val netmap = MutableStateFlow<Netmap.NetworkMap?>(shareMap())
           override val requestedTransfers = MutableStateFlow<List<Ipn.OutgoingFile>>(emptyList())
           override val outgoingFiles = MutableStateFlow<List<Ipn.OutgoingFile>?>(null)
           override val state = MutableStateFlow(Ipn.State.Running)
@@ -214,6 +262,7 @@ class WaymeshReliabilityTest {
           }
 
           override fun sendFiles(
+              sender: TaildropSender,
               peer: Tailcfg.Node,
               files: List<Ipn.OutgoingFile>,
               completionHandler: (String, Result<String>) -> Unit,
@@ -228,18 +277,18 @@ class WaymeshReliabilityTest {
     try {
       runCurrent()
       assertTrue(vm.loading.value)
-      requests[0](Result.success(TaildropPeers(listOf(phone), listOf(laptop))))
+      val peers = TaildropPeers(sender, listOf(phone), listOf(laptop))
+      requests[0](Result.success(peers))
       runCurrent()
       assertFalse(vm.loading.value)
 
-      source.peerChanges.value++
+      source.netmap.value = shareMap().copy(Peers = listOf(phone))
       runCurrent()
       assertFalse(vm.loading.value)
       requests[1](Result.failure(Exception("backend busy")))
       runCurrent()
       assertFalse(vm.loadFailed.value)
-      assertEquals(listOf(phone), vm.recentPeers.value)
-      assertEquals(listOf(laptop), vm.otherPeers.value)
+      assertEquals(peers, vm.peers.value)
 
       source.state.value = Ipn.State.Stopped
       runCurrent()
@@ -250,14 +299,14 @@ class WaymeshReliabilityTest {
       runCurrent()
       assertTrue(vm.loadFailed.value)
     } finally {
-      job.cancel()
-      vm.viewModelScope.cancel()
+      job.cancelAndJoin()
+      vm.viewModelScope.coroutineContext.job.cancelAndJoin()
       Dispatchers.resetMain()
     }
   }
 
   @Test
-  fun shareTargetsReloadOnlyWhenPeersOrPresenceChange() = runTest {
+  fun shareTargetsTrackPresenceAndMembershipButIgnoreEndpoints() = runTest {
     val phone = Tailcfg.Node(ID = 2, StableID = "phone", Online = true)
     val map =
         Netmap.NetworkMap(
@@ -276,7 +325,47 @@ class WaymeshReliabilityTest {
             )
             .fileTargetChanges()
             .toList()
-    assertEquals(3, changes.size)
+    assertEquals(
+        listOf(
+            mapOf("phone" to true),
+            mapOf("phone" to false),
+            mapOf("phone" to false, "pc" to null),
+        ),
+        changes,
+    )
+  }
+
+  @Test
+  fun shareTargetsReloadForDisplayAndAccountChangesWithUnchangedPresence() = runTest {
+    val self = shareMap().SelfNode
+    val phone = Tailcfg.Node(StableID = "phone", Name = "old", Online = true, User = 1)
+    val renamed = phone.copy(ComputedName = "new")
+    val updated = renamed.copy(Hostinfo = Tailcfg.Hostinfo(OS = "Android"))
+    val map = Netmap.NetworkMap(self, listOf(phone), "test", emptyMap(), false)
+    val changes =
+        flowOf(
+                map,
+                map.copy(Peers = listOf(renamed)),
+                map.copy(Peers = listOf(updated)),
+                map.copy(Peers = listOf(updated.copy(User = 2))),
+                map.copy(Peers = listOf(updated.copy(User = 2)), SelfNode = self.copy(User = 2)),
+                map.copy(
+                    Peers = listOf(updated.copy(User = 2)),
+                    SelfNode = self.copy(User = 2, StableID = "new-self"),
+                ),
+                map.copy(
+                    Peers = listOf(updated.copy(User = 2)),
+                    SelfNode =
+                        self.copy(
+                            User = 2,
+                            StableID = "new-self",
+                            Key = "nodekey:" + "b".repeat(64),
+                        ),
+                ),
+            )
+            .fileTargetChanges()
+            .toList()
+    assertEquals(List(7) { mapOf("phone" to true) }, changes)
   }
 
   @Test
@@ -285,7 +374,7 @@ class WaymeshReliabilityTest {
     val requests = mutableListOf<(Result<TaildropPeers>) -> Unit>()
     val source =
         object : TaildropDataSource {
-          override val peerChanges = MutableStateFlow(0)
+          override val netmap = MutableStateFlow<Netmap.NetworkMap?>(shareMap())
           override val requestedTransfers = MutableStateFlow<List<Ipn.OutgoingFile>>(emptyList())
           override val outgoingFiles = MutableStateFlow<List<Ipn.OutgoingFile>?>(null)
           override val state = MutableStateFlow(Ipn.State.Running)
@@ -299,6 +388,7 @@ class WaymeshReliabilityTest {
           }
 
           override fun sendFiles(
+              sender: TaildropSender,
               peer: Tailcfg.Node,
               files: List<Ipn.OutgoingFile>,
               completionHandler: (String, Result<String>) -> Unit,
@@ -311,16 +401,17 @@ class WaymeshReliabilityTest {
     try {
       runCurrent()
       assertEquals(1, requests.size)
-      requests[0](Result.success(TaildropPeers(emptyList(), emptyList())))
+      val peers = TaildropPeers(sender, emptyList(), emptyList())
+      requests[0](Result.success(peers))
       runCurrent()
       advanceTimeBy(600_000)
       assertEquals(1, requests.size)
-      source.peerChanges.value++
+      source.netmap.value = shareMap().copy(Peers = listOf(Tailcfg.Node(StableID = "phone")))
       runCurrent()
       vm.retryDiscovery()
       runCurrent()
       assertEquals(3, requests.size)
-      requests[2](Result.success(TaildropPeers(emptyList(), emptyList())))
+      requests[2](Result.success(peers))
       requests[1](Result.failure(Exception("stale")))
       runCurrent()
       assertFalse(vm.loadFailed.value)
@@ -330,13 +421,13 @@ class WaymeshReliabilityTest {
       vm.retryDiscovery()
       runCurrent()
       assertEquals(3, requests.size)
-      job.cancel()
+      job.cancelAndJoin()
       source.state.value = Ipn.State.Running
       runCurrent()
       assertEquals(3, requests.size)
     } finally {
-      job.cancel()
-      vm.viewModelScope.cancel()
+      job.cancelAndJoin()
+      vm.viewModelScope.coroutineContext.job.cancelAndJoin()
       Dispatchers.resetMain()
     }
   }

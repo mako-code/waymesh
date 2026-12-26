@@ -75,8 +75,9 @@ object InlineShareConsumer {
   }
 
   private fun deleteSavedFile(context: Context, share: PendingInlineShare) {
-    val uri = share.uri?.let { runCatching { it.toUri() }.getOrNull() } ?: return
-    runCatching { DocumentFile.fromSingleUri(context, uri)?.delete() }
-        .onFailure { TSLog.w(TAG, "deleteSavedFile failed: $it") }
+    val uri = share.uri ?: return
+    runCatching { DocumentFile.fromSingleUri(context, uri.toUri())?.delete() }
+        .onSuccess { if (it != true) TSLog.w(TAG, "deleteSavedFile failed") }
+        .onFailure { TSLog.w(TAG, "deleteSavedFile failed: ${it.javaClass.simpleName}") }
   }
 }

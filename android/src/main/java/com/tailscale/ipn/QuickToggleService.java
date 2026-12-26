@@ -89,13 +89,10 @@ public class QuickToggleService extends TileService {
       }
       if (needsToStop) {
           if (!MDMSettings.INSTANCE.getForceEnabled().getFlow().getValue().getValue()) {
-              app.stopVPN();
+              if (!app.stopVPN()) launchMainActivity();
           }
       } else {
-          boolean vpnPrepared = android.net.VpnService.prepare(this) == null;
-          if (vpnPrepared) {
-              app.startVPN();
-          } else {
+          if (!app.startVPN()) {
               launchMainActivity();
           }
       }

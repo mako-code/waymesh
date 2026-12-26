@@ -98,11 +98,11 @@ fun ExitNodePickerView(
             exitNodePickerNav.onNavigateBackHome()
           }
         },
-        toggleAllowLANAccess = { _ ->
+        toggleAllowLANAccess = { allow ->
           actionScope.launch {
             if (!LoadingIndicator.tryStart()) return@launch
             try {
-              if (exitNodePickerViewModel.toggleAllowLANAccess().isFailure) reportFailure()
+              if (exitNodePickerViewModel.toggleAllowLANAccess(allow).isFailure) reportFailure()
             } finally {
               LoadingIndicator.stop()
             }

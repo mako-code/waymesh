@@ -17,10 +17,10 @@ import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.util.InlineShareInboxStore
 import com.tailscale.ipn.util.PendingInlineShare
 import com.tailscale.ipn.util.TSLog
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,7 +46,14 @@ internal fun Json.decodeNotify(bytes: ByteArray): Notify =
       val fields =
           parseToJsonElement(bytes.decodeToString()).jsonObject.filter { (key, value) ->
             runCatching { decodeFromJsonElement<Notify>(JsonObject(mapOf(key to value))) }
-                .onFailure { TSLog.e("Notifier", "dropped undecodable IPN bus field $key: $it") }
+                .onFailure {
+                  val descriptor = Notify.serializer().descriptor
+                  val field = if (descriptor.getElementIndex(key) >= 0) key else "unknown"
+                  TSLog.e(
+                      "Notifier",
+                      "dropped undecodable IPN bus field $field: ${it.javaClass.simpleName}",
+                  )
+                }
                 .isSuccess
           }
       decodeFromJsonElement(JsonObject(fields))
@@ -166,6 +173,51 @@ data class SelfNodeUpdate(
     val stableID: StableNodeID?,
 )
 
+// Providers can reuse a URI. Started distinguishes deliveries and PartialPath survives a rename.
+internal val Ipn.PartialFile.transferId: String
+  get() = "$Started:${PartialPath?.ifBlank { null } ?: FinalPath?.ifBlank { null } ?: Name}"
+
+// ShareFileHelper reports the decoded file before returning its final URI to Go. The notification
+// may be consumed before the bus publishes that URI, or before any screen observes the snapshot.
+internal class InlineReceipts {
+  private val awaitingSnapshot = linkedSetOf<String>()
+  private var inlineTransfers = emptySet<String>()
+
+  @Synchronized
+  fun register(share: PendingInlineShare): PendingInlineShare {
+    share.uri?.let { uri ->
+      awaitingSnapshot.remove(uri)
+      // Bound the unmatched URIs in case the watcher misses a completion.
+      if (awaitingSnapshot.size >= 128) awaitingSnapshot.remove(awaitingSnapshot.first())
+      awaitingSnapshot.add(uri)
+    }
+    return share.copy(taggedNotification = true)
+  }
+
+  @Synchronized
+  fun receivedFile(uri: String) {
+    // A provider can reuse the URI even if the previous completion never reached the bus.
+    awaitingSnapshot.remove(uri)
+  }
+
+  @Synchronized
+  fun filesOnly(incoming: List<Ipn.PartialFile>): List<Ipn.PartialFile> {
+    if (awaitingSnapshot.isEmpty() && inlineTransfers.isEmpty()) return incoming
+    val confirmed = mutableSetOf<String>()
+    val files = incoming.filterNot { file ->
+      val uri = file.FinalPath
+      if (file.Done != true || uri.isNullOrBlank()) return@filterNot false
+      val id = file.transferId
+      val inline = id in inlineTransfers || id in confirmed || awaitingSnapshot.remove(uri)
+      if (inline) confirmed.add(id)
+      inline
+    }
+    // Once matched, keep only the identities still reported by the backend.
+    inlineTransfers = confirmed
+    return files
+  }
+}
+
 // Notifier watches the IPN bus and publishes the engine's state as flows. The app
 // runs one watcher for the lifetime of the process: start() begins watching the
 // current backend and stop() ends it.
@@ -180,7 +232,9 @@ object Notifier {
   val netmap: StateFlow<Netmap.NetworkMap?> = _netmap
   val prefs: StateFlow<Ipn.Prefs?> = MutableStateFlow(null)
   internal val browseToURL = MutableStateFlow<String?>(null)
-  // The engine repeats an error on every retry, so this is an event and not a state.
+  // Startup can fail before a screen subscribes. Login errors are separate, transient events.
+  private val _startupFailed = MutableStateFlow(false)
+  internal val startupFailed: StateFlow<Boolean> = _startupFailed
   private val _errors =
       MutableSharedFlow<String>(
           extraBufferCapacity = 1,
@@ -203,7 +257,9 @@ object Notifier {
   private val _selfNodeUpdate = MutableStateFlow<SelfNodeUpdate?>(null)
   val selfNodeUpdate: StateFlow<SelfNodeUpdate?> = _selfNodeUpdate
 
-  fun appendInlineShare(p: PendingInlineShare) = editInbox { it + p }
+  fun appendInlineShare(p: PendingInlineShare) = editInbox {
+    it + TaildropNotifier.inlineReceipts.register(p)
+  }
 
   fun removeInlineShare(id: String) = editInbox { list -> list.filterNot { it.id == id } }
 
@@ -228,6 +284,7 @@ object Notifier {
   @JvmStatic
   fun setApp(newApp: libtailscale.Application) {
     if (::app.isInitialized && app !== newApp) stop()
+    if (!::app.isInitialized || app !== newApp) _startupFailed.value = false
     app = newApp
   }
 
@@ -249,11 +306,22 @@ object Notifier {
                   NotifyWatchOpt.InitialStatus.value or
                   NotifyWatchOpt.InitialHealthState.value or
                   NotifyWatchOpt.SuspendWhenBehind.value
+          val failed = CompletableDeferred<Unit>()
           val manager =
               backend.watchNotifications(mask.toLong()) { notification ->
                 if (!isActive) return@watchNotifications
                 runCatching {
                   val notify = decoder.decodeNotify(notification)
+                  // This terminal event comes from the bridge before a watch could start.
+                  if (
+                      notify.ErrMessage == "backend startup failed" &&
+                          notify.State == null &&
+                          state.value == Ipn.State.NoState
+                  ) {
+                    _startupFailed.value = true
+                    failed.complete(Unit)
+                    return@watchNotifications
+                  }
                   notify.State?.let { state.set(Ipn.State.fromInt(it)) }
                   if (BuildConfig.DEBUG) {
                     notify.InitialStatus?.let {
@@ -289,15 +357,17 @@ object Notifier {
                   notify.OutgoingFiles?.let { files ->
                     outgoingFiles.set(files.map { it.withUnescapedName() })
                   }
-                  notify.IncomingFiles?.let(incomingFiles::set)
+                  notify.IncomingFiles?.let { files ->
+                    incomingFiles.set(TaildropNotifier.inlineReceipts.filesOnly(files))
+                  }
                   notify.Health?.let(health::set)
                 }
-                    .onFailure { TSLog.e(TAG, "failed to process IPN notification", it) }
+                    .onFailure {
+                      TSLog.e(TAG, "failed to process IPN notification: ${it.javaClass.simpleName}")
+                    }
               }
-          // Registration can block until the backend is ready. Ensure a stop or
-          // app replacement during registration also closes the eventual watcher.
           try {
-            awaitCancellation()
+            failed.await()
           } finally {
             manager.stop()
           }

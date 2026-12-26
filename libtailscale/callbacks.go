@@ -4,6 +4,9 @@
 package libtailscale
 
 var (
+	// The VPN commands have no receiver if the backend fails to start.
+	backendFailed = make(chan struct{})
+
 	// onVPNRequested receives global IPNService references when
 	// a VPN connection is requested.
 	onVPNRequested = make(chan IPNService)
@@ -20,8 +23,9 @@ var (
 	// onLog receives Android logs to be sent to the logger
 	onLog = make(chan string, 10)
 
-	// onShareFileHelper receives ShareFileHelper references when the app is initialized so that files can be received via Storage Access Framework
-	onShareFileHelper = make(chan ShareFileHelper, 1)
+	// Kotlin may publish the helper before or after Taildrop starts. The
+	// androidFileOps shared with Taildrop already stores it atomically.
+	sharedFileOps = newAndroidFileOps(nil)
 )
 
 // OnAndroidNetworkChanged receives the latest Android network configuration.

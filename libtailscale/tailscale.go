@@ -4,16 +4,15 @@
 package libtailscale
 
 import (
+	"context"
 	"log"
 	"net/http"
-	"path/filepath"
 	"runtime/debug"
 	"time"
 
 	"tailscale.com/health"
 	"tailscale.com/logpolicy"
 	"tailscale.com/logtail"
-	"tailscale.com/logtail/filch"
 	"tailscale.com/net/netmon"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
@@ -33,9 +32,8 @@ func newApp(dataDir string, hardwareAttestationPref bool, appCtx AppContext) App
 	a := &App{
 		dataDir: dataDir,
 		appCtx:  appCtx,
-		fileOps: newAndroidFileOps(nil),
+		ready:   make(chan struct{}),
 	}
-	a.ready.Add(2)
 
 	a.store = newStateStore(a.appCtx)
 	a.policyStore = &syspolicyStore{a: a}
@@ -51,8 +49,6 @@ func newApp(dataDir string, hardwareAttestationPref bool, appCtx AppContext) App
 	} else {
 		log.Printf("HardwareAttestationKey is not supported on this device")
 	}
-	go a.watchFileOpsChanges()
-
 	go func() {
 		defer func() {
 			if p := recover(); p != nil {
@@ -63,6 +59,11 @@ func newApp(dataDir string, hardwareAttestationPref bool, appCtx AppContext) App
 
 		if err := a.runBackend(hwAttestEnabled); err != nil {
 			fatalErr(err)
+			if a.logger != nil {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel() // Don't wait for uploads after the network monitor has stopped.
+				a.logger.Shutdown(ctx)
+			}
 		}
 	}()
 
@@ -111,7 +112,7 @@ func (a *App) isClientLoggingEnabled() bool {
 }
 
 // SetupLogs sets up remote logging.
-func (b *backend) setupLogs(logDir string, logID logid.PrivateID, logf logger.Logf, health *health.Tracker, enableUpload bool) {
+func (b *backend) setupLogs(app *App, logDir string, logID logid.PrivateID, logf logger.Logf, health *health.Tracker, enableUpload bool) {
 	if b.netMon == nil {
 		panic("netMon must be created prior to SetupLogs")
 	}
@@ -133,18 +134,13 @@ func (b *backend) setupLogs(logDir string, logID logid.PrivateID, logf logger.Lo
 	}
 	logcfg.FlushDelayFn = func() time.Duration { return 2 * time.Minute }
 
-	filchOpts := filch.Options{
-		ReplaceStderr: true,
-	}
-
 	var filchErr error
 	if logDir != "" {
-		logPath := filepath.Join(logDir, "ipn.log.")
-		logcfg.Buffer, filchErr = filch.New(logPath, filchOpts)
+		logcfg.Buffer, filchErr = openLogBuffer(logDir)
 	}
 
-	b.logger = logtail.NewLogger(logcfg, logf)
-	if !enableUpload {
+	b.logger = app.newLogger(&logcfg, logf)
+	if logcfg.Disabled {
 		log.Printf("remote log upload disabled by user preference")
 	}
 
@@ -165,6 +161,8 @@ func (b *backend) setupLogs(logDir string, logID logid.PrivateID, logf logger.Lo
 			select {
 			case logstr := <-onLog:
 				b.logger.Logf("%s", logstr)
+			case <-backendFailed:
+				return
 			}
 		}
 	}()

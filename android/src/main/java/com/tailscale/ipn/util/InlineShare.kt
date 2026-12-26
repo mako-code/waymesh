@@ -3,6 +3,7 @@
 
 package com.tailscale.ipn.util
 
+import java.nio.charset.CharacterCodingException
 import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.serialization.Serializable
@@ -36,23 +37,32 @@ data class InlineShare(
     fun matches(filename: String): Boolean = finalNameRegex.matches(filename)
 
     fun decode(filename: String, data: ByteArray): InlineShare? {
-      val ext = filename.substringAfterLast('.', "").lowercase()
-      return when (ext) {
-        "txt" -> {
-          val text = runCatching { data.toString(Charsets.UTF_8) }.getOrNull().orEmpty()
-          if (text.isEmpty()) null else InlineShare(Kind.TEXT, text)
-        }
-        "url" -> parseInternetShortcut(data)?.let { InlineShare(Kind.URL, it) }
+      val text =
+          try {
+            data.decodeToString(throwOnInvalidSequence = true)
+          } catch (_: CharacterCodingException) {
+            return null
+          }
+      return when (filename.substringAfterLast('.', "").lowercase()) {
+        "txt" -> if (text.isEmpty()) null else InlineShare(Kind.TEXT, text)
+        "url" -> parseInternetShortcut(text)?.let { InlineShare(Kind.URL, it) }
         else -> null
       }
     }
 
-    private fun parseInternetShortcut(data: ByteArray): String? {
-      val text = runCatching { data.toString(Charsets.UTF_8) }.getOrNull() ?: return null
-      val start = text.indexOf("URL=", ignoreCase = true).takeIf { it >= 0 } ?: return null
-      val after = text.substring(start + 4)
-      val end = after.indexOfAny(charArrayOf('\r', '\n')).takeIf { it >= 0 } ?: after.length
-      return after.substring(0, end).trim().takeIf { it.isNotEmpty() }
+    private fun parseInternetShortcut(text: String): String? {
+      var inShortcut = false
+      for (line in text.removePrefix("\uFEFF").lineSequence()) {
+        val field = line.trim()
+        if (field.startsWith('[')) {
+          inShortcut = field.equals("[InternetShortcut]", ignoreCase = true)
+        } else if (
+            inShortcut && field.substringBefore('=', "").trimEnd().equals("URL", ignoreCase = true)
+        ) {
+          return field.substringAfter('=').trim().takeIf { it.isNotEmpty() }
+        }
+      }
+      return null
     }
 
     fun suggestedFilename(kind: Kind, content: String): String =
@@ -73,4 +83,6 @@ data class PendingInlineShare(
     val received: Long = System.currentTimeMillis(),
     // SAF URI of the saved file: backs the open-file fallback and delete-on-open for URLs.
     val uri: String? = null,
+    // Absent on inbox entries saved before notifications were keyed by their full ID.
+    val taggedNotification: Boolean = false,
 )

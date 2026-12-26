@@ -4,6 +4,8 @@
 package com.tailscale.ipn
 
 import android.app.AppOpsManager
+import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
@@ -11,16 +13,19 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.VpnService
+import com.tailscale.ipn.util.TSLog
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.mockito.Mockito.mockConstruction
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.doThrow
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 class VpnConsentTest {
   @Test
@@ -63,21 +68,91 @@ class VpnConsentTest {
   }
 
   @Test
-  fun connectPreparesTheVpnBeforeStartingIt() {
-    for ((ready, consent) in listOf(true to true, true to false, false to true)) {
+  fun connectPreparesTheVpnOnlyWhenReadyAndFallsBackOnDeliveryFailure() {
+    for ((ready, consent, accepted) in
+        listOf(
+            Triple(true, true, true),
+            Triple(true, false, false),
+            Triple(false, true, false),
+            Triple(true, true, false),
+        )) {
       val context = mock<Context>()
       val app = mock<UninitializedApp> { on { isAbleToStartVPN() } doReturn ready }
+      whenever(app.startVPN()).thenCallRealMethod()
+      val pending = mock<PendingIntent>()
+      if (!accepted) doThrow(PendingIntent.CanceledException()).whenever(pending).send()
       val prompt = mock<Intent>()
       mockStatic(VpnService::class.java).use { vpn ->
-        vpn.`when`<Intent?> { VpnService.prepare(context) }
-            .thenReturn(if (consent) null else prompt)
-        mockConstruction(Intent::class.java).use { context.connectOrOpenApp(app) }
-        // prepare() disconnects another VPN, so call it only when about to connect.
-        vpn.verify({ VpnService.prepare(context) }, times(if (ready) 1 else 0))
+        vpn.`when`<Intent?> { VpnService.prepare(app) }.thenReturn(if (consent) null else prompt)
+        mockStatic(PendingIntent::class.java).use { intents ->
+          intents
+              .`when`<PendingIntent> {
+                PendingIntent.getForegroundService(eq(app), eq(0), any(), any())
+              }
+              .thenReturn(pending)
+          mockStatic(TSLog::class.java).use {
+            mockConstruction(Intent::class.java).use { context.connectOrOpenApp(app) }
+          }
+        }
+        // prepare() can disconnect another VPN.
+        vpn.verify({ VpnService.prepare(app) }, times(if (ready) 1 else 0))
       }
-      val connects = ready && consent
-      verify(app, times(if (connects) 1 else 0)).startVPN()
-      verify(context, times(if (connects) 0 else 1)).startActivity(any())
+      verify(pending, times(if (ready && consent) 1 else 0)).send()
+      verify(context, times(if (accepted) 0 else 1)).startActivity(any())
     }
+  }
+
+  @Test
+  fun rejectedStopPreservesTheRunningSession() {
+    val model =
+        UninitializedApp::class.java.getDeclaredField("appViewModel").apply { isAccessible = true }
+    val previous = model.get(null)
+    val app = mock<UninitializedApp>()
+    whenever(app.stopVPN()).thenCallRealMethod()
+    try {
+      UninitializedApp.appViewModel = mock()
+      mockConstruction(Intent::class.java) { intent, _ ->
+            whenever(intent.setAction(IPNService.ACTION_STOP_VPN)).thenReturn(intent)
+          }
+          .use {
+            assertEquals(false, app.stopVPN())
+          }
+      verify(app).notifyVpnFailure(R.string.vpn_stop_failed)
+      verify(app, times(0)).tunnelWasActive = false
+    } finally {
+      model.set(null, previous)
+    }
+  }
+
+  @Test
+  fun restartRequiresAnAcceptedServiceCommand() {
+    val app = mock<UninitializedApp>()
+    whenever(app.restartVPN()).thenCallRealMethod()
+    val component = mock<ComponentName>()
+    whenever(app.startService(any())).thenReturn(component, null).thenThrow(SecurityException())
+    mockStatic(TSLog::class.java).use {
+      mockConstruction(Intent::class.java) { intent, _ ->
+            whenever(intent.setAction(IPNService.ACTION_RESTART_VPN)).thenReturn(intent)
+          }
+          .use {
+            assertEquals(true, app.restartVPN())
+            assertEquals(false, app.restartVPN())
+            assertEquals(false, app.restartVPN())
+          }
+    }
+  }
+
+  @Test
+  fun updateReconnectReportsRejectedStarts() {
+    val connectivity = mock<ConnectivityManager>()
+    val app =
+        mock<UninitializedApp> {
+          on { isAbleToStartVPN() } doReturn true
+          on { getSystemService(Context.CONNECTIVITY_SERVICE) } doReturn connectivity
+        }
+    whenever(app.startAutomaticVPN()).thenReturn(false, true)
+    val tools = EverydayTools { MemoryPreferences() }
+    assertEquals(false, tools.reconnectAfterUpdate(app, wasActive = true))
+    assertEquals(true, tools.reconnectAfterUpdate(app, wasActive = true))
   }
 }

@@ -99,4 +99,6 @@
 <string name="tools_pick_again">If file access expired, choose the original file again.</string>
 <string name="tools_reselect">Choose original file and retry</string>
 <string name="tools_denied">Pause unavailable. Check always-on VPN and device policy.</string>
+<string name="tools_read_error">Unable to read saved data. Your data has been preserved.</string>
+<string name="vpn_stop_failed">Couldn’t disconnect the VPN. Check your connection.</string>
 </resources>

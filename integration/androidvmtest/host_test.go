@@ -1,0 +1,184 @@
+// Copyright (c) Waymesh contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
+package androidvmtest
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestVPNConnected(t *testing.T) {
+	for _, tc := range []struct {
+		dump string
+		want bool
+	}{
+		{"NetworkAgentInfo{network{104} ni{VPN CONNECTED extra: }}", true},
+		{"NetworkAgentInfo{ ni{[type: VPN[], state: CONNECTED/CONNECTED, reason: agentConnect", true},
+		{"NetworkAgentInfo{ ni{[type: WIFI[], state: CONNECTED/CONNECTED, reason: (unspecified)", false},
+		{"NetworkAgentInfo{ ni{[type: VPN[], state: DISCONNECTED/DISCONNECTED, reason: null", false},
+		{"NetworkAgentInfo{network{104} ni{VPN CONNECTING extra: }}", false},
+	} {
+		if got := vpnConnected(tc.dump); got != tc.want {
+			t.Errorf("vpnConnected(%q) = %t, want %t", tc.dump, got, tc.want)
+		}
+	}
+}
+
+func TestEmulatorTarget(t *testing.T) {
+	const serial = "emulator-5554"
+	for _, tt := range []struct {
+		name                string
+		suite               androidSuite
+		serial, apk, target string
+		ok                  bool
+	}{
+		{"debug smoke", smokeSuite, serial, debugPackage, debugPackage, true},
+		{"release smoke", smokeSuite, serial, releasePackage, releasePackage, true},
+		{"auth key", authKeySuite, serial, debugPackage, debugPackage, true},
+		{"no serial", smokeSuite, "", debugPackage, debugPackage, false},
+		{"blank serial", authKeySuite, " ", debugPackage, debugPackage, false},
+		{"wrong release opt-in", smokeSuite, serial, debugPackage, releasePackage, false},
+		{"missing release opt-in", smokeSuite, serial, releasePackage, debugPackage, false},
+		{"unrelated APK", smokeSuite, serial, "example.app", debugPackage, false},
+		{"release auth key", authKeySuite, serial, releasePackage, releasePackage, false},
+	} {
+		if err := tt.suite.checkTarget(tt.serial, tt.apk, tt.target); (err == nil) != tt.ok {
+			t.Errorf("%s: checkTarget returned %v, want success=%v", tt.name, err, tt.ok)
+		}
+	}
+}
+
+// Run the real suite's setup in a subprocess so both Fatal and an accidental
+// Skip are observable. Neither a mismatched package nor a missing tool should
+// reach any device command.
+func TestExplicitAndroidRunRejectsInvalidSetup(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("requires a POSIX shell")
+	}
+	root := t.TempDir()
+	t.Setenv("ANDROID_HOME", root)
+	t.Setenv("WAYMESH_SMOKE_RELEASE", "0")
+	tools := filepath.Join(root, "build-tools", "34.0.0")
+	if err := os.MkdirAll(tools, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for path, script := range map[string]string{
+		filepath.Join(tools, "aapt2"): "echo " + releasePackage,
+		filepath.Join(root, "adb"):    `echo called > "$ANDROID_HOME/adb.log"; exit 1`,
+	} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apk := filepath.Join(root, "app.apk")
+	if err := os.WriteFile(apk, []byte("test APK"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ adb, want string }{
+		{"missing-adb", "adb not found"},
+		{"adb", "does not match"},
+	} {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAndroidAuthKeyLogin$",
+			"-android.apk="+apk, "-android.serial=emulator-5554", "-android.adb="+filepath.Join(root, tc.adb))
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), tc.want) {
+			t.Fatalf("%s: expected failure containing %q, got %v\n%s", tc.adb, tc.want, err, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "adb.log")); !os.IsNotExist(err) {
+		t.Fatalf("adb ran before setup was validated or log check failed: %v", err)
+	}
+}
+
+func TestEmulatorProperties(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("requires a POSIX shell")
+	}
+	// Accept only property reads pinned to the named target. No device is involved.
+	path := filepath.Join(t.TempDir(), "properties")
+	const stub = `#!/bin/sh
+case "$*" in
+    "-s emulator-5554 shell getprop ro.boot.qemu") echo "$BOOT_QEMU" ;;
+    "-s emulator-5554 shell getprop ro.kernel.qemu") echo "$KERNEL_QEMU" ;;
+    *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(path, []byte(stub), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		boot, kernel string
+		emulator     bool
+	}{
+		{"1", "", true},
+		{"", "1", true},
+		{"", "", false},
+		{"0", "0", false},
+	} {
+		t.Setenv("BOOT_QEMU", tt.boot)
+		t.Setenv("KERNEL_QEMU", tt.kernel)
+		if got := isTestEmulator(t, adbRunner{path: path, serial: "emulator-5554"}); got != tt.emulator {
+			t.Errorf("boot=%q kernel=%q: emulator=%v, want %v", tt.boot, tt.kernel, got, tt.emulator)
+		}
+	}
+}
+
+func TestTaildropActivities(t *testing.T) {
+	record := func(component, state string) string {
+		return fmt.Sprintf(`  * Hist  #0: ActivityRecord{abcd u0 %s t123}
+      Intent { cmp=%s }
+      state=%s stopped=false finishing=false
+`, component, component, state)
+	}
+	home := record("example/.Home", "RESUMED")
+	share := record(shareActivity, "RESUMED")
+	for _, tt := range []struct {
+		name, dump, front string
+		shareOpen         bool
+	}{
+		{"API 33 share", strings.Replace(share, shareActivity+" t123", shareActivity+"} t123", 1), "Intent { cmp=" + shareActivity + " }", true},
+		{"different component", record(shareActivity+"Other", "STOPPED"), "", false},
+		{"still sharing", share, "Intent { cmp=" + shareActivity + " }", true},
+		{"only stopped", home + record(shareActivity, "STOPPED"), "Intent { cmp=example/.Home }", true},
+		{"exited", home, "Intent { cmp=example/.Home }", false},
+		{"transition", record(shareActivity, "PAUSING"), "", true},
+		{"no history", "Intent { cmp=example/.Home }\nstate=RESUMED stopped=false", "", false},
+	} {
+		front, open := taildropActivities(tt.dump)
+		if front != tt.front || open != tt.shareOpen {
+			t.Errorf("%s: got (%q, %v), want (%q, %v)", tt.name, front, open, tt.front, tt.shareOpen)
+		}
+	}
+}
+
+func TestOpenedTaildropTarget(t *testing.T) {
+	const name = "taildrop-receive-123.bin"
+	const dir = "content://com.android.externalstorage.documents/tree/primary%3ADocuments/document/primary%3ADocuments"
+	const file = "Intent { act=android.intent.action.VIEW dat=" + dir + "%2F" + name + " typ=application/octet-stream cmp=viewer/.Open }"
+	const folder = "Intent { act=android.intent.action.VIEW dat=" + dir + " typ=vnd.android.document/directory cmp=com.android.documentsui/.files.FilesActivity }"
+	for _, tt := range []struct {
+		intent string
+		want   bool
+	}{
+		{file, true},
+		{folder, true},
+		{strings.Replace(folder, "/document/primary%3ADocuments", "", 1), true},
+		{strings.Replace(file, name, name+".other", 1), false},
+		{strings.ReplaceAll(file, "Documents", "Download"), false},
+		{strings.ReplaceAll(folder, "Documents", "Download"), false},
+		{strings.Replace(folder, "vnd.android.document/directory", "application/octet-stream", 1), false},
+		{strings.Replace(file, "VIEW", "SEND", 1), false},
+		{strings.Replace(file, "viewer/.Open", "android/.ResolverActivity", 1), false},
+		{strings.Replace(file, "viewer/.Open", mainActivity, 1), false},
+		{"", false},
+	} {
+		if got := openedTaildropTarget(tt.intent, name); got != tt.want {
+			t.Errorf("openedTaildropTarget(%q) = %v, want %v", tt.intent, got, tt.want)
+		}
+	}
+}

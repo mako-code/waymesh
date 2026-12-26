@@ -13,7 +13,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -65,6 +68,7 @@ fun DNSSettingsView(
               domains = domains,
               routes = routes,
               mdmHiddenFromUser = screenState.mdmHiddenFromUser,
+              showNextDns = screenState.showNextDns,
               useCorpDNS = screenState.useCorpDNS,
           ),
       searchDevices = searchDevices,
@@ -89,6 +93,7 @@ private data class DNSSettingsUIState(
     val domains: List<String>,
     val routes: List<ViewableRoute>,
     val mdmHiddenFromUser: Boolean,
+    val showNextDns: Boolean,
     val useCorpDNS: Boolean,
 )
 
@@ -100,6 +105,8 @@ private fun DNSSettingsScreen(
     isTv: Boolean,
     searchDevices: () -> Unit = {},
 ) {
+  // Keep the dialog outside the lazy item's saved state so that enrollment also closes it.
+  var editingNextDns by rememberSaveable(state.showNextDns) { mutableStateOf(false) }
   SettingsPage(R.string.dns_settings, backToSettings, isTv = isTv) {
     LoadingIndicator.Wrap {
       LazyColumn {
@@ -162,13 +169,15 @@ private fun DNSSettingsScreen(
                 }
               }
             }
-        if (!isTv && !state.mdmHiddenFromUser && !com.tailscale.ipn.mdm.MDMSettings.isMDMConfigured)
+        if (!isTv && state.showNextDns)
             item("nextdns") {
               Lists.SectionDivider()
               NextDnsPanel(
                   running = state.enablement != DNSEnablementState.NOT_RUNNING,
                   tailscaleDns = state.useCorpDNS,
                   tailnetServers = state.resolvers.isNotEmpty(),
+                  editing = editingNextDns,
+                  onEditingChange = { editingNextDns = it },
               )
             }
         dnsGroup(R.string.resolvers, state.resolvers)
@@ -210,6 +219,7 @@ fun DNSSettingsPreview() {
                 domains = listOf("tailscale.com"),
                 routes = listOf(ViewableRoute(name = "Route", resolvers = emptyList())),
                 mdmHiddenFromUser = false,
+                showNextDns = true,
                 useCorpDNS = true,
             ),
         onToggle = {},

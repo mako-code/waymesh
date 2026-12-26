@@ -3,13 +3,51 @@
 
 package com.tailscale.ipn
 
+import android.app.Notification
+import android.app.Service
+import android.content.Intent
+import com.tailscale.ipn.ui.viewModel.AppRules
+import com.tailscale.ipn.util.TSLog
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.test.*
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.mockito.Mockito.mockStatic
+import org.mockito.kotlin.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class IPNServiceTest {
+  @Test
+  fun deniedForegroundStartRetiresOnlyTheFailedRequest() {
+    val global =
+        UninitializedApp::class.java.getDeclaredField("appInstance").apply { isAccessible = true }
+    val previous = global.get(null)
+    val app = mock<App>()
+    val prefs = MemoryPreferences()
+    val notification = mock<Notification>()
+    val service = mock<IPNService>()
+    val intent = mock<Intent> { on { action } doReturn IPNService.ACTION_START_VPN }
+    whenever(app.getEncryptedPrefs()).thenReturn(prefs)
+    whenever(app.buildStatusNotification(eq(true), any(), anyOrNull(), anyOrNull()))
+        .thenReturn(notification)
+    doThrow(SecurityException()).whenever(service).startForeground(any(), same(notification))
+    doCallRealMethod().whenever(service).onStartCommand(intent, 0, 9)
+    try {
+      global.set(null, app)
+      mockStatic(TSLog::class.java).use {
+        assertEquals(Service.START_NOT_STICKY, service.onStartCommand(intent, 0, 9))
+      }
+      verify(service).startForeground(UninitializedApp.STATUS_NOTIFICATION_ID, notification)
+      verify(service).stopSelfResult(9)
+      verify(app, never()).setWantRunning(any())
+    } finally {
+      global.set(null, previous)
+    }
+  }
+
   @Test
   fun delayedStartDoesNotOvertakeStopAndDuplicateRequestsCollapse() = runTest {
     val requested = mutableListOf<Boolean>()
@@ -31,6 +69,7 @@ class IPNServiceTest {
     assertEquals(listOf(true, false), requested)
     callbacks.last()(Result.success(Unit))
     runCurrent()
+    assertEquals(listOf(true, false), requested)
   }
 
   @Test
@@ -84,6 +123,65 @@ class IPNServiceTest {
           shouldRestartForAppRules(state, true),
       )
     }
+  }
+
+  @Test
+  fun builderTracksEffectivePackageRulesAndManagedDns() {
+    val split = builderPolicy(null, " app.a, ,app.b ", named = true, managed = false)
+    assertEquals(BuilderPolicy(listOf("app.a", "app.b"), false, true), split)
+    assertEquals(split.copy(inheritNamedDns = false), builderPolicy("", "app.a,app.b", true, true))
+    val included = builderPolicy("app.c", "app.a", true, true)
+    assertEquals(BuilderPolicy(listOf("app.c"), true, false), included)
+    assertEquals(included, builderPolicy("app.c", "app.b", false, true))
+    assertEquals(BuilderPolicy(emptyList(), false, true), builderPolicy(null, null, true, false))
+  }
+
+  @Test
+  fun appSelectionIsAppliedAsAPairUnlessOverriddenByPolicy() {
+    val user = AppRules(true, setOf("app.b", "app.a"))
+    assertEquals(
+        BuilderPolicy(listOf("app.a", "app.b"), true, true),
+        builderPolicy(null, null, true, false, user),
+    )
+    assertEquals(
+        BuilderPolicy(listOf("excluded"), false, false),
+        builderPolicy(null, "excluded", true, true, user),
+    )
+  }
+
+  @Test
+  fun installedSnapshotIsCheckedEvenWhenTheDesiredRulesReturnToTheirInitialValue() = runTest {
+    val a = BuilderPolicy(listOf("a"), false, true)
+    val b = a.copy(packages = listOf("b"))
+    val desired = MutableStateFlow(a)
+    val installed = MutableStateFlow<InstalledPolicy?>(null)
+    val requested = mutableListOf<BuilderPolicy>()
+    staleBuilderPolicies(installed, desired) { desired.value }
+        .onEach { requested.add(it) }
+        .launchIn(backgroundScope)
+    runCurrent()
+    desired.value = b
+    runCurrent()
+    assertEquals(emptyList<BuilderPolicy>(), requested)
+    // Go built B, but the settings reverted to A before establishment finished.
+    desired.value = a
+    installed.value = InstalledPolicy(b)
+    runCurrent()
+    assertEquals(listOf(a), requested)
+    installed.value = InstalledPolicy(a)
+    runCurrent()
+    desired.value = b
+    runCurrent()
+    // Rebuilding with the old rules must trigger another correction even
+    // when the collector never observed the brief return to A.
+    desired.value = a
+    installed.value = InstalledPolicy(a)
+    desired.value = b
+    runCurrent()
+    installed.value = null
+    desired.value = a
+    runCurrent()
+    assertEquals(listOf(a, b, b), requested)
   }
 
   @Test

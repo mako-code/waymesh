@@ -52,21 +52,25 @@ var loginPageActivityKotlin []byte
 var (
 	adbPath       = flag.String("android.adb", "adb", "path to adb")
 	apkPath       = flag.String("android.apk", os.Getenv("TAILSCALE_ANDROID_APK"), "path to Tailscale Android APK")
-	adbSerial     = flag.String("android.serial", os.Getenv("ANDROID_SERIAL"), "adb device serial")
+	adbSerial     = flag.String("android.serial", os.Getenv("ANDROID_SERIAL"), "required adb serial of a disposable emulator")
 	androidGOARCH = flag.String("android.goarch", envDefault("TAILSCALE_ANDROID_GOARCH", runtime.GOARCH), "GOARCH for adb-pushed Android test binaries")
 	emulatorHost  = flag.String("android.emulator-host", "10.0.2.2", "host address reachable from the Android emulator")
 	derpHost      = flag.String("android.derp-host", os.Getenv("TAILSCALE_ANDROID_DERP_HOST"), "DERP/STUN host reachable from both Android and the in-test tsnet peer")
 	waitTimeout   = flag.Duration("android.wait", 2*time.Minute, "time to wait for Android to register with testcontrol")
 )
 
-// Only the isolated, minified smoke job runs with the production ID.
-// Default to the development app because these tests clear application data.
+const (
+	releasePackage = "app.waymesh.android"
+	debugPackage   = releasePackage + ".debug"
+)
+
+// Clearing the production package requires both an explicit opt-in and a matching APK.
 var (
 	androidPackage = func() string {
 		if os.Getenv("WAYMESH_SMOKE_RELEASE") == "1" {
-			return "app.waymesh.android"
+			return releasePackage
 		}
-		return "app.waymesh.android.debug"
+		return debugPackage
 	}()
 	mainActivity = androidPackage + "/com.tailscale.ipn.MainActivity"
 )
@@ -82,7 +86,7 @@ const (
 )
 
 func TestAndroidAuthKeyLogin(t *testing.T) {
-	e := newAndroidEnv(t, directControl)
+	e := newAndroidEnv(t, authKeySuite)
 	e.loginWithDebugBroadcast(t)
 	e.checkPeerTraffic(t)
 }
@@ -98,14 +102,27 @@ type androidEnv struct {
 	derpMap       *tailcfg.DERPMap
 }
 
-type controlRoute int
+type androidSuite int
 
 const (
-	directControl controlRoute = iota
-	loopbackControl
+	authKeySuite androidSuite = iota
+	smokeSuite
 )
 
-func newAndroidEnv(t *testing.T, route controlRoute) *androidEnv {
+func (suite androidSuite) checkTarget(serial, apkPackage, expectedPackage string) error {
+	if strings.TrimSpace(serial) == "" {
+		return fmt.Errorf("set -android.serial or ANDROID_SERIAL to a disposable emulator; the tests clear app data")
+	}
+	if apkPackage != expectedPackage {
+		return fmt.Errorf("APK package %q does not match %q selected by WAYMESH_SMOKE_RELEASE", apkPackage, expectedPackage)
+	}
+	if suite == authKeySuite && apkPackage != debugPackage {
+		return fmt.Errorf("TestAndroidAuthKeyLogin requires a debug APK (%s)", debugPackage)
+	}
+	return nil
+}
+
+func newAndroidEnv(t *testing.T, suite androidSuite) *androidEnv {
 	t.Helper()
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("Android integration tests run on Linux and macOS")
@@ -114,7 +131,28 @@ func newAndroidEnv(t *testing.T, route controlRoute) *androidEnv {
 		t.Skip("set --android.apk or TAILSCALE_ANDROID_APK to run")
 	}
 	if _, err := exec.LookPath(*adbPath); err != nil {
-		t.Skipf("adb not found: %v", err)
+		t.Fatalf("adb not found for requested Android test: %v", err)
+	}
+
+	// Verify the exact file we install, even if a concurrent build replaces the original.
+	apk := filepath.Join(t.TempDir(), "app.apk")
+	if err := copyFile(apk, *apkPath, 0600); err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := exec.CommandContext(t.Context(), androidBuildTool(t, "aapt2"), "dump", "packagename", apk).Output()
+	if err != nil {
+		t.Fatalf("reading package from %s: %v", *apkPath, err)
+	}
+	adb := adbRunner{path: *adbPath, serial: *adbSerial}
+	if err := suite.checkTarget(adb.serial, strings.TrimSpace(string(pkg)), androidPackage); err != nil {
+		t.Fatal(err)
+	}
+	if suite == smokeSuite {
+		requireNoDebugPolicies(t, apk)
+	}
+	adb.run(t, "wait-for-device")
+	if !isTestEmulator(t, adb) {
+		t.Fatalf("refusing to install or clear apps on %q: not an emulator", adb.serial)
 	}
 
 	advertisedDERPHost := *derpHost
@@ -141,10 +179,8 @@ func newAndroidEnv(t *testing.T, route controlRoute) *androidEnv {
 	controlServer := httptest.NewServer(mux)
 	t.Cleanup(controlServer.Close)
 
-	adb := adbRunner{path: *adbPath, serial: *adbSerial}
-	adb.run(t, "wait-for-device")
 	controlURL := rewriteHost(t, controlServer.URL, *emulatorHost)
-	if route == loopbackControl {
+	if suite == smokeSuite {
 		// The smoke test deliberately cuts off the emulator's LAN (10.0.2.2).
 		// Keep the long-lived control connection outside that fault domain.
 		// Only forward this server. LAN probes and peer traffic stay on Android.
@@ -188,7 +224,7 @@ func newAndroidEnv(t *testing.T, route controlRoute) *androidEnv {
 		fmt.Fprint(w, wantBody)
 	}))
 
-	adb.run(t, "install", "-r", "-t", *apkPath)
+	adb.run(t, "install", "-r", "-t", apk)
 	probePath := buildAndroidProbe(t)
 	probeAPKPath := buildProbeAPK(t, probePath)
 	adb.run(t, "install", "-r", "-t", probeAPKPath)
@@ -249,12 +285,18 @@ func (e *androidEnv) checkPeerTraffic(t *testing.T) {
 	}
 }
 
+func vpnConnected(dump string) bool {
+	// Android 8 prints the detailed NetworkInfo state instead of the short form.
+	return strings.Contains(dump, "{VPN CONNECTED ") ||
+		strings.Contains(dump, "ni{[type: VPN[], state: CONNECTED/CONNECTED,")
+}
+
 // waitForVPN waits until Android has connected the app's tunnel. The app registers with the
 // control server first, and connecting the tunnel closes the sockets that other apps have open.
 func (e *androidEnv) waitForVPN(t *testing.T) {
 	t.Helper()
 	for deadline := time.Now().Add(*waitTimeout); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
-		if out, err := e.adb.runOutputAllowError("shell", "dumpsys", "connectivity"); err == nil && strings.Contains(out, "{VPN CONNECTED ") {
+		if out, err := e.adb.runOutputAllowError("shell", "dumpsys", "connectivity"); err == nil && vpnConnected(out) {
 			return
 		}
 	}
@@ -267,7 +309,7 @@ func (e *androidEnv) probe(t *testing.T, rawURL string) string {
 	e.adb.shell(t, "run-as", probePackage, "mkdir", "-p", "files")
 
 	t.Logf("running Android netprobe against %s", rawURL)
-	e.adb.runAllowError(t, "shell", "run-as", probePackage, "rm", "-f", probeResultPath)
+	e.adb.shell(t, "run-as", probePackage, "rm", "-f", probeResultPath)
 	// The device shell would treat an IPv6 URL's brackets as a glob.
 	e.adb.shell(t,
 		"am", "broadcast",
@@ -464,7 +506,8 @@ func waitForProbeResult(t *testing.T, adb adbRunner, resultPath string) string {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	t.Fatalf("timed out after %v waiting for Android probe result", *waitTimeout)
+	log, _ := adb.runOutputAllowError("logcat", "-d", "-s", "NetprobeReceiver:E")
+	t.Fatalf("timed out after %v waiting for Android probe result\n%s", *waitTimeout, log)
 	return ""
 }
 
@@ -675,9 +718,6 @@ type adbRunner struct {
 }
 
 func (a adbRunner) args(args ...string) []string {
-	if a.serial == "" {
-		return args
-	}
 	return append([]string{"-s", a.serial}, args...)
 }
 

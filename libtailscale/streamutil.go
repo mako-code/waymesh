@@ -6,7 +6,20 @@ package libtailscale
 import (
 	"fmt"
 	"io"
+	"sync"
 )
+
+type inputStreamReader struct {
+	*io.PipeReader
+	closeInput func()
+}
+
+func (r *inputStreamReader) Close() error {
+	err := r.PipeReader.Close()
+	// The pump may be blocked in the provider's Read, not in a pipe write.
+	r.closeInput()
+	return err
+}
 
 // adaptInputStream wraps an [InputStream] into an [io.ReadCloser] and takes
 // ownership of in. A goroutine streams reads into a pipe and closes in once
@@ -16,8 +29,9 @@ func adaptInputStream(in InputStream) io.ReadCloser {
 		return nil
 	}
 	r, w := io.Pipe()
+	closeInput := sync.OnceFunc(func() { in.Close() })
 	go func() {
-		defer in.Close()
+		defer closeInput()
 		for {
 			b, err := in.Read()
 			if err != nil {
@@ -33,5 +47,5 @@ func adaptInputStream(in InputStream) io.ReadCloser {
 			}
 		}
 	}()
-	return r
+	return &inputStreamReader{r, closeInput}
 }

@@ -7,6 +7,8 @@ import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,8 +25,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -75,10 +80,25 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
       taildropViewModel.discover()
     }
   }
-  val recent by taildropViewModel.recentPeers.collectAsStateWithLifecycle()
-  val other by taildropViewModel.otherPeers.collectAsStateWithLifecycle()
+  val peers by taildropViewModel.peers.collectAsStateWithLifecycle()
+  val sender = peers?.sender
+  val recent = peers?.recent.orEmpty()
+  val other = peers?.other.orEmpty()
   val failed by taildropViewModel.loadFailed.collectAsStateWithLifecycle()
   val loading by taildropViewModel.loading.collectAsStateWithLifecycle()
+
+  // Keep the result registered even while discovery is loading or being retried.
+  var replacement by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
+  val launchFailed = rememberLaunchFailure()
+  val chooseAgain =
+      rememberLauncherForActivityResult(remember { ActivityResultContracts.OpenDocument() }) { uri
+        ->
+        val choice = replacement
+        replacement = null
+        if (uri != null)
+            taildropViewModel.reselect(choice?.first, choice?.second, uri, context.contentResolver)
+      }
+  showDialog?.let { ErrorDialog(type = it, action = taildropViewModel::dismissDialog) }
   if (ready && (failed || loading)) {
     if (failed)
         androidx.compose.material3.TextButton(onClick = taildropViewModel::retryDiscovery) {
@@ -97,28 +117,11 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
     }
   }
 
-  val replacement = remember {
-    androidx.compose.runtime.mutableStateOf<Pair<String, String>?>(null)
-  }
-  val launchFailed = rememberLaunchFailure()
-  val chooseAgain =
-      androidx.activity.compose.rememberLauncherForActivityResult(
-          androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
-      ) { uri ->
-        val choice = replacement.value
-        replacement.value = null
-        if (uri != null && choice != null)
-            taildropViewModel.reselect(choice.first, choice.second, uri, context.contentResolver)
-      }
-  val chosen =
-      if (preferred == null) null else (recent + other).firstOrNull { it.StableID == preferred }
-  val retrying =
-      androidx.compose.runtime.remember {
-        androidx.compose.runtime.mutableStateOf<Tailcfg.Node?>(null)
-      }
+  val chosen = preferred?.let { peers?.find(it) }
+  val retrying = remember(sender) { mutableStateOf<Tailcfg.Node?>(null) }
   val target = retrying.value
   if (target != null) {
-    val current = (recent + other).firstOrNull { it.StableID == target.StableID }
+    val current = peers?.find(target.StableID)
     val failedFiles = transfers.filter {
       it.PeerID == target.StableID && it.Finished && !it.Succeeded
     }
@@ -142,11 +145,11 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
                     }
                     androidx.compose.material3.TextButton(
                         onClick = {
-                          replacement.value = current.StableID to file.ID
+                          replacement = current.StableID to file.ID
                           try {
                             chooseAgain.launch(arrayOf("*/*"))
                           } catch (_: ActivityNotFoundException) {
-                            replacement.value = null
+                            replacement = null
                             launchFailed()
                           }
                         },
@@ -170,24 +173,24 @@ fun TaildropView(dataSource: TaildropDataSource, preferred: String? = null) {
               running = ready,
               requestedTransfers = requestedTransfers,
               totalSize = taildropViewModel.totalSize,
-              recent = if (chosen == null) recent else listOf(chosen),
-              other =
-                  if (chosen == null) other
-                  else (recent + other).filterNot { it.StableID == preferred },
+              preferred = chosen,
+              preferredUnavailable = peers != null && preferred != null && chosen == null,
+              recent =
+                  if (chosen == null) recent else recent.filterNot { it.StableID == preferred },
+              other = if (chosen == null) other else other.filterNot { it.StableID == preferred },
               transfers = transfers,
           ),
       focusRequester = focusRequester,
       onShare = { peer ->
         if (transfers.any { it.PeerID == peer.StableID && it.Finished && !it.Succeeded })
             retrying.value = peer
-        else if (requestedTransfers.isNotEmpty()) taildropViewModel.share(peer)
+        else if (sender != null && requestedTransfers.isNotEmpty())
+            taildropViewModel.share(peer, sender)
       },
       onToggle = taildropViewModel::startVPN,
       transferStatusForPeer = taildropViewModel::transferStatusForPeer,
       getType = context.contentResolver::getType,
   )
-
-  showDialog?.let { ErrorDialog(type = it, action = { taildropViewModel.dismissDialog() }) }
 }
 
 // Creates the trailing status view for the peer list item depending on the state of
@@ -220,12 +223,13 @@ private fun TrailingContentForPeer(status: TaildropViewModel.PeerTransferStatus)
 
 @Composable
 private fun FileSharePeerList(
+    preferred: Tailcfg.Node?,
     recent: List<Tailcfg.Node>,
     other: List<Tailcfg.Node>,
     stateViewGenerator: @Composable (String) -> Unit,
     onShare: (Tailcfg.Node) -> Unit,
 ) {
-  if (recent.isEmpty() && other.isEmpty()) {
+  if (preferred == null && recent.isEmpty() && other.isEmpty()) {
     SectionDivider(stringResource(R.string.my_devices))
     Column(
         modifier = Modifier.padding(horizontal = 8.dp).fillMaxHeight(),
@@ -241,14 +245,21 @@ private fun FileSharePeerList(
   }
 
   LazyColumn {
+    if (preferred != null) {
+      item { SectionDivider(stringResource(R.string.taildrop_selected_device)) }
+      item { PeerRow(preferred, stateViewGenerator, onShare) }
+    }
     if (recent.isNotEmpty()) {
       item { SectionDivider(stringResource(R.string.taildrop_recently_used)) }
       items(recent) { PeerRow(it, stateViewGenerator, onShare) }
-      if (other.isNotEmpty()) item { SectionDivider(stringResource(R.string.taildrop_all_devices)) }
-    } else {
-      item { SectionDivider(stringResource(R.string.my_devices)) }
     }
-    items(other) { PeerRow(it, stateViewGenerator, onShare) }
+    if (other.isNotEmpty()) {
+      val title =
+          if (preferred == null && recent.isEmpty()) R.string.my_devices
+          else R.string.taildrop_all_devices
+      item { SectionDivider(stringResource(title)) }
+      items(other) { PeerRow(it, stateViewGenerator, onShare) }
+    }
   }
 }
 
@@ -348,7 +359,7 @@ private fun IconForTransfer(
     0 ->
         Icon(
             painter = painterResource(R.drawable.warning),
-            contentDescription = "no files",
+            contentDescription = null,
             modifier = Modifier.size(32.dp),
         )
     1 -> {
@@ -359,7 +370,7 @@ private fun IconForTransfer(
             if (share.kind == InlineShare.Kind.URL) R.drawable.link else R.drawable.single_file
         Icon(
             painter = painterResource(resource),
-            contentDescription = share.kind.name.lowercase(),
+            contentDescription = null,
             modifier = Modifier.size(40.dp),
         )
         return
@@ -374,20 +385,20 @@ private fun IconForTransfer(
       if (type?.startsWith("image/") == true)
           AsyncImage(
               model = only.uri,
-              contentDescription = "one file",
+              contentDescription = null,
               modifier = Modifier.size(40.dp),
           )
       else
           Icon(
               painter = painterResource(R.drawable.single_file),
-              contentDescription = "files",
+              contentDescription = null,
               modifier = Modifier.size(40.dp),
           )
     }
     else ->
         Icon(
             painter = painterResource(R.drawable.single_file),
-            contentDescription = "files",
+            contentDescription = null,
             modifier = Modifier.size(40.dp),
         )
   }
@@ -400,6 +411,8 @@ private data class TaildropUIState(
     val recent: List<Tailcfg.Node>,
     val other: List<Tailcfg.Node>,
     val transfers: List<Ipn.OutgoingFile>,
+    val preferred: Tailcfg.Node? = null,
+    val preferredUnavailable: Boolean = false,
 )
 
 @Composable
@@ -419,7 +432,9 @@ private fun TaildropScreen(
     )
 
     if (state.running) {
+      if (state.preferredUnavailable) Hint(stringResource(R.string.wm_unavailable))
       FileSharePeerList(
+          preferred = state.preferred,
           recent = state.recent,
           other = state.other,
           stateViewGenerator = { peerId ->

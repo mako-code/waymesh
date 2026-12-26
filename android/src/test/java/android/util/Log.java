@@ -27,4 +27,9 @@ public class Log {
         return 0;
     }
 
+    public static int e(String tag, String msg, Throwable tr) {
+        e(tag, msg);
+        if (tr != null) tr.printStackTrace(System.out);
+        return 0;
+    }
 }

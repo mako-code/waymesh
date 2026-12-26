@@ -11,6 +11,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.R
+import com.tailscale.ipn.awaitSingleCallback
+import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.dataSource.DNSSettingsDataSource
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.StableNodeID
@@ -46,6 +48,7 @@ data class DNSSettingsUiState(
     val dnsConfig: Tailcfg.DNSConfig? = null,
     val useCorpDNS: Boolean = false,
     val mdmHiddenFromUser: Boolean = false,
+    val showNextDns: Boolean = false,
 )
 
 class DNSSettingsViewModel(
@@ -102,20 +105,17 @@ class DNSSettingsViewModel(
       combine(
               combine(dataSource.prefs, privateDns) { prefs, named -> prefs to named },
               dnsConfig,
-              dataSource.dnsSettingsPolicy,
+              combine(dataSource.dnsSettingsPolicy, MDMSettings.isMDMConfiguredFlow) {
+                  policy,
+                  managed ->
+                policy.value.hiddenFromUser to managed
+              },
               combine(dataSource.state, dataSource.vpnActive) { state, active ->
                 state == Ipn.State.Running && active
               },
               dataSource.dnsWarning,
-          ) { source, config, policy, connected, warning ->
-            displayState(
-                source.first,
-                config,
-                policy.value.hiddenFromUser,
-                connected,
-                warning,
-                source.second,
-            )
+          ) { (prefs, named), config, (hidden, managed), connected, warning ->
+            displayState(prefs, config, hidden, connected, warning, named, managed)
           }
           .stateIn(
               viewModelScope,
@@ -137,15 +137,14 @@ class DNSSettingsViewModel(
       connected: Boolean,
       warning: Boolean,
       named: Boolean = privateDns.value,
+      managed: Boolean = MDMSettings.isMDMConfigured,
   ) =
       DNSSettingsUiState(
           enablementState =
               when {
                 !connected -> DNSEnablementState.NOT_RUNNING
-                named &&
-                    prefs != null &&
-                    prefs.activeExitNodeID == null &&
-                    !com.tailscale.ipn.mdm.MDMSettings.isMDMConfigured -> DNSEnablementState.PRIVATE
+                named && prefs != null && prefs.activeExitNodeID == null && !managed ->
+                    DNSEnablementState.PRIVATE
                 prefs?.CorpDNS == false -> DNSEnablementState.DISABLED
                 warning -> DNSEnablementState.DEGRADED
                 prefs == null || config == null -> DNSEnablementState.UNKNOWN
@@ -154,15 +153,18 @@ class DNSSettingsViewModel(
           dnsConfig = config.takeIf { connected },
           useCorpDNS = prefs?.CorpDNS == true,
           mdmHiddenFromUser = hidden,
+          showNextDns = !hidden && !managed,
       )
 
   suspend fun setCorpDNS(enabled: Boolean): Result<Ipn.Prefs> {
     if (dataSource.prefs.value == null || dataSource.dnsSettingsPolicy.value.value.hiddenFromUser)
         return Result.failure(IllegalStateException("DNS settings unavailable"))
     val prefsOut = Ipn.MaskedPrefs().apply { CorpDNS = enabled }
-    return com.tailscale.ipn.awaitSingleCallback {
-      dataSource.editPrefs(viewModelScope, prefsOut, it)
-    }
+    return awaitSingleCallback<Ipn.Prefs> { dataSource.editPrefs(viewModelScope, prefsOut, it) }
+        .mapCatching {
+          check(it.CorpDNS == enabled) { "DNS setting was not applied" }
+          it
+        }
   }
 }
 

@@ -8,6 +8,9 @@ import android.content.RestrictionsManager
 import android.content.SharedPreferences
 import android.os.Bundle
 import com.tailscale.ipn.App
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * The MDM policy settings the client understands, and the values currently in effect for each.
@@ -33,8 +36,8 @@ import com.tailscale.ipn.App
  *     - [ShowHideMDMSetting]: `"show"` or `"hide"`.
  *
  *   A `null` value, or omitting a key entirely, leaves that policy unset. Keys starting with an
- *   underscore are ignored, so they can be used as comments. Unknown keys and values of the wrong
- *   type are logged under the `syspolicy` tag and skipped.
+ *   underscore are ignored, so they can be used as comments. Invalid entries are skipped with a
+ *   diagnostic under the `syspolicy` tag. The loader never logs policy values.
  * 3. Rebuild and install. The policies are read at startup and again whenever restrictions are
  *    reloaded, so edits take effect on the next build, not the next launch.
  *
@@ -60,9 +63,10 @@ object MDMSettings {
 
   // We default this to true, so that stricter behavior is used during initialization,
   // prior to receiving MDM restrictions.
-  @Volatile
-  var isMDMConfigured = true
-    private set
+  private val _isMDMConfigured = MutableStateFlow(true)
+  val isMDMConfiguredFlow: StateFlow<Boolean> = _isMDMConfigured.asStateFlow()
+  val isMDMConfigured: Boolean
+    get() = _isMDMConfigured.value
 
   val forceEnabled = BooleanMDMSetting("ForceEnabled", "Force Enabled Connection Toggle")
 
@@ -156,7 +160,7 @@ object MDMSettings {
   val hostname = StringMDMSetting("Hostname", "Device Hostname")
 
   // Allows admins to skip the get started intro screen
-  val onboardingFlow = ShowHideMDMSetting("OnboardingFlow", "Suppress the intro screen")
+  val onboardingFlow = ShowHideMDMSetting("OnboardingFlow", "Onboarding visibility")
 
   // Listed by hand, since finding these through reflection slows every process start.
   val allSettings: List<MDMSetting<*>> by lazy {
@@ -215,7 +219,7 @@ object MDMSettings {
     for (setting in allSettings) {
       if (setting.setFrom(restrictions, preferences)) changed = true
     }
-    isMDMConfigured = configured
+    _isMDMConfigured.value = configured
     return changed
   }
 
@@ -223,7 +227,12 @@ object MDMSettings {
   fun update(app: App, restrictionsManager: RestrictionsManager?) {
     val changed =
         synchronized(this) {
-          loadFrom(lazy { app.getEncryptedPrefs() }, resolveRestrictions(app, restrictionsManager))
+          val restrictions = resolveRestrictions(app, restrictionsManager)
+          val policiesChanged = loadFrom(lazy { app.getEncryptedPrefs() }, restrictions)
+          // Policy reloads do not update the Go logger. Resync on both resume and broadcasts,
+          // even if the other path already applied these restrictions.
+          app.getLibtailscaleApp().setClientLoggingEnabled(app.getIsClientLoggingEnabled())
+          policiesChanged
         }
     if (changed) app.notifyPolicyChanged()
   }

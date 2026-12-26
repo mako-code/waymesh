@@ -25,11 +25,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.tailscale.ipn.App
 import com.tailscale.ipn.R
 import com.tailscale.ipn.VpnPermissionContract
-import com.tailscale.ipn.isAnotherVpnActive
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.Links
 import com.tailscale.ipn.ui.components.*
@@ -57,15 +56,16 @@ internal fun SetupView(
     store.edit { putBoolean("started", value) }
   }
   val state by viewModel.ipnState.collectAsStateWithLifecycle()
-  val user by viewModel.loggedInUser.collectAsStateWithLifecycle()
+  val current =
+      viewModel.currentProfile.collectAsStateWithLifecycle().value?.takeIf { it.state == state }
   val active by viewModel.isVpnActive.collectAsStateWithLifecycle()
   val prepared by viewModel.isVpnPrepared.collectAsStateWithLifecycle()
   val login by viewModel.browserLogin.state.collectAsStateWithLifecycle()
   val prefs by viewModel.prefs.collectAsStateWithLifecycle()
-  // Set when another VPN kept setup from connecting on its own.
-  var otherVpn by remember { mutableStateOf(false) }
-  val step = setupStep(started, prepared, state, active, user?.isEmpty() == false, otherVpn)
+  var autoBlocked by remember(state, prepared) { mutableStateOf(false) }
+  val step = setupStep(started, prepared, state, active, current?.needsLogin == true, autoBlocked)
   val publicServer = isTailscaleControl(prefs?.ControlURL)
+  val offerAdmin = canOpenAdminConsole(prefs)
   val managedServer by MDMSettings.loginURL.flow.collectAsStateWithLifecycle()
   val waiting = step == SetupStep.SignIn && login == LoginStatus.Waiting
   var more by rememberSaveable { mutableStateOf(false) }
@@ -76,15 +76,9 @@ internal fun SetupView(
         viewModel.refreshVpnConsent()
       }
 
-  // MainView normally starts the tunnel on entering Running. Do the same here,
-  // once per transition. Never route traffic during login or admin approval.
-  LaunchedEffect(state, prepared) {
-    if (state == Ipn.State.Running && prepared && !viewModel.isVpnActive.value) {
-      otherVpn = context.isAnotherVpnActive()
-      if (!otherVpn) viewModel.toggleVpn(true)
-      // Sign-in is done but no tunnel start will replace its foreground service.
-      else App.get().awaitingBrowser.value = false
-    }
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  LaunchedEffect(state, prepared, lifecycle) {
+    if (state == Ipn.State.Running && prepared) autoBlocked = !lifecycle.attachRunningVpn(viewModel)
   }
   var stalled by remember(step) { mutableStateOf(false) }
   LaunchedEffect(step) {
@@ -128,7 +122,9 @@ internal fun SetupView(
                     SetupStep.SignIn -> R.string.setup_auth
                     SetupStep.Approval -> R.string.wm_pending_approval
                     SetupStep.Connecting -> R.string.setup_connecting
-                    SetupStep.Paused -> R.string.setup_paused_detail
+                    SetupStep.Paused ->
+                        if (current?.user == null) R.string.wm_intro
+                        else R.string.setup_paused_detail
                     SetupStep.Ready -> R.string.setup_detail
                   },
               )
@@ -144,12 +140,17 @@ internal fun SetupView(
               else -> R.string.setup_signin
             }
         SetupStep.Approval ->
-            if (publicServer) R.string.open_admin_console else R.string.setup_view_status
+            if (offerAdmin) R.string.open_admin_console else R.string.setup_view_status
         SetupStep.Connecting -> if (stalled) R.string.try_again else R.string.starting
         SetupStep.Paused -> R.string.connect
         SetupStep.Ready -> R.string.setup_done
       }
-  val busy = waiting || step == SetupStep.Connecting && !stalled
+  val busy =
+      when (step) {
+        SetupStep.Connecting -> current == null || !stalled
+        SetupStep.Paused -> current == null
+        else -> waiting
+      }
   // The primary button stays at the same position. Let its new label settle
   // before accepting a second tap (especially before opening a system dialog).
   var accepting by remember(step) { mutableStateOf(false) }
@@ -167,7 +168,7 @@ internal fun SetupView(
         verticalAlignment = Alignment.CenterVertically,
     ) {
       WaymeshWordmark(Modifier.weight(1f))
-      if (step != SetupStep.Ready && (step != SetupStep.Approval || publicServer))
+      if (step != SetupStep.Ready && (step != SetupStep.Approval || offerAdmin))
           TextButton(onClick = finish) {
             Text(
                 stringResource(
@@ -268,16 +269,18 @@ internal fun SetupView(
                 val intent = VpnService.prepare(context)
                 if (intent == null) viewModel.refreshVpnConsent() else consent.launch(intent)
               }
-              SetupStep.SignIn -> viewModel.startBrowserLogin()
+              SetupStep.SignIn ->
+                  if (current != null && viewModel.isCurrent(current)) viewModel.startBrowserLogin()
               SetupStep.Approval ->
-                  if (publicServer)
+                  if (offerAdmin)
                       openAdmin(
                           viewModel.selfNode.value?.nodeAdminUrl ?: Links.ADMIN_URL + "/machines",
                       )
                   else finish()
               SetupStep.Connecting,
               SetupStep.Paused -> {
-                otherVpn = false
+                if (current == null || !viewModel.isCurrent(current)) return@Button
+                autoBlocked = false
                 viewModel.toggleVpn(true)
               }
               SetupStep.Ready -> finish()
@@ -303,9 +306,13 @@ internal fun SetupView(
       }
     }
   }
-  if (more && step == SetupStep.SignIn && managedServer.value.isNullOrBlank()) {
+  if (more && step == SetupStep.SignIn && current != null && managedServer.value.isNullOrBlank()) {
     ModalBottomSheet(onDismissRequest = { more = false }) {
-      Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 32.dp)) {
+      Column(
+          Modifier.fillMaxWidth()
+              .verticalScroll(rememberScrollState())
+              .padding(start = 18.dp, end = 18.dp, bottom = 32.dp),
+      ) {
         Text(stringResource(R.string.setup_other), style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(16.dp))
         Panel {
@@ -315,7 +322,7 @@ internal fun SetupView(
                   R.string.setup_signin,
                   {
                     more = false
-                    viewModel.signInWithTailscale()
+                    if (viewModel.isCurrent(current)) viewModel.signInWithTailscale()
                   },
               )
           WaymeshLink(
@@ -323,7 +330,7 @@ internal fun SetupView(
               R.string.custom_control_menu,
               {
                 more = false
-                useServer()
+                if (viewModel.isCurrent(current)) useServer()
               },
           )
           WaymeshLink(
@@ -331,7 +338,7 @@ internal fun SetupView(
               R.string.auth_key_menu,
               {
                 more = false
-                useKey()
+                if (viewModel.isCurrent(current)) useKey()
               },
           )
         }

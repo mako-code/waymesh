@@ -142,9 +142,19 @@ private fun placesSnapshot(
   }
 }
 
+internal fun Context.openAppSettings(onFailure: () -> Unit) {
+  runCatching {
+    startActivity(
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()),
+    )
+  }
+      .onFailure { onFailure() }
+}
+
 @Composable
 internal fun PlacesView(back: () -> Unit) {
   val context = LocalContext.current
+  val launchFailed = rememberLaunchFailure()
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val accessRevision = remember { MutableStateFlow(0) }
   val snapshot by placesSnapshot(lifecycle, accessRevision)
@@ -165,13 +175,10 @@ internal fun PlacesView(back: () -> Unit) {
         // the lifecycle observer performs the refresh as it resumes.
         if (lifecycle.currentState == Lifecycle.State.RESUMED) accessRevision.value++
       }
-  fun openAppSettings() {
-    context.startActivity(
-        Intent(
-            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            "package:${context.packageName}".toUri(),
-        ),
-    )
+  fun openAppSettings() = context.openAppSettings(launchFailed)
+  fun openLocationSettings() {
+    runCatching { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+        .onFailure { launchFailed() }
   }
   // Errors and new rules appear above the editor, often off-screen on compact phones.
   if (screen != null) {
@@ -241,9 +248,7 @@ internal fun PlacesView(back: () -> Unit) {
       val (available, precise, ready, locationOn) = screen.access
       if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
       if (error == R.string.places_accuracy)
-          TextButton(
-              onClick = { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) },
-          ) {
+          TextButton(onClick = ::openLocationSettings) {
             Text(stringResource(R.string.places_settings_location))
           }
       if (error != 0 || screen.failed)
@@ -365,13 +370,7 @@ internal fun PlacesView(back: () -> Unit) {
           Button(onClick = ::openAppSettings) { Text(stringResource(R.string.places_settings)) }
         }
         !locationOn ->
-            Button(
-                onClick = {
-                  context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                },
-            ) {
-              Text(stringResource(R.string.places_gps))
-            }
+            Button(onClick = ::openLocationSettings) { Text(stringResource(R.string.places_gps)) }
         else -> {
           if (screen.failed)
               TextButton(

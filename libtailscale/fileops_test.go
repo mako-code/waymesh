@@ -4,6 +4,7 @@
 package libtailscale
 
 import (
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -40,19 +41,23 @@ func TestAndroidFileOpsUsesHelperSetAfterCreation(t *testing.T) {
 	}
 }
 
-// testFolder fails the test if a missing file is looked up, since the lookup
-// can prompt for a folder and block.
+// testFolder fails the test if a missing file is looked up for deletion.
 type testFolder struct {
 	ShareFileHelper
-	t       *testing.T
-	names   string
-	deleted string
+	t          *testing.T
+	names      string
+	listErr    error
+	listSuffix string
+	deleted    string
 }
 
-func (f *testFolder) ListFilesJSON(string) (string, error) { return f.names, nil }
+func (f *testFolder) ListFilesJSON(suffix string) (string, error) {
+	f.listSuffix = suffix
+	return f.names, f.listErr
+}
 
 func (f *testFolder) GetFileURI(name string) (string, error) {
-	if f.names == "[]" {
+	if f.names == "[]" || f.listErr != nil {
 		f.t.Errorf("GetFileURI(%q) called for a missing file", name)
 	}
 	return "content://" + name, nil
@@ -74,5 +79,35 @@ func TestAndroidFileRemove(t *testing.T) {
 	}
 	if want := "content://a.partial"; present.deleted != want {
 		t.Errorf("deleted %q, want %q", present.deleted, want)
+	}
+	if present.listSuffix != "a.partial" {
+		t.Errorf("Remove re-registered the directory with suffix %q", present.listSuffix)
+	}
+	similar := &testFolder{t: t, names: `["other-a.partial"]`}
+	if err := newAndroidFileOps(similar).Remove("a.partial"); !os.IsNotExist(err) || similar.deleted != "" {
+		t.Errorf("Remove with a suffix match = %v, deleted %q", err, similar.deleted)
+	}
+	inaccessible := &testFolder{t: t, listErr: os.ErrPermission}
+	if err := newAndroidFileOps(inaccessible).Remove("a.partial"); !errors.Is(err, os.ErrPermission) {
+		t.Errorf("Remove of an inaccessible file = %v, want permission error", err)
+	}
+}
+
+func TestAndroidFileRemoveIgnoresWindowsDeletionMarkers(t *testing.T) {
+	// In direct mode Android never creates deletion markers. A stray one
+	// in a user-picked tree must not authorize deletion of its namesake.
+	folder := &testFolder{t: t, names: `["report.pdf","report.pdf.deleted","a.partial.deleted"]`}
+	ops := newAndroidFileOps(folder)
+	names, err := ops.ListFiles()
+	if err != nil || folder.listSuffix != "" || len(names) != 1 || names[0] != "report.pdf" {
+		t.Fatalf("ListFiles() = %v, %v, want only report.pdf", names, err)
+	}
+	for _, name := range []string{"report.pdf", "report.pdf.deleted"} {
+		if err := ops.Remove(name); !os.IsNotExist(err) {
+			t.Errorf("Remove(%q) = %v, want not-exist", name, err)
+		}
+	}
+	if folder.deleted != "" {
+		t.Errorf("deleted %q in direct mode", folder.deleted)
 	}
 }

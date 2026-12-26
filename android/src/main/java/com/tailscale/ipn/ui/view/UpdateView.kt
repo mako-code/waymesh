@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailscale.ipn.BuildConfig
 import com.tailscale.ipn.R
+import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.components.ListItemSwitch
 import com.tailscale.ipn.ui.components.NetworkHero
 import com.tailscale.ipn.ui.components.SettingsPage
@@ -31,6 +32,13 @@ import com.tailscale.ipn.update.release
 
 @Composable
 internal fun UpdateView(back: () -> Unit) {
+  val managed by MDMSettings.isMDMConfiguredFlow.collectAsStateWithLifecycle()
+  if (managed) {
+    SettingsPage(R.string.update_title, back, isTv = isAndroidTV()) {
+      StatusRow(R.drawable.info, stringResource(R.string.managed_by_explainer))
+    }
+    return
+  }
   val state by Updater.state.collectAsStateWithLifecycle()
   val automatic by Updater.automatic.collectAsStateWithLifecycle()
   val context = LocalContext.current
@@ -50,15 +58,16 @@ internal fun UpdateView(back: () -> Unit) {
       install = Updater::install,
       cancel = Updater::cancel,
       allow = {
-        runCatching {
-          context.startActivity(
-              Intent(
-                  Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                  "package:${context.packageName}".toUri(),
-              ),
-          )
-        }
-            .onFailure { failure() }
+        if (Updater.isSupported(context))
+            runCatching {
+              context.startActivity(
+                  Intent(
+                      Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                      "package:${context.packageName}".toUri(),
+                  ),
+              )
+            }
+                .onFailure { failure() }
       },
       setAutomatic = Updater::setAutomatic,
   )

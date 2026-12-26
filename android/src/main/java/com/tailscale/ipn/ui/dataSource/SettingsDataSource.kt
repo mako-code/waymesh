@@ -4,6 +4,7 @@
 package com.tailscale.ipn.ui.dataSource
 
 import com.tailscale.ipn.App
+import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.IpnState
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 interface SettingsDataSource {
   val netmap: StateFlow<Netmap.NetworkMap?>
   val prefs: StateFlow<Ipn.Prefs?>
+  val isMDMConfiguredFlow: StateFlow<Boolean>
 
   fun tailnetLockStatus(
       scope: CoroutineScope,
@@ -29,6 +31,7 @@ interface SettingsDataSource {
 class SettingsDataSourceImpl : SettingsDataSource {
   override val netmap = Notifier.netmap
   override val prefs = Notifier.prefs
+  override val isMDMConfiguredFlow = MDMSettings.isMDMConfiguredFlow
 
   override fun tailnetLockStatus(
       scope: CoroutineScope,
@@ -40,6 +43,12 @@ class SettingsDataSourceImpl : SettingsDataSource {
   override fun isClientLoggingEnabled() = App.get().isClientLoggingEnabled
 
   override fun setClientLoggingEnabled(enabled: Boolean) {
-    App.get().updateIsClientLoggingEnabled(enabled)
+    val app = App.get()
+    // Serialize the final check and preference write with background policy reloads.
+    synchronized(MDMSettings) {
+      if (!MDMSettings.isMDMConfigured && app.getIsClientLoggingEnabled() != enabled) {
+        app.updateIsClientLoggingEnabled(enabled)
+      }
+    }
   }
 }

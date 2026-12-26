@@ -3,15 +3,35 @@
 
 package com.tailscale.ipn.ui.localapi
 
+import android.content.ContentResolver
+import android.content.Context
+import android.net.Uri
 import android.util.Log
+import com.tailscale.ipn.awaitSingleCallback
+import com.tailscale.ipn.ui.dataSource.FailedSends
+import com.tailscale.ipn.ui.dataSource.TaildropAccount
+import com.tailscale.ipn.ui.dataSource.currentTaildropSender
+import com.tailscale.ipn.ui.dataSource.withFailedSends
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.IpnState
+import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.Tailcfg
+import com.tailscale.ipn.ui.util.InputStreamAdapter
 import com.tailscale.ipn.util.TSLog
+import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.MissingFieldException
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -20,6 +40,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -28,8 +49,14 @@ import org.mockito.MockedStatic
 import org.mockito.Mockito
 import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
+import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.doThrow
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoInteractions
 import org.mockito.kotlin.whenever
 
 class ClientTest {
@@ -92,6 +119,207 @@ class ClientTest {
     assertEquals(2, calls)
   }
 
+  private fun failedPing(response: () -> libtailscale.LocalAPIResponse): Throwable = runBlocking {
+    val app = mock<libtailscale.Application>()
+    whenever(app.callLocalAPI(any(), any(), any(), anyOrNull())).thenAnswer { response() }
+    val result = CompletableDeferred<Result<IpnState.PingResult>>()
+    Client(this) { app }
+        .ping(Tailcfg.Node(Addresses = listOf("100.64.0.1/32"))) {
+          result.complete(it)
+        }
+    val failure = withTimeout(5_000) { result.await() }.exceptionOrNull() ?: error("Ping succeeded")
+    val log = argumentCaptor<String>()
+    verify(TSLog.libtailscaleWrapper).sendLog(any(), log.capture())
+    assertTrue(log.firstValue.contains("POST ping"))
+    for (diagnostic in listOf(log.firstValue, failure.stackTraceToString())) {
+      assertFalse(diagnostic.contains("100.64.0.1"))
+      assertFalse(diagnostic.contains("private-body"))
+    }
+    failure
+  }
+
+  @Test
+  fun httpFailureDrainsTheBodyWithoutReportingItAsASchemaError() {
+    val response =
+        mock<libtailscale.LocalAPIResponse> {
+          on { statusCode() } doReturn 403L
+          on { bodyBytes() } doReturn """{"error":"private-body"}""".toByteArray()
+        }
+    assertEquals("HTTP 403", failedPing { response }.message)
+    verify(response).bodyBytes()
+  }
+
+  @OptIn(ExperimentalSerializationApi::class)
+  @Test
+  fun missingPingFieldReportsTheOriginalSchemaWithoutTheBody() {
+    val response =
+        mock<libtailscale.LocalAPIResponse> {
+          on { statusCode() } doReturn 200L
+          on { bodyBytes() } doReturn """{"IP":"100.64.0.1","Err":"private-body"}""".toByteArray()
+        }
+    val failure = failedPing { response } as MissingFieldException
+    assertEquals(listOf("LatencySeconds"), failure.missingFields)
+  }
+
+  @Test
+  fun malformedPingDoesNotTakeTimeoutClassificationFromTheBody() {
+    val response =
+        mock<libtailscale.LocalAPIResponse> {
+          on { statusCode() } doReturn 200L
+          on { bodyBytes() } doReturn """{"LatencySeconds":"private-body timeout"}""".toByteArray()
+        }
+    assertTrue(failedPing { response } is SerializationException)
+  }
+
+  @Test
+  fun logoutPreservesKnownControlStage() = runBlocking {
+    val app = mock<libtailscale.Application>()
+    val message = "timeout for /localapi/v0/logout (control request written)"
+    whenever(app.callLocalAPI(any(), any(), any(), anyOrNull())).thenAnswer {
+      throw IOException(message)
+    }
+    val result = CompletableDeferred<Result<String>>()
+    Client(this) { app }.logout { result.complete(it) }
+    assertEquals(message, withTimeout(5_000) { result.await() }.exceptionOrNull()?.message)
+  }
+
+  @Test
+  fun timeoutKeepsItsClassificationWithoutLoggingTheQuery() {
+    val failure = failedPing {
+      throw IOException("timeout for /localapi/v0/ping?ip=100.64.0.1&type=disco")
+    }
+    assertEquals("timeout", failure.message)
+  }
+
+  @Test
+  fun collidingControlIDsWhileProviderOpensCloseTheStreamAndStopTheBatch() = runBlocking {
+    // Two control servers assigned the same IDs in registration order. Only the key differs.
+    val self =
+        Tailcfg.Node(
+            ID = 1,
+            StableID = "TESTCTRL00000001",
+            User = 123,
+            Key = "nodekey:" + "a".repeat(64),
+        )
+    val peer = Tailcfg.Node(ID = 2, StableID = "TESTCTRL00000002", User = 123, Online = true)
+    val original = Netmap.NetworkMap(self, listOf(peer), "test", emptyMap(), false)
+    val other = original.copy(SelfNode = self.copy(Key = "nodekey:" + "b".repeat(64)))
+    val current = MutableStateFlow<Netmap.NetworkMap?>(original)
+    val sender = current.currentTaildropSender()!!
+    val resolver = mock<ContentResolver>()
+    val context = mock<Context> { on { contentResolver } doReturn resolver }
+    val files =
+        List(3) { i ->
+          Ipn.OutgoingFile(Name = "$i.txt", DeclaredSize = 1)
+              .apply { uri = mock() }
+              .prepare(peer.StableID)
+        }
+    val first = mock<InputStream>()
+    val blocked = mock<InputStream>()
+    val opening = CompletableDeferred<Unit>()
+    val release = CountDownLatch(1)
+    whenever(resolver.openInputStream(files[0].uri)).thenReturn(first)
+    whenever(resolver.openInputStream(files[1].uri)).thenAnswer {
+      opening.complete(Unit)
+      check(release.await(5, TimeUnit.SECONDS))
+      blocked
+    }
+    val app = mock<libtailscale.Application>()
+    val response = mock<libtailscale.LocalAPIResponse> { on { statusCode() } doReturn 200L }
+    whenever(app.callLocalAPIMultipart(any(), any(), any(), any())).thenReturn(response)
+    val client = Client(this) { app }
+    val failures = FailedSends()
+    val completed = mutableListOf<Pair<String, Boolean>>()
+    val recency = mutableListOf<TaildropAccount>()
+    launch(Dispatchers.IO) {
+      withTimeout(5_000) { opening.await() }
+      current.value = other
+      release.countDown()
+    }
+    Mockito.mockStatic(Uri::class.java).use { uris ->
+      uris.`when`<String> { Uri.encode(any()) }.thenAnswer { it.getArgument<String>(0) }
+      withTimeout(10_000) {
+        failures.sendBatch(
+            sender,
+            files,
+            currentSender = current::currentTaildropSender,
+            completionHandler = { id, result ->
+              completed += id to result.isSuccess
+              // Restoring the account must not restart the rest of the batch.
+              current.value = original
+            },
+            recordUsage = { recency += it },
+        ) { file, isCurrentSender ->
+          awaitSingleCallback { done ->
+            client.putTaildropFiles(context, peer.StableID, listOf(file), isCurrentSender, done)
+          }
+        }
+      }
+    }
+    val parts = argumentCaptor<libtailscale.FileParts>()
+    verify(app)
+        .callLocalAPIMultipart(
+            any(),
+            eq("POST"),
+            eq("/localapi/v0/file-put/${peer.StableID}"),
+            parts.capture(),
+        )
+    assertEquals(2, parts.firstValue.len())
+    verify(first).close()
+    verify(blocked).close()
+    verify(resolver, never()).openInputStream(files[2].uri)
+    assertEquals(files.mapIndexed { i, file -> file.ID to (i == 0) }, completed)
+    assertEquals(files.drop(1).map { it.ID }, failures.sends.value.map { it.file.ID })
+    assertEquals(listOf(sender.account), recency)
+    val log = argumentCaptor<String>()
+    verify(TSLog.libtailscaleWrapper).sendLog(any(), log.capture())
+    assertFalse(log.firstValue.contains(self.Key))
+    assertFalse(log.firstValue.contains(other.SelfNode.Key))
+    current.value = other
+    assertTrue(
+        withFailedSends(emptyList(), failures.sends.value, current.currentTaildropSender())
+            .isEmpty(),
+    )
+  }
+
+  @Test
+  fun uploadRechecksTheSenderAfterDispatchAndResolvingTheBackend() = runBlocking {
+    val resolver = mock<ContentResolver>()
+    val context = mock<Context> { on { contentResolver } doReturn resolver }
+    val file = Ipn.OutgoingFile(Name = "a.txt", DeclaredSize = 1).apply { uri = mock() }
+    val stream = mock<InputStream>()
+    whenever(resolver.openInputStream(file.uri)).thenReturn(stream)
+    val app = mock<libtailscale.Application>()
+    var sameSender = true
+    val client =
+        Client(this) {
+          sameSender = false
+          app
+        }
+    val result = CompletableDeferred<Result<String>>()
+    Mockito.mockStatic(Uri::class.java).use { uris ->
+      uris.`when`<String> { Uri.encode(file.Name) }.thenReturn(file.Name)
+      client.putTaildropFiles(context, "peer", listOf(file), { sameSender }) { result.complete(it) }
+    }
+    assertTrue(withTimeout(5_000) { result.await() }.isFailure)
+    assertFalse(sameSender)
+    verifyNoInteractions(app)
+    verify(stream).close()
+  }
+
+  @Test
+  fun uploadStreamReportsCloseFailureOnlyOnceAcrossGoAndRequestCleanup() {
+    val stream = mock<InputStream>()
+    val failure = IOException("close failed")
+    doThrow(failure).whenever(stream).close()
+    val errors = mutableListOf<Exception>()
+    val adapter = InputStreamAdapter(stream) { errors.add(it) }
+    adapter.close()
+    adapter.close()
+    verify(stream).close()
+    assertEquals(listOf(failure), errors)
+  }
+
   private fun pingPath(addresses: List<String>): String? = runBlocking {
     var path: String? = null
     val app = mock<libtailscale.Application>()
@@ -134,6 +362,7 @@ class ClientTest {
         .editPrefsAndStart(Ipn.MaskedPrefs(), "tskey-auth") { response.complete(it) }
 
     assertTrue(withTimeout(5_000) { response.await() }.isSuccess)
+    assertTrue("Login reported success without calling /start", started.isCompleted)
     val options = started.await()
     assertEquals("tskey-auth", options["AuthKey"]?.jsonPrimitive?.content)
     val prefs = options["UpdatePrefs"]!!.jsonObject
@@ -147,7 +376,7 @@ class ClientTest {
   fun pingUsesIPv4WhenAvailable() {
     assertEquals(
         "/localapi/v0/ping?ip=100.64.0.1&type=disco",
-        pingPath(listOf("100.64.0.1/32", "fd7a:115c:a1e0::1/128")),
+        pingPath(listOf("fd7a:115c:a1e0::1/128", "100.64.0.1/32")),
     )
   }
 

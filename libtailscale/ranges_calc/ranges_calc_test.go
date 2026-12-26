@@ -6,6 +6,7 @@ package ranges_calc
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"testing"
 )
 
@@ -21,8 +22,8 @@ func TestCalculate_NoDisallowed(t *testing.T) {
 	if len(v6) != 0 {
 		t.Fatalf("expected no IPv6 prefixes, got %d", len(v6))
 	}
-	if len(v4) == 0 {
-		t.Fatalf("expected some IPv4 prefixes, got none")
+	if !slices.Equal(v4, allowed) {
+		t.Fatalf("IPv4 prefixes = %v, want %v", v4, allowed)
 	}
 }
 
@@ -36,19 +37,19 @@ func TestCalculate_LoopbackIgnored(t *testing.T) {
 	lp, _ := netip.ParsePrefix("127.0.0.1/32")
 	d = append(d, lp)
 
-	v4a, _, err := Calculate(allowed, nil)
+	v4a, v6a, err := Calculate(allowed, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	v4b, _, err := Calculate(allowed, d)
+	v4b, v6b, err := Calculate(allowed, d)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	// Results should be identical because loopback in disallowed is skipped.
-	if len(v4a) != len(v4b) {
-		t.Fatalf("loopback disallowed altered result: before=%d after=%d", len(v4a), len(v4b))
+	if !slices.Equal(v4a, allowed) || !slices.Equal(v4b, allowed) || len(v6a) != 0 || len(v6b) != 0 {
+		t.Fatalf("prefixes before=%v/%v after=%v/%v, want only %v both times", v4a, v6a, v4b, v6b, allowed)
 	}
 }
 

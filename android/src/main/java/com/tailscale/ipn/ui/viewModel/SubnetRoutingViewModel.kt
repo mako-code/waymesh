@@ -175,12 +175,15 @@ class SubnetRoutingViewModel(
    */
   @StringRes
   private fun editRoute(oldRoute: String, newRoute: String): Int? {
-    val currentRoutes = dataSource.prefs.value?.AdvertiseRoutes.orEmpty().toMutableList()
-    if (oldRoute == newRoute) return null
-    if (currentRoutes.contains(newRoute)) return R.string.route_already_exists
-    if (!isValidCIDR(newRoute)) return R.string.enter_valid_route
+    val prefs = dataSource.prefs.value ?: return R.string.route_not_saved
+    val currentRoutes = prefs.AdvertiseRoutes.orEmpty().toMutableList()
     val index = currentRoutes.indexOf(oldRoute)
-    if (index == -1) currentRoutes.add(newRoute) else currentRoutes[index] = newRoute
+    if (oldRoute.isNotEmpty() && index == -1) return R.string.route_no_longer_advertised
+
+    val prefix = parsePrefix(newRoute) ?: return R.string.enter_valid_route
+    if (prefix == parsePrefix(oldRoute)) return null
+    if (currentRoutes.any { parsePrefix(it) == prefix }) return R.string.route_already_exists
+    if (oldRoute.isEmpty()) currentRoutes.add(newRoute) else currentRoutes[index] = newRoute
     return if (save(Ipn.MaskedPrefs().apply { AdvertiseRoutes = currentRoutes })) null
     else R.string.route_not_saved
   }
@@ -190,7 +193,15 @@ class SubnetRoutingViewModel(
     if (dataSource.prefs.value == null || !_saving.compareAndSet(false, true)) return false
     dataSource.editPrefs(viewModelScope, prefs) { result ->
       _saving.value = false
-      _currentError.value = result.exceptionOrNull()?.let { it.localizedMessage ?: it.toString() }
+      _currentError.value =
+          result.fold(
+              onSuccess = {
+                if (prefs.RouteAllSet == true && prefs.RouteAll != it.RouteAll)
+                    "The subnet routing setting was not applied."
+                else null
+              },
+              onFailure = { it.localizedMessage ?: it.toString() },
+          )
       // The preference flow is authoritative, even on rejected or delayed writes.
     }
     return true
@@ -201,20 +212,63 @@ class SubnetRoutingViewModel(
   }
 
   companion object RouteValidation {
-    /** Returns true if the given String is a valid IPv4 or IPv6 CIDR range, false otherwise. */
-    private val cidrPattern =
-        Regex(
-            "(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])/(\\d+)",
-        ) // IPv4 CIDR
-    private val ipv6CidrPattern =
-        Regex(
-            "(([0-9a-fA-F]{1,4}:){7,7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:)|fe80:(:[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]{1,}|::(ffff(:0{1,4}){0,1}:){0,1}((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])|([0-9a-fA-F]{1,4}:){1,4}:((25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\\.){3,3}(25[0-5]|(2[0-4]|1{0,1}[0-9]){0,1}[0-9]))/(\\d+)",
-        ) // IPv6 CIDR
+    // Words keep IPv4 (two) distinct from IPv6 (eight), including IPv4-mapped IPv6.
+    private data class Prefix(val words: List<Int>, val bits: Int)
 
-    fun isValidCIDR(newRoute: String): Boolean {
-      val prefix = newRoute.substringAfterLast('/', "").toIntOrNull() ?: return false
-      return if (':' in newRoute) prefix in 0..128 && ipv6CidrPattern.matches(newRoute)
-      else prefix in 0..32 && cidrPattern.matches(newRoute)
+    fun isValidCIDR(newRoute: String): Boolean = parsePrefix(newRoute) != null
+
+    /** Match Go's netip.ParsePrefix and the backend's checkAdvertiseRoutes without DNS lookups. */
+    private fun parsePrefix(route: String): Prefix? {
+      if (route.length > 49) return null // Six IPv6 words, dotted IPv4 and /128.
+      val length = route.substringAfter('/', "")
+      val bits = length.toIntOrNull() ?: return null
+      if (length != bits.toString()) return null // No signs, leading zeroes or non-ASCII digits.
+      val address = route.substringBefore('/')
+      val words = (if (':' in address) ipv6Words(address) else ipv4Words(address)) ?: return null
+      if (bits !in 0..words.size * 16) return null
+
+      // Advertised routes must have all host bits clear.
+      for ((index, word) in words.withIndex()) {
+        val networkBits = (bits - 16 * index).coerceIn(0, 16)
+        if ((word and (0xffff ushr networkBits)) != 0) return null
+      }
+      return Prefix(words, bits)
+    }
+
+    private fun ipv4Words(address: String): List<Int>? {
+      val parts = address.split('.')
+      if (parts.size != 4) return null
+      val octets = parts.map {
+        val value = it.toIntOrNull() ?: return null
+        if (value !in 0..255 || it != value.toString()) return null
+        value
+      }
+      return listOf((octets[0] shl 8) or octets[1], (octets[2] shl 8) or octets[3])
+    }
+
+    private val hexWord = Regex("[0-9a-fA-F]{1,4}")
+
+    private fun ipv6Words(address: String): List<Int>? {
+      // Only the last two words can be written as dotted IPv4.
+      if ('.' in address.substringBeforeLast(':')) return null
+      fun words(part: String): List<Int>? {
+        if (part.isEmpty()) return emptyList()
+        return part.split(':').flatMap {
+          when {
+            hexWord.matches(it) -> listOf(it.toInt(16))
+            '.' in it -> ipv4Words(it) ?: return null
+            else -> return null
+          }
+        }
+      }
+
+      val halves = address.split("::", limit = 2)
+      val left = words(halves[0]) ?: return null
+      if (halves.size == 1) return left.takeIf { it.size == 8 }
+      val right = words(halves[1]) ?: return null
+      val zeros = 8 - left.size - right.size
+      if (zeros < 1) return null
+      return left + List(zeros) { 0 } + right
     }
   }
 }

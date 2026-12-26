@@ -87,6 +87,8 @@ class Ipn {
       var ForceDaemon: Boolean = false,
       var AutoUpdate: AutoUpdatePrefs? = AutoUpdatePrefs(true, true),
       var InternalExitNodePrior: String? = null,
+      // The expression survives even after ExitNodeID resolves to a particular peer.
+      var AutoExitNode: String? = null,
   ) {
 
     // For the InternalExitNodePrior and ExitNodeId, these will treats the empty string as null to
@@ -114,6 +116,7 @@ class Ipn {
       var RouteAllSet: Boolean? = null,
       var CorpDNSSet: Boolean? = null,
       var ExitNodeIDSet: Boolean? = null,
+      var AutoExitNodeSet: Boolean? = null,
       var ExitNodeAllowLANAccessSet: Boolean? = null,
       var WantRunningSet: Boolean? = null,
       var LoggedOutSet: Boolean? = null,
@@ -145,6 +148,12 @@ class Ipn {
       set(value) {
         field = value
         ExitNodeIDSet = true
+      }
+
+    var AutoExitNode: String? = null
+      set(value) {
+        field = value
+        AutoExitNodeSet = true
       }
 
     var ExitNodeAllowLANAccess: Boolean? = null
@@ -265,6 +274,7 @@ fun Ipn.MaskedPrefs.deepCopy(): Ipn.MaskedPrefs {
     if (this.RouteAllSet == true) it.RouteAll = this.RouteAll
     if (this.CorpDNSSet == true) it.CorpDNS = this.CorpDNS
     if (this.ExitNodeIDSet == true) it.ExitNodeID = this.ExitNodeID
+    if (this.AutoExitNodeSet == true) it.AutoExitNode = this.AutoExitNode
     if (this.ExitNodeAllowLANAccessSet == true)
         it.ExitNodeAllowLANAccess = this.ExitNodeAllowLANAccess
     if (this.WantRunningSet == true) it.WantRunning = this.WantRunning

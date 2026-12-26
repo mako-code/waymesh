@@ -13,6 +13,8 @@ import android.system.OsConstants
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.notifier.Notifier
+import com.tailscale.ipn.ui.viewModel.AppRules
+import com.tailscale.ipn.update.UpdateReconnect
 import com.tailscale.ipn.util.TSLog
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -24,19 +26,25 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import libtailscale.Libtailscale
 
-open class IPNService : VpnService(), libtailscale.IPNService {
+open class IPNService : VpnService() {
   private val TAG = "IPNService"
-  private val randomID: String = UUID.randomUUID().toString()
   private lateinit var app: App
   val scope = CoroutineScope(Dispatchers.IO)
-  @Volatile private var closed = false
-  @Volatile private var tunnelRequested = false
+  @Volatile private var tunnel: Tunnel? = null
+  private val tunnelRequested
+    get() = tunnel != null
+
   // isAlwaysOn stays false until a tunnel exists, so remember who started this session.
   private var startedBySystem = false
   private var loginTimeout: kotlinx.coroutines.Job? = null
@@ -44,15 +52,47 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   // close() must not stop a service that already has a newer start queued.
   private var lastStartId = 0
 
-  override fun id(): String {
-    return randomID
-  }
+  // STOP followed by START can reuse the Android service. Give each attachment
+  // its own identity so a late Go callback cannot close its replacement.
+  private inner class Tunnel : libtailscale.IPNService {
+    private val id = UUID.randomUUID().toString()
+    private lateinit var building: BuilderPolicy
 
-  @Synchronized
-  override fun updateVpnStatus(status: Boolean) {
-    if (status && closed) return
-    if (status) app.tunnelWasActive = true
-    app.getAppScopedViewModel().setVpnActive(status)
+    override fun id() = id
+
+    override fun protect(fd: Int) = this@IPNService.protect(fd)
+
+    // Go serializes newBuilder and updateVpnStatus on the tunnel event loop.
+    override fun newBuilder(): VPNServiceBuilder {
+      building = app.currentBuilderPolicy()
+      return this@IPNService.newBuilder(building)
+    }
+
+    override fun updateVpnStatus(status: Boolean) {
+      synchronized(this@IPNService) {
+        if (status && tunnel !== this) return
+        if (status) app.tunnelWasActive = true
+        app.getAppScopedViewModel().setVpnActive(status)
+        app.installedPolicy.value = if (status) InstalledPolicy(building) else null
+        if (status) UpdateReconnect.onTunnelActive(app.toolsPrefs())
+        else UpdateReconnect.onTunnelClosed()
+      }
+    }
+
+    override fun close() = finish(stop = false)
+
+    override fun disconnectVPN() = finish(stop = true)
+
+    private fun finish(stop: Boolean) {
+      scope.launch(Dispatchers.Main.immediate) {
+        if (tunnel !== this@Tunnel) return@launch
+        if (stop) {
+          UpdateReconnect.onStartFailed()
+          app.setWantRunning(false)
+        }
+        this@IPNService.close()
+      }
+    }
   }
 
   override fun onCreate() {
@@ -60,17 +100,21 @@ open class IPNService : VpnService(), libtailscale.IPNService {
     // grab app to make sure it initializes
     app = App.get()
 
-    // VPN DNS settings are immutable. Rebuild only on an actual mode transition,
-    // never on signal updates, and never start a disconnected tunnel.
-    var lastMode = NetworkChangeCallback.namedPrivateDns.value
+    // Android copies these settings into a tunnel when it is built. Check the
+    // actual installed snapshot again after establishment, including changes
+    // that arrived while Go was building or while this collector was suspended.
     scope.launch(nativeCommands) {
-      NetworkChangeCallback.namedPrivateDns.collect { named ->
-        val changed = named != lastMode
-        lastMode = named
-        if (changed && tunnelRequested && !closed && !MDMSettings.isMDMConfigured) {
-          Libtailscale.refreshVPN(randomID)
-        }
-      }
+      staleBuilderPolicies(
+              app.installedPolicy,
+              NetworkChangeCallback.namedPrivateDns,
+              Notifier.prefs.map { it?.activeExitNodeID != null }.distinctUntilChanged(),
+              MDMSettings.isMDMConfiguredFlow,
+              MDMSettings.includedPackages.flow,
+              MDMSettings.excludedPackages.flow,
+          ) {
+            app.currentBuilderPolicy()
+          }
+          .collect { tunnel?.let { Libtailscale.refreshVPN(it.id()) } }
     }
     NetworkChangeCallback.setUnderlyingNetworkListener { network ->
       updateUnderlyingNetwork(network)
@@ -97,6 +141,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
             if (account.isNullOrBlank() || minutes !in setOf(15, 60)) return START_STICKY
             Everyday.schedule(this, account, minutes)
           }
+          UpdateReconnect.clear(app.toolsPrefs())
           Everyday.cancelPendingConnection()
           app.setWantRunning(false)
           close()
@@ -113,10 +158,14 @@ open class IPNService : VpnService(), libtailscale.IPNService {
       }
       ACTION_STOP_FOR_UPDATE -> {
         if (
-            app.getAppScopedViewModel().vpnActive.value &&
+            tunnelRequested &&
+                app.getAppScopedViewModel().vpnActive.value &&
                 Build.VERSION.SDK_INT >= 29 &&
                 !isAlwaysOn &&
-                !isLockdownEnabled
+                !isLockdownEnabled &&
+                !MDMSettings.isMDMConfigured &&
+                !MDMSettings.forceEnabled.flow.value.value &&
+                UpdateReconnect.claimStop(intent.getIntExtra(UpdateReconnect.STOP_SESSION, -1))
         ) {
           Everyday.cancelPendingConnection()
           app.setWantRunning(false)
@@ -127,23 +176,27 @@ open class IPNService : VpnService(), libtailscale.IPNService {
         if (tunnelRequested) START_STICKY else START_NOT_STICKY
       }
       ACTION_STOP_VPN -> {
+        UpdateReconnect.clear(app.toolsPrefs())
         Everyday.holdAutomation(true)
         app.setWantRunning(false)
         close()
         START_NOT_STICKY
       }
       ACTION_RESTART_VPN -> {
+        val current = tunnel
         if (
-            !shouldRestartForAppRules(
-                Notifier.state.value,
-                app.getAppScopedViewModel().vpnActive.value,
-            )
+            current == null ||
+                !shouldRestartForAppRules(
+                    Notifier.state.value,
+                    app.getAppScopedViewModel().vpnActive.value,
+                )
         ) {
           if (!tunnelRequested && loginTimeout == null) stopSelfResult(startId)
           return if (tunnelRequested) START_STICKY else START_NOT_STICKY
         }
         app.applicationScope.launch(nativeCommands) {
-          if (!closed) Libtailscale.refreshVPN(randomID)
+          if (tunnel === current && app.installedPolicy.value?.policy != app.currentBuilderPolicy())
+              Libtailscale.refreshVPN(current.id())
         }
         START_STICKY
       }
@@ -154,10 +207,13 @@ open class IPNService : VpnService(), libtailscale.IPNService {
         // An abandoned browser sign-in must not pin this process in the
         // foreground indefinitely. A real VPN start cancels this timeout.
         val active = app.getAppScopedViewModel().vpnActive
+        if (!showForegroundNotification(login = !active.value)) {
+          app.awaitingBrowser.value = false
+          return failedStart()
+        }
         loginTimeout?.cancel()
         loginTimeout = null
         if (!active.value) detachTunnel()
-        showForegroundNotification(login = !active.value)
         if (!active.value)
             loginTimeout =
                 scope.launch(Dispatchers.Main.immediate) {
@@ -191,8 +247,8 @@ open class IPNService : VpnService(), libtailscale.IPNService {
           }
           return if (tunnelRequested) START_STICKY else START_NOT_STICKY
         }
-        showForegroundNotification()
-        requestTunnel()
+        if (!showForegroundNotification()) return failedStart()
+        requestTunnel(automatic = intent.hasExtra(AUTO_DEADLINE))
         START_STICKY
       }
       "android.net.VpnService" -> {
@@ -211,7 +267,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
         // This means that we were restarted after the service was killed
         // (potentially due to OOM).
         if (UninitializedApp.get().isAbleToStartVPN() && !Everyday.held() && !Everyday.paused()) {
-          showForegroundNotification()
+          if (!showForegroundNotification()) return failedStart()
           requestTunnel(restore = true)
           START_STICKY
         } else {
@@ -222,13 +278,11 @@ open class IPNService : VpnService(), libtailscale.IPNService {
     }
   }
 
-  private fun requestTunnel(restore: Boolean = false) {
+  private fun requestTunnel(restore: Boolean = false, automatic: Boolean = false) {
     loginTimeout?.cancel()
     loginTimeout = null
-    Everyday.holdAutomation(false)
-    Everyday.clearPause()
-    tunnelRequested = true
-    closed = false
+    Everyday.onTunnelRequested(automatic)
+    val current = tunnel ?: Tunnel().also { tunnel = it }
     app.tunnelRequested.value = true
     var initial = Notifier.state.value
     val applied = if (restore) null else app.setWantRunning(true)
@@ -241,40 +295,46 @@ open class IPNService : VpnService(), libtailscale.IPNService {
         scope.launch(Dispatchers.Main.immediate) {
           while (true) {
             val signInNeeded = Notifier.state.awaitSessionEnd(initial, applied)
-            if (closed || !tunnelRequested) return@launch
+            if (tunnel !== current) return@launch
             stopForeground(STOP_FOREGROUND_REMOVE)
-            if (signInNeeded && !appInForeground()) app.notifyStartFailure()
+            if (signInNeeded && !appInForeground())
+                app.notifyVpnFailure(R.string.title_connection_failed)
             if (!signInNeeded || !startedBySystem) break
             // Android does not start an always-on VPN again after sign-in. Keep waiting for it.
             initial = Notifier.state.value
           }
           app.tunnelWasActive = false
+          UpdateReconnect.onStartFailed()
           close()
         }
     app.applicationScope.launch(nativeCommands) {
-      if (!closed) Libtailscale.requestVPN(this@IPNService)
+      if (tunnel === current) Libtailscale.requestVPN(current)
     }
   }
 
-  @Synchronized
-  override fun close() {
-    if (closed) return
-    closed = true
-    // Let the backend own state and report when its descriptor has actually
-    // closed. A synthetic Stopping state can stick on a rapid stop/start
-    // because the backend may already have the final requested value.
+  private fun failedStart(): Int {
+    if (tunnelRequested) return START_STICKY
+    UpdateReconnect.onStartFailed()
+    if (loginTimeout == null) stopSelfResult(lastStartId)
+    return START_NOT_STICKY
+  }
+
+  private fun close() {
     detachTunnel()
+    // A previous stopSelfResult may have lost to this newer start ID.
     stopSelfResult(lastStartId)
   }
 
+  @Synchronized
   private fun detachTunnel() {
     sessionEnd?.cancel()
     sessionEnd = null
-    if (!tunnelRequested) return
-    tunnelRequested = false
+    val current = tunnel ?: return
+    tunnel = null
     startedBySystem = false
     app.tunnelRequested.value = false
-    app.applicationScope.launch(nativeCommands) { Libtailscale.serviceDisconnect(this@IPNService) }
+    // The backend reports when its descriptor has actually closed.
+    app.applicationScope.launch(nativeCommands) { Libtailscale.serviceDisconnect(current) }
   }
 
   // An open app already shows the sign-in screen.
@@ -282,16 +342,6 @@ open class IPNService : VpnService(), libtailscale.IPNService {
     val process = ActivityManager.RunningAppProcessInfo()
     ActivityManager.getMyMemoryState(process)
     return process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
-  }
-
-  // Called on the Go tunnel event loop when installing a builder failed.
-  override fun disconnectVPN() {
-    scope.launch(Dispatchers.Main.immediate) {
-      if (!closed) {
-        app.setWantRunning(false)
-        close()
-      }
-    }
   }
 
   override fun onDestroy() {
@@ -302,19 +352,18 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   }
 
   override fun onRevoke() {
-    // Switching to another VPN is as deliberate as a manual stop. Rules must not switch back.
-    Everyday.holdAutomation(true)
-    // VPN permission was granted to another app, so tell the Go backend and then set prepared to be
-    // false so that when user attempts to connect again, VpnService.prepare() is called
-    app.setWantRunning(false)
-    setVpnPrepared(false)
-    close()
-    updateVpnStatus(false)
-    super.onRevoke()
-  }
-
-  private fun setVpnPrepared(isPrepared: Boolean) {
-    app.getAppScopedViewModel().setVpnPrepared(isPrepared)
+    // Binder can revoke consent off the main thread. Serialize the entire
+    // transition with start/stop delivery, including the preference edit.
+    scope.launch(Dispatchers.Main.immediate) {
+      UpdateReconnect.clear(app.toolsPrefs())
+      Everyday.holdAutomation(true)
+      app.setWantRunning(false)
+      app.getAppScopedViewModel().setVpnPrepared(false)
+      close()
+      app.installedPolicy.value = null
+      app.getAppScopedViewModel().setVpnActive(false)
+      super.onRevoke()
+    }
   }
 
   private fun updateUnderlyingNetwork(network: Network?) {
@@ -328,7 +377,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
     }
   }
 
-  private fun showForegroundNotification(login: Boolean = false) {
+  private fun showForegroundNotification(login: Boolean = false): Boolean {
     val hideDisconnectAction = MDMSettings.forceEnabled.flow.value.value
     val exitNodeName = UninitializedApp.getExitNodeName(Notifier.prefs.value, Notifier.netmap.value)
     val title =
@@ -344,8 +393,10 @@ open class IPNService : VpnService(), libtailscale.IPNService {
           UninitializedApp.get()
               .buildStatusNotification(true, login || hideDisconnectAction, exitNodeName, title),
       )
+      return true
     } catch (e: Exception) {
-      TSLog.e(TAG, "Failed to start foreground service: $e")
+      TSLog.e(TAG, "Failed to start foreground service: ${e.javaClass.simpleName}")
+      return false
     }
   }
 
@@ -374,7 +425,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
     }
   }
 
-  override fun newBuilder(): VPNServiceBuilder {
+  private fun newBuilder(policy: BuilderPolicy): VPNServiceBuilder {
     val b: Builder =
         Builder()
             .setConfigureIntent(configIntent())
@@ -387,49 +438,15 @@ open class IPNService : VpnService(), libtailscale.IPNService {
     val underlyingNetwork = NetworkChangeCallback.cachedDefaultNetwork
     b.setUnderlyingNetworks(underlyingNetwork?.let { arrayOf(it) })
 
-    val mdmAllowed =
-        MDMSettings.includedPackages.flow.value.value
-            ?.split(",")
-            ?.map { it.trim() }
-            ?.filter { it.isNotEmpty() } ?: emptyList()
-    val mdmDisallowed =
-        MDMSettings.excludedPackages.flow.value.value
-            ?.split(",")
-            ?.map { it.trim() }
-            ?.filter { it.isNotEmpty() } ?: emptyList()
-
-    var packagesList: List<String>
-    var allowPackages: Boolean
-    if (mdmAllowed.isNotEmpty()) {
-      // An admin defined a list of packages that are exclusively allowed to be used via
-      // Tailscale, so only allow those.
-      packagesList = mdmAllowed
-      allowPackages = true
-      TSLog.d(TAG, "Included application packages were set via MDM: $mdmAllowed")
-    } else if (mdmDisallowed.isNotEmpty()) {
-      // An admin defined a list of packages that are excluded from accessing Tailscale,
-      // so ignore user definitions and only exclude those
-      packagesList = mdmDisallowed
-      allowPackages = false
-      TSLog.d(TAG, "Excluded application packages were set via MDM: $mdmDisallowed")
-    } else {
-      // Otherwise, prevent user manually disallowed apps from getting their traffic + DNS routed
-      // via Tailscale
-      packagesList = UninitializedApp.get().selectedPackageNames()
-      allowPackages = UninitializedApp.get().allowSelectedPackages()
-      // Which apps the user routes is private, and these logs can be uploaded.
-      TSLog.d(TAG, "Application packages were set by user: ${packagesList.size} selected")
-    }
-
-    packagesList =
+    val packagesList =
         packagesForVpnBuilder(
-            packagesList = packagesList,
-            allowPackages = allowPackages,
-            tailscalePackageName = UninitializedApp.get().packageName,
-            builtInDisallowedPackages = UninitializedApp.get().builtInDisallowedPackageNames,
+            packagesList = policy.packages,
+            allowPackages = policy.include,
+            tailscalePackageName = app.packageName,
+            builtInDisallowedPackages = app.builtInDisallowedPackageNames,
         )
 
-    if (allowPackages) {
+    if (policy.include) {
       TSLog.d(TAG, "Including ${packagesList.size} apps")
       for (packageName in packagesList) allowApp(b, packageName)
     } else {
@@ -437,7 +454,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
       for (packageName in packagesList) disallowApp(b, packageName)
     }
 
-    return VPNServiceBuilder(b)
+    return VPNServiceBuilder(b, policy.inheritNamedDns)
   }
 
   companion object {
@@ -557,3 +574,57 @@ internal fun packagesForVpnBuilder(
 
 internal fun shouldRestartForAppRules(state: Ipn.State, active: Boolean): Boolean =
     active && (state == Ipn.State.Running || state == Ipn.State.Starting)
+
+// A restriction reload publishes individual settings under this same lock. Read the
+// complete pair so a switch between allow and deny lists never installs an interim rule.
+internal fun UninitializedApp.currentBuilderPolicy() =
+    synchronized(MDMSettings) {
+      builderPolicy(
+          MDMSettings.includedPackages.flow.value.value,
+          MDMSettings.excludedPackages.flow.value.value,
+          NetworkChangeCallback.namedPrivateDns.value,
+          MDMSettings.isMDMConfigured,
+          selectedAppRules(),
+          exit = Notifier.prefs.value?.activeExitNodeID != null,
+      )
+    }
+
+internal data class BuilderPolicy(
+    val packages: List<String>,
+    val include: Boolean,
+    val inheritNamedDns: Boolean,
+)
+
+// Identity matters here. A rebuild with the same settings can still miss a
+// second edit while the first refresh is waiting for the native event loop.
+internal class InstalledPolicy(val policy: BuilderPolicy)
+
+internal fun staleBuilderPolicies(
+    installed: StateFlow<InstalledPolicy?>,
+    vararg changes: Flow<*>,
+    desired: () -> BuilderPolicy,
+): Flow<BuilderPolicy> =
+    merge(installed, *changes)
+        .map { installed.value to desired() }
+        .distinctUntilChanged()
+        .mapNotNull { (active, wanted) ->
+          if (active != null && active.policy != wanted) wanted else null
+        }
+
+internal fun builderPolicy(
+    included: String?,
+    excluded: String?,
+    named: Boolean,
+    managed: Boolean,
+    user: AppRules = AppRules(false, emptySet()),
+    exit: Boolean = false,
+): BuilderPolicy {
+  fun packages(raw: String?) = raw.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+  val allowed = packages(included)
+  val restricted = allowed.ifEmpty { packages(excluded) }
+  return BuilderPolicy(
+      restricted.ifEmpty { user.packages.sorted() },
+      if (restricted.isEmpty()) user.include else allowed.isNotEmpty(),
+      named && !managed && !exit,
+  )
+}

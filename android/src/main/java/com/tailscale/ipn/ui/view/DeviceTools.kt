@@ -20,9 +20,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailscale.ipn.*
 import com.tailscale.ipn.R
 import com.tailscale.ipn.mdm.MDMSettings
+import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.notifier.Notifier
+import com.tailscale.ipn.ui.viewModel.AccountMutations
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 import com.tailscale.ipn.ui.viewModel.deviceListUpdates
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +38,8 @@ internal val LocalToolsOwner = compositionLocalOf<String?> { null }
 internal fun DeviceBookmarks(node: Tailcfg.Node) {
   val owner = LocalToolsOwner.current ?: return
   val id = node.StableID.takeIf { it.isNotBlank() } ?: return
-  val entries = toolConfig(owner).links[id].orEmpty()
+  val config = toolConfig(owner) ?: return Hint(stringResource(R.string.tools_read_error))
+  val entries = config.links[id].orEmpty()
   val context = LocalContext.current
   val failure = rememberWriteFailure()
   val launchFailure = rememberLaunchFailure()
@@ -155,7 +158,7 @@ internal fun FavoriteExits(vm: MainViewModel) {
   val profile by vm.loggedInUser.collectAsStateWithLifecycle()
   val owner = accountKey(profile) ?: return
   if (MDMSettings.isMDMConfigured) return
-  val ids = toolConfig(owner).exits
+  val ids = toolConfig(owner)?.exits ?: return
   if (ids.isEmpty()) return
   val nodes by rememberExitNodes()
   val prefs by Notifier.prefs.collectAsStateWithLifecycle()
@@ -178,20 +181,49 @@ internal fun FavoriteExits(vm: MainViewModel) {
         }
   }
   result
+      ?.message
       ?.takeIf { it == R.string.tools_route_failed || it == R.string.tools_review }
       ?.let { Hint(stringResource(it)) }
 }
 
+// Presets need a concrete peer ID when an exit is active.
+internal fun Ipn.Prefs?.forRoutePreset() = this?.takeUnless { it.waitingForExitNode }
+
+// The open dialog belongs to the account that displayed it. The owner check can
+// suspend while a switch, policy update or route change invalidates that screen.
+internal suspend fun routePresetPrefs(
+    owner: String,
+    currentOwner: suspend () -> String? = ::activeAccount,
+    ready: () -> Boolean = {
+      !MDMSettings.isMDMConfigured &&
+          !RoutingProfiles.busy.value &&
+          Notifier.state.value == Ipn.State.Running &&
+          App.get().hasActiveVpn()
+    },
+    prefs: () -> Ipn.Prefs? = { Notifier.prefs.value },
+): Ipn.Prefs? {
+  val mutation = AccountMutations.state.value
+  if (
+      mutation.busy ||
+          currentOwner() != owner ||
+          mutation !== AccountMutations.state.value ||
+          !ready()
+  )
+      return null
+  return prefs().forRoutePreset()
+}
+
 @Composable
 internal fun ProfilePanel(owner: String, exits: () -> Unit) {
-  val config = toolConfig(owner)
+  val config = toolConfig(owner) ?: return Hint(stringResource(R.string.tools_read_error))
   val nodes by rememberExitNodes()
   val prefs by Notifier.prefs.collectAsStateWithLifecycle()
   val busy by RoutingProfiles.busy.collectAsStateWithLifecycle()
   val result by RoutingProfiles.result.collectAsStateWithLifecycle()
-  var saving by remember { mutableStateOf(false) }
-  var choosing by remember { mutableStateOf(false) }
-  var choice by remember { mutableStateOf<RoutePreset?>(null) }
+  val canSave = !busy && prefs.forRoutePreset() != null
+  var saving by remember(owner) { mutableStateOf(false) }
+  var choosing by remember(owner) { mutableStateOf(false) }
+  var choice by remember(owner) { mutableStateOf<RoutePreset?>(null) }
   SectionLabel(R.string.tools_exits)
   Panel {
     WaymeshLink(
@@ -257,16 +289,19 @@ internal fun ProfilePanel(owner: String, exits: () -> Unit) {
     if (config.profiles.size < 12)
         TextButton(
             onClick = { saving = true },
-            enabled = !busy && prefs != null,
+            enabled = canSave,
             modifier = Modifier.padding(horizontal = 8.dp),
         ) {
           Text(stringResource(R.string.tools_save_profile))
         }
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    result?.let { Hint(stringResource(it)) }
+    result?.let { Hint(stringResource(it.message)) }
   }
   if (saving) {
+    val scope = rememberCoroutineScope()
+    val failure = rememberWriteFailure()
     var name by remember { mutableStateOf("") }
+    var checking by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = { saving = false },
         title = { Text(stringResource(R.string.tools_save_profile)) },
@@ -274,6 +309,7 @@ internal fun ProfilePanel(owner: String, exits: () -> Unit) {
           OutlinedTextField(
               name,
               { name = it.take(48) },
+              enabled = !checking,
               singleLine = true,
               label = { Text(stringResource(R.string.tools_name)) },
           )
@@ -281,16 +317,27 @@ internal fun ProfilePanel(owner: String, exits: () -> Unit) {
         confirmButton = {
           TextButton(
               enabled =
-                  name.isNotBlank() &&
-                      config.profiles.none { it.name == name.trim() } &&
-                      prefs != null,
+                  !checking &&
+                      canSave &&
+                      name.isNotBlank() &&
+                      config.profiles.none { it.name == name.trim() },
               onClick = {
-                prefs?.let { p ->
-                  Everyday.edit(owner) {
-                    it.copy(profiles = it.profiles + currentRoute(name.trim(), p))
+                if (checking) return@TextButton
+                checking = true
+                val title = name.trim()
+                scope.launch {
+                  val current = routePresetPrefs(owner)
+                  if (!saving) return@launch
+                  checking = false
+                  if (current == null) {
+                    failure()
+                    return@launch
                   }
+                  Everyday.edit(owner) {
+                    it.copy(profiles = it.profiles + currentRoute(title, current))
+                  }
+                  saving = false
                 }
-                saving = false
               },
           ) {
             Text(stringResource(R.string.save))

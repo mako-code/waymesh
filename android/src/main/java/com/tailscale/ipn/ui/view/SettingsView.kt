@@ -24,6 +24,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.BuildConfig
@@ -77,8 +78,14 @@ fun SettingsView(
   val user by mainViewModel.loggedInUser.collectAsStateWithLifecycle()
   val managedByOrganization by mainViewModel.managedByOrganization.collectAsStateWithLifecycle()
   val isAdmin by settingsViewModel.isAdmin.collectAsStateWithLifecycle()
-  val tailnetLockEnabled by settingsViewModel.tailNetLockEnabled.collectAsStateWithLifecycle()
+  val prefs by mainViewModel.prefs.collectAsStateWithLifecycle()
+  val tailnetLockState by
+      settingsViewModel.tailnetLockState.collectAsStateWithLifecycle(
+          initialValue = null,
+          minActiveState = Lifecycle.State.RESUMED,
+      )
   val dns by dnsModel.uiState.collectAsStateWithLifecycle()
+  val isMDMConfigured by settingsViewModel.isMDMConfiguredFlow.collectAsStateWithLifecycle()
   val isClientRemoteLoggingEnabled by
       settingsViewModel.isClientRemoteLoggingEnabled.collectAsStateWithLifecycle()
   val exit by mainViewModel.exitStatus.collectAsStateWithLifecycle()
@@ -89,15 +96,17 @@ fun SettingsView(
 
   val update by Updater.state.collectAsStateWithLifecycle()
 
-  var showDisableLoggingDialog by remember { mutableStateOf(false) }
+  var showDisableLoggingDialog by
+      remember(isMDMConfigured, isClientRemoteLoggingEnabled) { mutableStateOf(false) }
 
   SettingsScreen(
       state =
           SettingsUIState(
               user = user,
               isAdmin = isAdmin,
+              showAdminConsole = isAdmin && canOpenAdminConsole(prefs),
               managedByOrganization = managedByOrganization.value,
-              tailnetLockEnabled = tailnetLockEnabled,
+              tailnetLockSubtitle = tailnetLockState?.let { stringResource(it.title) },
               dnsTitle = dns.enablementState.title,
               isVPNPrepared = isVPNPrepared,
               showExit =
@@ -115,11 +124,11 @@ fun SettingsView(
                   },
               showTailnetLock = showTailnetLock.value == ShowHide.Show,
               showSubnetRouting = useTailscaleSubnets.value == AlwaysNeverUserDecides.UserDecides,
-              isClientRemoteLoggingEnabled = isClientRemoteLoggingEnabled,
-              isMDMConfigured = MDMSettings.isMDMConfigured,
+              isClientRemoteLoggingEnabled = isMDMConfigured || isClientRemoteLoggingEnabled,
+              isMDMConfigured = isMDMConfigured,
               isDebugBuild = BuildConfig.DEBUG,
               appVersion = AppVersion.Short(),
-              showUpdates = remember { Updater.isSupported(context) },
+              showUpdates = remember(context, isMDMConfigured) { Updater.isSupported(context) },
               update =
                   update.release?.let {
                     stringResource(R.string.update_available_short, it.version)
@@ -127,22 +136,26 @@ fun SettingsView(
           ),
       nav = settingsNav,
       isTv = isAndroidTV(),
-      toggleIsClientRemoteLoggingEnabled = settingsViewModel::toggleIsClientRemoteLoggingEnabled,
-      showDisableLoggingDialog = { showDisableLoggingDialog = true },
-      openAdmin = {
-        try {
-          androidx.browser.customtabs.CustomTabsIntent.Builder()
-              .setShowTitle(true)
-              .setDefaultColorSchemeParams(colors)
-              .build()
-              .launchUrl(context, Links.ADMIN_URL.toUri())
-        } catch (_: android.content.ActivityNotFoundException) {
-          runCatching { handler.openUri(Links.ADMIN_URL) }.onFailure { failure() }
-        }
+      onLoggingToggle = { enabled ->
+        if (enabled) settingsViewModel.setClientRemoteLoggingEnabled(true)
+        else showDisableLoggingDialog = true
       },
+      openAdmin = open@{
+            if (!settingsViewModel.isAdmin.value || !canOpenAdminConsole(mainViewModel.prefs.value))
+                return@open
+            try {
+              androidx.browser.customtabs.CustomTabsIntent.Builder()
+                  .setShowTitle(true)
+                  .setDefaultColorSchemeParams(colors)
+                  .build()
+                  .launchUrl(context, Links.ADMIN_URL.toUri())
+            } catch (_: android.content.ActivityNotFoundException) {
+              runCatching { handler.openUri(Links.ADMIN_URL) }.onFailure { failure() }
+            }
+          },
   )
 
-  if (showDisableLoggingDialog) {
+  if (showDisableLoggingDialog && !isMDMConfigured && isClientRemoteLoggingEnabled) {
     AlertDialog(
         onDismissRequest = { showDisableLoggingDialog = false },
         title = { Text(stringResource(R.string.client_remote_logging_disable_confirm_title)) },
@@ -151,7 +164,7 @@ fun SettingsView(
           TextButton(
               onClick = {
                 showDisableLoggingDialog = false
-                settingsViewModel.toggleIsClientRemoteLoggingEnabled()
+                settingsViewModel.setClientRemoteLoggingEnabled(false)
               },
           ) {
             Text(
@@ -172,8 +185,9 @@ fun SettingsView(
 private data class SettingsUIState(
     val user: IpnLocal.LoginProfile?,
     val isAdmin: Boolean,
+    val showAdminConsole: Boolean,
     val managedByOrganization: String?,
-    val tailnetLockEnabled: Boolean?,
+    val tailnetLockSubtitle: String?,
     val dnsTitle: Int,
     val isVPNPrepared: Boolean,
     val showExit: Boolean = false,
@@ -193,8 +207,7 @@ private fun SettingsScreen(
     state: SettingsUIState,
     nav: SettingsNav,
     isTv: Boolean,
-    toggleIsClientRemoteLoggingEnabled: () -> Unit,
-    showDisableLoggingDialog: () -> Unit,
+    onLoggingToggle: (Boolean) -> Unit,
     openAdmin: () -> Unit,
 ) {
   SettingsPage(R.string.settings_title, nav.onNavigateBackHome, isTv = isTv) {
@@ -215,7 +228,7 @@ private fun SettingsScreen(
                         actionState = UserActionState.NAV,
                         onClick = nav.onNavigateToUserSwitcher,
                     )
-                if (state.isAdmin) {
+                if (state.showAdminConsole) {
                   androidx.compose.material3.HorizontalDivider(
                       color = MaterialTheme.colorScheme.outlineVariant,
                   )
@@ -251,9 +264,7 @@ private fun SettingsScreen(
                     R.drawable.wm_shield,
                     R.string.tailnet_lock,
                     nav.onNavigateToTailnetLock,
-                    state.tailnetLockEnabled?.let {
-                      stringResource(if (it) R.string.enabled else R.string.disabled)
-                    },
+                    state.tailnetLockSubtitle,
                 )
           }
         }
@@ -300,10 +311,7 @@ private fun SettingsScreen(
                     ),
                 isOn = state.isClientRemoteLoggingEnabled,
                 enabled = !state.isMDMConfigured,
-                onToggle = {
-                  if (state.isClientRemoteLoggingEnabled) showDisableLoggingDialog()
-                  else toggleIsClientRemoteLoggingEnabled()
-                },
+                onToggle = onLoggingToggle,
             )
           }
         }
@@ -342,10 +350,7 @@ private fun SettingsScreen(
             Lists.ItemDivider()
             ListItemText(
                 R.string.tailnet_lock,
-                subtitle =
-                    state.tailnetLockEnabled?.let {
-                      stringResource(if (it) R.string.enabled else R.string.disabled)
-                    },
+                subtitle = state.tailnetLockSubtitle,
                 onClick = nav.onNavigateToTailnetLock,
             )
           }
@@ -364,13 +369,7 @@ private fun SettingsScreen(
                   ),
               isOn = state.isClientRemoteLoggingEnabled,
               enabled = !state.isMDMConfigured,
-              onToggle = {
-                if (state.isClientRemoteLoggingEnabled) {
-                  showDisableLoggingDialog()
-                } else {
-                  toggleIsClientRemoteLoggingEnabled()
-                }
-              },
+              onToggle = onLoggingToggle,
           )
 
           state.managedByOrganization?.let {
@@ -416,8 +415,9 @@ private fun SettingsPreview() {
             SettingsUIState(
                 user = null,
                 isAdmin = true,
+                showAdminConsole = true,
                 managedByOrganization = "Tails and Scales Inc.",
-                tailnetLockEnabled = true,
+                tailnetLockSubtitle = stringResource(R.string.enabled),
                 dnsTitle = R.string.using_tailscale_dns,
                 isVPNPrepared = true,
                 showTailnetLock = true,
@@ -450,8 +450,7 @@ private fun SettingsPreview() {
                 onNavigateBackHome = {},
             ),
         isTv = false,
-        toggleIsClientRemoteLoggingEnabled = {},
-        showDisableLoggingDialog = {},
+        onLoggingToggle = {},
         openAdmin = {},
     )
   }

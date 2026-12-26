@@ -51,16 +51,17 @@ func (app *App) CallLocalAPIMultipart(timeoutMillis int, method, endpoint string
 	mw := multipart.NewWriter(w)
 	header := make(http.Header)
 	header.Set("Content-Type", mw.FormDataContentType())
-	// A write failure reaches the LocalAPI handler as a body read error, and
-	// callLocalAPI closes r when it returns, which stops the writer.
+	// Closing r stops a blocked write. Cancel the active part too, since the
+	// writer may instead be blocked reading from the provider.
+	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
-		w.CloseWithError(writeMultipart(mw, parts))
+		w.CloseWithError(writeMultipart(ctx, mw, parts))
 	}()
-	return app.callLocalAPI(timeoutMillis, method, endpoint, header, r)
+	return app.callLocalAPI(timeoutMillis, method, endpoint, header, &inputStreamReader{r, cancel})
 }
 
 // writeMultipart writes parts to mw and closes every part body.
-func writeMultipart(mw *multipart.Writer, parts FileParts) error {
+func writeMultipart(ctx context.Context, mw *multipart.Writer, parts FileParts) error {
 	var err error
 	for i := int32(0); i < parts.Len(); i++ {
 		part := parts.Get(i)
@@ -68,7 +69,7 @@ func writeMultipart(mw *multipart.Writer, parts FileParts) error {
 			part.Body.Close()
 			continue
 		}
-		err = writePart(mw, part)
+		err = writePart(ctx, mw, part)
 	}
 	if err != nil {
 		return err
@@ -79,9 +80,7 @@ func writeMultipart(mw *multipart.Writer, parts FileParts) error {
 	return nil
 }
 
-func writePart(mw *multipart.Writer, part *FilePart) error {
-	body := adaptInputStream(part.Body)
-	defer body.Close()
+func writePart(ctx context.Context, mw *multipart.Writer, part *FilePart) error {
 	contentType := "application/octet-stream"
 	if part.ContentType != "" {
 		contentType = part.ContentType
@@ -94,8 +93,13 @@ func writePart(mw *multipart.Writer, part *FilePart) error {
 	header.Set("Content-Length", strconv.FormatInt(part.ContentLength, 10))
 	p, err := mw.CreatePart(header)
 	if err != nil {
+		part.Body.Close()
 		return fmt.Errorf("CreatePart: %w", err)
 	}
+	body := adaptInputStream(part.Body)
+	defer body.Close()
+	stop := context.AfterFunc(ctx, func() { body.Close() })
+	defer stop()
 	if _, err := io.Copy(p, body); err != nil {
 		return fmt.Errorf("Copy: %w", err)
 	}
@@ -107,9 +111,13 @@ func (app *App) NotifyPolicyChanged() {
 }
 
 func (app *App) SetClientLoggingEnabled(enabled bool) {
-	if lg := app.logger.Load(); lg != nil {
-		lg.SetEnabled(enabled)
+	app.logMu.Lock()
+	defer app.logMu.Unlock()
+	if app.logger == nil {
+		app.pendingLogging = &enabled
+		return
 	}
+	app.logger.SetEnabled(enabled)
 }
 
 func (app *App) EditPrefs(prefs ipn.MaskedPrefs) (LocalAPIResponse, error) {
@@ -132,13 +140,14 @@ func (app *App) callLocalAPI(timeoutMillis int, method, endpoint string, header 
 		}
 	}()
 
-	app.ready.Wait()
-
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(uint64(timeoutMillis)*uint64(time.Millisecond)))
 	defer cancel()
 
 	if body != nil {
 		defer body.Close()
+	}
+	if err := app.waitReady(ctx); err != nil {
+		return nil, err
 	}
 
 	// Logout forwards this context to the control-plane registration request.
@@ -157,10 +166,10 @@ func (app *App) callLocalAPI(timeoutMillis int, method, endpoint string, header 
 		})
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
-	maps.Copy(req.Header, header)
 	if err != nil {
 		return nil, fmt.Errorf("error creating new request for %s: %w", endpoint, err)
 	}
+	maps.Copy(req.Header, header)
 	deadline, _ := ctx.Deadline()
 	pipeReader, pipeWriter := net.Pipe()
 	pipeReader.SetDeadline(deadline)

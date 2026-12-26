@@ -3,6 +3,9 @@
 
 package com.tailscale.ipn.ui.viewModel
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.ui.dataSource.PeerDetailsDataSource
 import com.tailscale.ipn.ui.model.Favorites
@@ -12,6 +15,7 @@ import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.util.PeerSet
 import com.tailscale.ipn.ui.util.flag
 import com.tailscale.ipn.ui.util.withPinnedSection
+import com.tailscale.ipn.ui.view.refreshPeerTimes
 import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -23,6 +27,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -30,6 +35,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.*
 import org.junit.Test
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 
 class DeviceListUpdatesTest {
@@ -60,6 +66,50 @@ class DeviceListUpdatesTest {
     assertEquals(listOf(self), changed.all)
     assertEquals(listOf(peer), original.all)
     assertTrue(HomeDevices(null, emptyList()).all.isEmpty())
+  }
+
+  @Test
+  fun searchResultsBelongToTheProfileThatBuiltTheIndex() {
+    val groups = listOf(PeerSet(1, null, listOf(peer)))
+    val results = SearchPeers(self.StableID, groups)
+    assertSame(groups, results.groupsFor(self.StableID))
+    assertTrue(results.groupsFor(null).isEmpty())
+    assertTrue(results.groupsFor("other").isEmpty())
+    // StateFlow must publish the new identity even with identical matching rows.
+    val switched = SearchPeers("other", groups)
+    assertNotEquals(results, switched)
+    assertSame(groups, switched.groupsFor("other"))
+  }
+
+  @Test
+  fun pendingDeviceActionsRecheckTheRawMapBeforeTheListRecomposes() {
+    val state = MutableStateFlow(Ipn.State.Running)
+    val map = MutableStateFlow<Netmap.NetworkMap?>(initial)
+    val vm =
+        mock<MainViewModel> {
+          on { ipnState } doReturn state
+          on { netmap } doReturn map
+          on { selfNode } doReturn MutableStateFlow(self)
+          on { isVpnActive } doReturn MutableStateFlow(false)
+        }
+    val renderedId = self.StableID
+    val select = { vm.peerForAction(renderedId, peer.StableID) }
+    assertSame(peer, select())
+    assertSame(self, vm.peerForAction(renderedId, self.StableID))
+    assertNull(vm.peerForAction(null, peer.StableID))
+
+    state.value = Ipn.State.NoState
+    assertNull(select())
+    map.value = initial.copy(SelfNode = self.copy(StableID = "another"))
+    state.value = Ipn.State.Running
+    assertNull(select())
+    map.value = null
+    assertNull(select())
+    map.value = initial.copy(Peers = emptyList())
+    assertNull(select())
+    val updated = peer.copy(Name = "renamed")
+    map.value = initial.copy(Peers = listOf(updated))
+    assertSame(updated, select())
   }
 
   @Test
@@ -166,6 +216,49 @@ class DeviceListUpdatesTest {
   }
 
   @Test
+  fun selfRequiresALiveTunnelEvenWhenTheRetainedMapSaysOnline() {
+    val retained = initial.copy(SelfNode = self.copy(Online = true))
+    val local = retained.selectionFor(self.StableID)!!
+    assertTrue(local.connected(Ipn.State.Running, true))
+    assertFalse(local.connected(Ipn.State.Stopped, true))
+    assertFalse(local.connected(Ipn.State.Running, false))
+    assertTrue(initial.selectionFor(self.StableID)!!.connected(Ipn.State.Running, true))
+    assertTrue(retained.selectionFor(peer.StableID)!!.connected(Ipn.State.Stopped, false))
+    val offline = initial.copy(Peers = listOf(peer.copy(Online = false)))
+    assertFalse(offline.selectionFor(peer.StableID)!!.connected(Ipn.State.Running, true))
+  }
+
+  @Test
+  @OptIn(ExperimentalCoroutinesApi::class)
+  fun relativeTimesRefreshEachMinuteAndImmediatelyOnResume() = runTest {
+    val dispatcher = UnconfinedTestDispatcher(testScheduler)
+    val owner =
+        object : LifecycleOwner {
+          override val lifecycle = LifecycleRegistry.createUnsafe(this)
+        }
+    val lifecycle = owner.lifecycle
+    Dispatchers.setMain(dispatcher)
+    try {
+      var refreshes = 0
+      launch(dispatcher) { lifecycle.refreshPeerTimes { refreshes++ } }
+      lifecycle.currentState = Lifecycle.State.RESUMED
+      assertEquals(1, refreshes)
+      advanceTimeBy(60_000)
+      runCurrent()
+      assertEquals(2, refreshes)
+      lifecycle.currentState = Lifecycle.State.STARTED
+      advanceTimeBy(120_000)
+      runCurrent()
+      assertEquals(2, refreshes)
+      lifecycle.currentState = Lifecycle.State.RESUMED
+      assertEquals(3, refreshes)
+    } finally {
+      lifecycle.currentState = Lifecycle.State.DESTROYED
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
   @OptIn(ExperimentalCoroutinesApi::class)
   fun homeKeepsItsRowsWhileTheAppIsInTheBackground() = runTest {
     val rows = MutableStateFlow("rows").stateIn(backgroundScope, RetainedDevices, "")
@@ -203,30 +296,58 @@ class DeviceListUpdatesTest {
     assertTrue(stalled.value)
   }
 
+  private class DetailsSource(initial: Netmap.NetworkMap? = null) : PeerDetailsDataSource {
+    override val netmap = MutableStateFlow(initial)
+    override val state = MutableStateFlow(Ipn.State.Running)
+    override val vpnActive = MutableStateFlow(true)
+    override val favorites = MutableStateFlow<Favorites?>(null)
+    override val isWritingFavorites = MutableStateFlow(false)
+
+    override fun toggleFavorite(id: String) = Unit
+  }
+
   @Test
   @OptIn(ExperimentalCoroutinesApi::class)
   fun missingDeviceIsNotReportedBeforeTheMapArrives() = runTest {
     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-    val map = MutableStateFlow<Netmap.NetworkMap?>(null)
-    val source =
-        object : PeerDetailsDataSource {
-          override val netmap = map
-          override val favorites = MutableStateFlow<Favorites?>(null)
-          override val isWritingFavorites = MutableStateFlow(false)
-
-          override fun toggleFavorite(id: String) = Unit
-        }
+    val source = DetailsSource()
     val vm = PeerDetailsViewModel(peer.StableID, mock(), source)
     try {
       assertNull(vm.selection.value)
       assertFalse(vm.hasMap.value)
-      map.value = initial
+      source.netmap.value = initial
       runCurrent()
       assertEquals(peer, vm.selection.value?.node)
-      map.value = initial.copy(Peers = emptyList())
+      source.netmap.value = initial.copy(Peers = emptyList())
       runCurrent()
       assertNull(vm.selection.value)
       assertTrue(vm.hasMap.value)
+    } finally {
+      vm.viewModelScope.cancel()
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
+  @OptIn(ExperimentalCoroutinesApi::class)
+  fun offlineDetailsAcceptLastSeenPatchesButIgnoreEndpointChanges() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    val offline = peer.copy(Online = false, LastSeen = "2026-03-01T10:00:00Z")
+    val before = initial.copy(Peers = listOf(offline))
+    val source = DetailsSource(before)
+    val vm = PeerDetailsViewModel(peer.StableID, mock(), source)
+    try {
+      val updated = offline.copy(LastSeen = "2026-03-01T10:05:00Z")
+      val after = before.copy(Peers = listOf(updated))
+      source.netmap.value = after
+      runCurrent()
+      assertSame(updated, vm.selection.value?.node)
+      assertEquals(listOf(before), listOf(before, after).asFlow().deviceListUpdates().toList())
+
+      val moved = updated.copy(Endpoints = listOf("192.0.2.1:2345"))
+      source.netmap.value = after.copy(Peers = listOf(moved))
+      runCurrent()
+      assertSame(updated, vm.selection.value?.node)
     } finally {
       vm.viewModelScope.cancel()
       Dispatchers.resetMain()

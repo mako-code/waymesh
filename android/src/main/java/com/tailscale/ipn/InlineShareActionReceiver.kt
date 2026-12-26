@@ -27,7 +27,7 @@ class InlineShareActivity : Activity() {
       val share = Notifier.inlineShareInbox.value.find { it.id == id } ?: return
       if (InlineShareConsumer.consume(this, share)) {
         Notifier.removeInlineShare(id)
-        TaildropNotifier.cancel(this, id)
+        TaildropNotifier.cancel(this, share)
       }
     } finally {
       // Theme.NoDisplay requires finishing before resume.

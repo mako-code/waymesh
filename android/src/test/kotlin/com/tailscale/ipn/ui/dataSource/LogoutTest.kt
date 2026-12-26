@@ -37,11 +37,185 @@ class LogoutTest {
 
   @Test
   fun aDisconnectedPhoneStaysDisconnectedAfterAnAccountSwitch() {
-    assertTrue(keepOffAfterSwitch(Ipn.State.Stopped, reconnect = false, held = false))
+    assertTrue(keepOffAfterSwitch(Ipn.State.Stopped, held = false, paused = false))
     // Disconnected, then signed out of this account.
-    assertTrue(keepOffAfterSwitch(Ipn.State.NeedsLogin, reconnect = false, held = true))
-    assertFalse(keepOffAfterSwitch(Ipn.State.NeedsLogin, reconnect = false, held = false))
-    assertFalse(keepOffAfterSwitch(Ipn.State.Running, reconnect = true, held = false))
+    assertTrue(keepOffAfterSwitch(Ipn.State.NeedsLogin, held = true, paused = false))
+    assertFalse(keepOffAfterSwitch(Ipn.State.NeedsLogin, held = false, paused = false))
+    assertFalse(keepOffAfterSwitch(Ipn.State.Running, held = false, paused = false))
+    assertTrue(keepOffAfterSwitch(Ipn.State.Running, held = true, paused = false))
+    assertTrue(keepOffAfterSwitch(Ipn.State.Starting, held = false, paused = true))
+  }
+
+  @Test
+  fun disconnectWhileTheSwitchReplyIsPendingKeepsTheDestinationOff() = runTest {
+    val response = CompletableDeferred<Result<String>>()
+    var held = false
+    var pauses = 0
+    val result = async {
+      switchAfterPause(
+          pause = {
+            pauses++
+            Result.success(false)
+          },
+          switch = { response.await() },
+          destinationIsCurrent = { error("unexpected profile read") },
+          reconnect = { error("late switch restarted the tunnel") },
+          keepOff = { keepOffAfterSwitch(Ipn.State.Running, held, paused = false) },
+      )
+    }
+    runCurrent()
+    assertEquals(1, pauses)
+    held = true
+    response.complete(Result.success("switched"))
+    assertEquals("switched", result.await().getOrThrow())
+    assertEquals(2, pauses)
+  }
+
+  @Test
+  fun pauseDuringLostReplyVerificationWinsEvenIfTheOriginalAccountIsCurrent() = runTest {
+    val timeout = IllegalStateException("timeout")
+    for (destination in listOf(true, false)) {
+      var paused = false
+      var pauses = 0
+      val result =
+          switchAfterPause(
+              pause = {
+                pauses++
+                Result.success(false)
+              },
+              switch = { Result.failure(timeout) },
+              destinationIsCurrent = {
+                paused = true
+                destination
+              },
+              reconnect = { error("restarted a paused tunnel") },
+              keepOff = { keepOffAfterSwitch(Ipn.State.Starting, held = false, paused) },
+          )
+      if (destination) {
+        assertEquals(2, pauses)
+        assertSame(timeout, (result.exceptionOrNull() as IncompleteProfileSwitch).cause)
+      } else {
+        assertEquals(1, pauses)
+        assertSame(timeout, result.exceptionOrNull())
+      }
+    }
+  }
+
+  @Test
+  fun failedOrRejectedPausePreventsAnAccountSwitch() = runTest {
+    suspend fun attempt(reply: Result<Boolean>) =
+        switchAfterPause(
+            pause = { reply },
+            switch = { error("unexpected switch") },
+            destinationIsCurrent = { error("unexpected profile read") },
+            reconnect = { error("unexpected reconnect") },
+            keepOff = { false },
+        )
+    val failure = IllegalStateException()
+    assertSame(failure, attempt(Result.failure(failure)).exceptionOrNull())
+    assertTrue(attempt(Result.success(true)).isFailure)
+  }
+
+  @Test
+  fun switchOnlyReportsSuccessWhenTheNewAccountAcceptsThePause() = runTest {
+    suspend fun attempt(reply: Result<Boolean>): Result<String> {
+      val steps = mutableListOf<String>()
+      val result =
+          switchAfterPause(
+              pause = {
+                steps.add("pause")
+                if (steps.size == 1) Result.success(false) else reply
+              },
+              switch = {
+                steps.add("switch")
+                Result.success("switched")
+              },
+              destinationIsCurrent = { error("unexpected profile read") },
+              reconnect = null,
+              keepOff = { true },
+          )
+      assertEquals(listOf("pause", "switch", "pause"), steps)
+      return result
+    }
+
+    val failure = IllegalStateException()
+    val failed = attempt(Result.failure(failure)).exceptionOrNull() as SwitchedProfileVpnFailure
+    assertSame(failure, failed.cause)
+    assertFalse(failed.reconnect)
+    val rejected = attempt(Result.success(true)).exceptionOrNull() as SwitchedProfileVpnFailure
+    assertFalse(rejected.reconnect)
+    assertEquals("switched", attempt(Result.success(false)).getOrThrow())
+  }
+
+  @Test
+  fun switchRestoresTheOriginalTunnelOnFailureAndReportsRejectedRestarts() = runTest {
+    var restarts = 0
+    suspend fun attempt(reply: Result<String>, accepted: Boolean) =
+        switchAfterPause(
+            pause = { Result.success(false) },
+            switch = { reply },
+            destinationIsCurrent = { false },
+            reconnect = {
+              restarts++
+              accepted
+            },
+            keepOff = { false },
+        )
+    val failure = IllegalStateException()
+    assertSame(failure, attempt(Result.failure(failure), true).exceptionOrNull())
+    assertEquals(1, restarts)
+    val rejected = attempt(Result.success("done"), false).exceptionOrNull()
+    assertTrue((rejected as SwitchedProfileVpnFailure).reconnect)
+    assertEquals("done", attempt(Result.success("done"), true).getOrThrow())
+    assertEquals(3, restarts)
+  }
+
+  @Test
+  fun failedSwitchPausesOnlyAConfirmedDestinationAndReportsPartialSuccess() = runTest {
+    val failure = IllegalStateException("reset failed")
+    suspend fun attempt(current: String?, rejected: Boolean = false): Throwable? {
+      val steps = mutableListOf<String>()
+      val result =
+          switchAfterPause(
+              pause = {
+                steps.add("pause")
+                Result.success(steps.size > 1 && rejected)
+              },
+              switch = {
+                steps.add("switch")
+                Result.failure(failure)
+              },
+              destinationIsCurrent = {
+                steps.add("verify")
+                current == "two"
+              },
+              reconnect = null,
+              keepOff = { true },
+          )
+      val expected = listOf("pause", "switch", "verify")
+      assertEquals(if (current == "two") expected + "pause" else expected, steps)
+      return result.exceptionOrNull()
+    }
+
+    assertSame(failure, attempt("one"))
+    assertSame(failure, attempt(null))
+    val partial = attempt("two") as IncompleteProfileSwitch
+    assertSame(failure, partial.cause)
+    val rejected = attempt("two", rejected = true) as SwitchedProfileVpnFailure
+    assertFalse(rejected.reconnect)
+  }
+
+  @Test
+  fun rejectedRestartAfterALostSwitchResponseReportsTheConfirmedSwitch() = runTest {
+    val result =
+        switchAfterPause(
+            pause = { Result.success(false) },
+            switch = { Result.failure(IllegalStateException("timeout")) },
+            destinationIsCurrent = { true },
+            reconnect = { false },
+            keepOff = { false },
+        )
+    assertTrue((result.exceptionOrNull() as SwitchedProfileVpnFailure).reconnect)
   }
 
   @Test

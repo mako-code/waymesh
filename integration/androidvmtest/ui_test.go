@@ -308,28 +308,74 @@ func swipeUp(t *testing.T, adb adbRunner) {
 	adb.shell(t, "input", "swipe", strconv.Itoa(w/2), strconv.Itoa(h*3/4), strconv.Itoa(w/2), strconv.Itoa(h/4))
 }
 
+func (field uiNode) sameInput(n uiNode) bool {
+	return n.Class == editTextClass && n.Enabled && n.Package == field.Package &&
+		n.ResourceID == field.ResourceID && n.Password == field.Password
+}
+
+func (n uiNode) settledAfter(last uiNode) bool {
+	return n.Bounds != "" && n.Bounds == last.Bounds && n.Focused == last.Focused && n.Text == last.Text
+}
+
 func typeInto(t *testing.T, adb adbRunner, field uiNode, text string) {
 	t.Helper()
-	// A page or dialog can still be moving when its field first appears, and a tap on the old
-	// position can miss it or close the dialog. Tap only where the field has come to rest.
-	var last string
+	// Wait for the page to settle before tapping and for the keyboard to finish
+	// moving the focused field before sending keys.
+	var last uiNode
 	pollUI(t, adb, "a focused text field", func(s uiScreen) bool {
-		n, ok := s.find(func(n uiNode) bool { return n.Class == editTextClass })
-		if !ok || n.Focused {
-			return ok
+		n, _ := s.find(field.sameInput)
+		if !n.settledAfter(last) {
+			last = n
+			return false
 		}
-		if n.Bounds == last {
-			tap(t, adb, n)
-			last = ""
-		} else {
-			last = n.Bounds
+		if n.Focused {
+			return true
 		}
+		tap(t, adb, n)
+		last = uiNode{}
 		return false
 	})
-	adb.shell(t, "input", "text", text)
-	waitForNode(t, adb, "the populated text field", func(n uiNode) bool {
-		return n.Class == editTextClass && (n.Text == text || (field.Password && n.Password && n.Text != "" && n.Text != field.Text))
-	})
+	send := func(value string) {
+		t.Helper()
+		// adb.shell logs its arguments, which can include an auth key.
+		if _, err := adb.runOutputAllowError("shell", "input", "text", value); err != nil {
+			t.Fatalf("entering text: %v", err)
+		}
+	}
+	send(text)
+	pollUI(t, adb, "the populated text field", completeTextEntry(field, text, func(suffix string) {
+		t.Log("text entry stopped at a prefix, entering the missing suffix once")
+		send(suffix)
+	}))
+}
+
+func completeTextEntry(field uiNode, text string, appendSuffix func(string)) func(uiScreen) bool {
+	var last uiNode
+	var appended bool
+	return func(s uiScreen) bool {
+		n, _ := s.find(field.sameInput)
+		settled := n.settledAfter(last)
+		last = n
+		if !n.Focused || n.Text == "" || n.Text == field.Text {
+			return false
+		}
+		if n.Text == text {
+			return true
+		}
+		if field.Password {
+			// Compose masks each character of the ASCII test key with a bullet.
+			// The control server checks the actual key.
+			return n.Text == strings.Repeat("•", len(text))
+		}
+		// On a busy emulator, input text can leave just "http:" in the field.
+		// Only continue a visible, exact prefix confirmed by two consecutive
+		// dumps. A subsequent dump must still show the complete value.
+		if settled && !appended && strings.HasPrefix(text, n.Text) {
+			appended = true
+			appendSuffix(text[len(n.Text):])
+		}
+		return false
+	}
 }
 
 // hideKeyboard presses BACK only while the keyboard shows, since BACK also closes a dialog.
@@ -399,7 +445,7 @@ func logUIDiagnostics(t *testing.T, adb adbRunner, last uiScreen, lastErr error)
 	if lastErr != nil {
 		t.Logf("last UI dump error: %v", lastErr)
 	}
-	if len(last.nodes) > 0 {
+	if len(last.nodes) > 0 && !last.has(func(n uiNode) bool { return n.Password }) {
 		var visible []string
 		for _, n := range last.nodes {
 			if n.Text != "" {
@@ -506,8 +552,8 @@ func TestNotResponding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if title, wait, ok := notResponding(s); !ok || title != "Pixel Launcher isn't responding" || wait.Text != "Close app" {
-		t.Errorf("notResponding = %q, %+v, %v; want the Pixel Launcher title and the Wait button", title, wait, ok)
+	if title, action, ok := notResponding(s); !ok || title != "Pixel Launcher isn't responding" || action.Text != "Close app" {
+		t.Errorf("notResponding = %q, %+v, %v; want the Pixel Launcher title and the Close app button", title, action, ok)
 	}
 	normal, err := parseUIDump(sampleUIDump)
 	if err != nil {

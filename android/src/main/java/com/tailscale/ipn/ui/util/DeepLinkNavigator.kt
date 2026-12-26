@@ -87,7 +87,7 @@ class DeepLinkNavigator(private val navController: NavHostController) {
   private fun pushDeviceDetail(identifier: String): Boolean {
     val node = Notifier.netmap.value?.findDevice(identifier)
     if (node == null) {
-      TSLog.d(TAG, "Deep link: device not found for '$identifier'")
+      TSLog.d(TAG, "Deep link: device not found")
       return false
     }
     navigateOverMain(PeerDetailsRoute(node.StableID))

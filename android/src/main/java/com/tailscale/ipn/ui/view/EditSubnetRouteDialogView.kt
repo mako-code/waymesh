@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.tailscale.ipn.R
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 
 /**
  * EditSubnetRouteDialogView is the content of the dialog that allows the user to add or edit a
@@ -85,14 +86,10 @@ fun EditSubnetRouteDialogView(
     }
   }
 
-  // When the dialog is opened, focus on the text field to present the keyboard auto-magically.
+  // Focus the field on open, leaving the user's selection alone when the window regains focus.
   val windowInfo = LocalWindowInfo.current
   LaunchedEffect(windowInfo) {
-    snapshotFlow { windowInfo.isWindowFocused }
-        .collect { isWindowFocused ->
-          if (isWindowFocused) {
-            focusRequester.requestFocus()
-          }
-        }
+    snapshotFlow { windowInfo.isWindowFocused }.first { it }
+    focusRequester.requestFocus()
   }
 }

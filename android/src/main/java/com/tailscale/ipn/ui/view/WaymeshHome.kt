@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.components.*
+import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.theme.motionAllowed
@@ -120,6 +121,10 @@ internal fun isTailscaleControl(url: String?): Boolean {
       control == "https://$LOGIN_HOST"
 }
 
+// NeedsMachineAuth can arrive before the first preferences snapshot identifies the server.
+internal fun canOpenAdminConsole(prefs: Ipn.Prefs?): Boolean =
+    prefs != null && isTailscaleControl(prefs.ControlURL)
+
 @Composable
 internal fun ApprovalLanding(self: Tailcfg.Node?, openAdmin: (String) -> Unit) {
   val scene = sceneClock(940)
@@ -146,7 +151,7 @@ internal fun ApprovalLanding(self: Tailcfg.Node?, openAdmin: (String) -> Unit) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
     )
-    if (isTailscaleControl(prefs?.ControlURL)) {
+    if (canOpenAdminConsole(prefs)) {
       Spacer(Modifier.height(28.dp))
       Box(Modifier.widthIn(max = 440.dp).liftIn(scene, .24f)) {
         PrimaryActionButton(

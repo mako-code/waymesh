@@ -5,7 +5,6 @@ package com.tailscale.ipn.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
@@ -44,23 +43,21 @@ fun BackArrow(
                 if (isFocused.value) MaterialTheme.colorScheme.surface else Color.Transparent,
             )
             .onFocusChanged { focusState -> isFocused.value = focusState.isFocused }
-            .focusable()
       } else {
         Modifier
       }
 
-  val iconModifier =
-      Modifier.clickable(
+  val backButton =
+      boxModifier.clickable(
           interactionSource = remember { MutableInteractionSource() },
           indication = ripple(bounded = false, radius = 24.dp),
           onClick = action,
       )
 
-  Box(modifier = boxModifier.padding(start = 8.dp, end = 8.dp)) {
+  Box(modifier = backButton.padding(start = 8.dp, end = 8.dp)) {
     Icon(
         Icons.AutoMirrored.Filled.ArrowBack,
         contentDescription = stringResource(R.string.back),
-        modifier = iconModifier,
     )
   }
 }

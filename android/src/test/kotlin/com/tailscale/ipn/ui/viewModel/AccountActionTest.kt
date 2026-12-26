@@ -5,17 +5,21 @@ package com.tailscale.ipn.ui.viewModel
 
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.ui.dataSource.LoginActionsDataSource
+import com.tailscale.ipn.ui.dataSource.LoginActionsDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.UserSwitcherDataSource
 import com.tailscale.ipn.ui.dataSource.deleteInactiveProfile
+import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.IpnLocal.LoginProfile
 import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.util.LoadingIndicator
+import com.tailscale.ipn.ui.view.ErrorDialogType
 import com.tailscale.ipn.util.TSLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -26,18 +30,25 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.isNull
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountActionTest {
   private val first = LoginProfile("one", "one", "", Tailcfg.UserProfile(), LocalUserID = "")
   private val second = first.copy(ID = "two", Name = "two")
+  private val blank = first.copy(ID = "")
 
   private class Source : UserSwitcherDataSource by mock<UserSwitcherDataSource>() {
     override val state = MutableStateFlow(Ipn.State.Running)
     override val netmap = MutableStateFlow<Netmap.NetworkMap?>(null)
+    val listReads = mutableListOf<(Result<List<LoginProfile>>) -> Unit>()
     val profileReads = mutableListOf<(Result<LoginProfile>) -> Unit>()
     val switches = mutableListOf<(Result<String>) -> Unit>()
+    var logouts = 0
     var adds = 0
     var addReply: ((Result<String>) -> Unit)? = null
     var addScope: CoroutineScope? = null
@@ -47,7 +58,13 @@ class AccountActionTest {
         onProfiles: (Result<List<LoginProfile>>) -> Unit,
         onCurrentProfile: (Result<LoginProfile>) -> Unit,
     ) {
+      listReads.add(onProfiles)
       profileReads.add(onCurrentProfile)
+    }
+
+    override fun logout(scope: CoroutineScope, completionHandler: (Result<String>) -> Unit) {
+      logouts++
+      completionHandler(Result.success(""))
     }
 
     override fun switchProfile(
@@ -65,29 +82,44 @@ class AccountActionTest {
     }
   }
 
+  private fun Source.resolve(current: LoginProfile) {
+    listReads.last()(Result.success(listOf(first, second)))
+    profileReads.last()(Result.success(current))
+  }
+
   @After fun reset() = Dispatchers.resetMain()
 
   @Test
   fun failedSwitchReleasesTheGateAndDuplicateTapsAreIgnored() = runTest {
     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
     val source = Source()
-    val vm = UserSwitcherViewModel(source, mock())
+    val vm = UserSwitcherViewModel(source, mock()) { backgroundScope }
+    val completions = mutableListOf<Result<String>>()
+    val failure = IllegalStateException()
     try {
-      var failures = 0
-      vm.switchProfile(first) { if (it.isFailure) failures++ }
+      runCurrent()
+      source.resolve(blank)
+      vm.switchProfile(first) { completions.add(it) }
       vm.switchProfile(second) { fail() }
       vm.addProfile { fail() }
       runCurrent()
       assertEquals(first.ID, vm.switchingTo.value)
       assertEquals(0, source.adds)
+      // The stop preceding a switch can trigger another read before the switch replies.
+      source.state.value = Ipn.State.Stopped
+      runCurrent()
+      assertEquals(AccountProfiles.Loading, vm.profiles.value)
+      vm.switchProfile(second) { fail() }
+      runCurrent()
       val reply = source.switches.single()
-      reply(Result.failure(IllegalStateException()))
+      reply(Result.failure(failure))
       reply(Result.success("late"))
       runCurrent()
-      assertEquals(1, failures)
+      assertSame(failure, completions.single().exceptionOrNull())
       assertNull(vm.switchingTo.value)
       assertFalse(LoadingIndicator.isBusy)
-      vm.switchProfile(second) {}
+      source.resolve(blank)
+      vm.switchProfile(second) { completions.add(it) }
       runCurrent()
       assertEquals(2, source.switches.size)
     } finally {
@@ -97,7 +129,80 @@ class AccountActionTest {
     assertFalse(LoadingIndicator.isBusy)
     source.switches.last()(Result.success("after Back"))
     runCurrent()
+    assertSame(failure, completions.single().exceptionOrNull())
     assertFalse(LoadingIndicator.isBusy)
+  }
+
+  @Test
+  fun backReleasesTheOverlayButOnlyBackendCompletionAllowsAnotherSwitch() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    val old = Source()
+    val original = UserSwitcherViewModel(old, mock()) { backgroundScope }
+    runCurrent()
+    old.resolve(first)
+    original.switchProfile(second) { fail("screen is gone") }
+    runCurrent()
+    original.viewModelScope.cancel()
+    runCurrent()
+    assertFalse(LoadingIndicator.isBusy)
+
+    val source = Source()
+    val reopened = UserSwitcherViewModel(source, mock()) { backgroundScope }
+    try {
+      runCurrent()
+      assertEquals(AccountProfiles.Loading, reopened.profiles.value)
+      reopened.switchProfile(first) { fail("overlapping switch") }
+      reopened.logout { fail("overlapping logout") }
+      runCurrent()
+      assertEquals(0, source.logouts)
+      assertTrue(source.switches.isEmpty())
+      assertFalse(LoadingIndicator.isBusy)
+
+      // Stopped to stopped may produce no other notification.
+      val finish = old.switches.single()
+      finish(Result.success(""))
+      runCurrent()
+      assertEquals(1, source.profileReads.size)
+      source.resolve(second)
+      val replies = mutableListOf<Result<String>>()
+      reopened.switchProfile(first) { replies.add(it) }
+      runCurrent()
+      finish(Result.failure(IllegalStateException("duplicate")))
+      runCurrent()
+      assertTrue(AccountMutations.state.value.busy)
+      assertTrue(LoadingIndicator.isBusy)
+      source.switches.single()(Result.success("done"))
+      runCurrent()
+      assertEquals("done", replies.single().getOrThrow())
+      assertFalse(AccountMutations.state.value.busy)
+      assertFalse(LoadingIndicator.isBusy)
+    } finally {
+      reopened.viewModelScope.cancel()
+    }
+  }
+
+  @Test
+  fun aRetainedScreenCannotLogOutTheNewAccountBeforeItsRefreshRuns() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    val source = Source()
+    val retained = UserSwitcherViewModel(source, mock()) { backgroundScope }
+    try {
+      runCurrent()
+      source.resolve(first)
+      // The switch finishes before the collector sees the new idle state.
+      AccountMutations.start(backgroundScope) { Result.success(Unit) }
+      retained.logout {}
+      runCurrent()
+      assertEquals(0, source.logouts)
+      assertEquals(AccountProfiles.Loading, retained.profiles.value)
+
+      source.resolve(second)
+      retained.logout {}
+      runCurrent()
+      assertEquals(1, source.logouts)
+    } finally {
+      retained.viewModelScope.cancel()
+    }
   }
 
   @Test
@@ -112,7 +217,10 @@ class AccountActionTest {
       assertEquals(2, source.profileReads.size)
       source.profileReads.last()(Result.success(second))
       source.profileReads.first()(Result.success(first))
-      assertEquals(second, vm.loggedInUser.value)
+      source.listReads.first()(Result.success(listOf(first)))
+      assertEquals(AccountProfiles.Loading, vm.profiles.value)
+      source.listReads.last()(Result.success(listOf(second)))
+      assertEquals(AccountProfiles.Ready(listOf(second), second), vm.profiles.value)
     } finally {
       vm.viewModelScope.cancel()
     }
@@ -127,13 +235,64 @@ class AccountActionTest {
     val vm = UserSwitcherViewModel(source, mock())
     try {
       runCurrent()
-      assertNull(vm.currentProfileId.value)
-      source.profileReads.last()(Result.success(first.copy(ID = "")))
-      assertEquals("", vm.currentProfileId.value)
-      source.profileReads.last()(Result.success(first))
-      assertEquals(first.ID, vm.currentProfileId.value)
+      assertEquals(AccountProfiles.Loading, vm.profiles.value)
+      source.resolve(first)
+      assertEquals(first, (vm.profiles.value as AccountProfiles.Ready).loggedInUser)
+      source.state.value = Ipn.State.Stopped
+      runCurrent()
+      assertEquals(AccountProfiles.Loading, vm.profiles.value)
+      val replies = mutableListOf<Result<String>>()
+      source.listReads.last()(Result.success(listOf(first)))
+      vm.logout { replies.add(it) }
+      runCurrent()
+      assertTrue(replies.single().isFailure)
       source.profileReads.last()(Result.failure(IllegalStateException()))
-      assertNull(vm.currentProfileId.value)
+      assertEquals(AccountProfiles.Failed, vm.profiles.value)
+      vm.logout { replies.add(it) }
+      runCurrent()
+      assertEquals(2, replies.size)
+      assertTrue(replies.last().isFailure)
+      assertEquals(0, source.logouts)
+      assertFalse(LoadingIndicator.isBusy)
+
+      vm.loadProfiles()
+      source.profileReads.last()(Result.success(blank))
+      assertEquals(AccountProfiles.Loading, vm.profiles.value)
+      source.listReads.last()(Result.success(emptyList()))
+      val loaded = vm.profiles.value as AccountProfiles.Ready
+      assertEquals("", loaded.current.ID)
+      assertNull(loaded.loggedInUser)
+      assertTrue(loaded.firstLogin)
+    } finally {
+      vm.viewModelScope.cancel()
+      TSLog.libtailscaleWrapper = logs
+    }
+  }
+
+  @Test
+  fun failedListClearsOldRowsAndRequiresRetryBeforeChoosingAddOrLogin() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    val logs = TSLog.libtailscaleWrapper
+    TSLog.libtailscaleWrapper = mock()
+    val source = Source()
+    val vm = UserSwitcherViewModel(source, mock())
+    try {
+      runCurrent()
+      source.resolve(first)
+      vm.loadProfiles()
+      source.listReads.last()(Result.failure(IllegalStateException()))
+      assertEquals(AccountProfiles.Failed, vm.profiles.value)
+      source.profileReads.last()(Result.success(blank))
+      assertEquals(AccountProfiles.Failed, vm.profiles.value)
+
+      vm.loadProfiles()
+      source.profileReads.last()(Result.success(blank))
+      assertEquals(AccountProfiles.Loading, vm.profiles.value)
+      source.listReads.last()(Result.success(listOf(second)))
+      val loaded = vm.profiles.value as AccountProfiles.Ready
+      assertEquals(listOf(second), loaded.users)
+      assertNull(loaded.loggedInUser)
+      assertFalse(loaded.firstLogin)
     } finally {
       vm.viewModelScope.cancel()
       TSLog.libtailscaleWrapper = logs
@@ -143,26 +302,160 @@ class AccountActionTest {
   @Test
   fun removalAsksTheEngineWhichAccountIsCurrent() {
     var deletes = 0
-    var reply: Result<String>? = null
-    fun remove(id: String, current: Result<LoginProfile>) =
-        deleteInactiveProfile(
-            id,
-            { it(current) },
-            {
-              deletes++
-              it(Result.success(""))
-            },
-        ) {
-          reply = it
-        }
-    remove("one", Result.success(first))
-    assertTrue(reply!!.isFailure)
-    remove("two", Result.failure(IllegalStateException()))
-    assertTrue(reply!!.isFailure)
+    fun remove(id: String, current: Result<LoginProfile>): Result<String> {
+      val replies = mutableListOf<Result<String>>()
+      deleteInactiveProfile(
+          id,
+          { it(current) },
+          { false },
+          {
+            deletes++
+            it(Result.success(""))
+          },
+      ) {
+        replies.add(it)
+      }
+      return replies.single()
+    }
+    assertTrue(remove("one", Result.success(first)).isFailure)
+    val error = IllegalStateException("profile read")
+    assertSame(error, remove("two", Result.failure(error)).exceptionOrNull())
     assertEquals(0, deletes)
-    remove("two", Result.success(first))
-    assertTrue(reply!!.isSuccess)
+    assertTrue(remove("two", Result.success(first)).isSuccess)
     assertEquals(1, deletes)
+  }
+
+  @Test
+  fun enrollmentWhileCheckingTheCurrentProfilePreventsRemoval() {
+    var managed = false
+    lateinit var reply: (Result<LoginProfile>) -> Unit
+    val completions = mutableListOf<Result<String>>()
+    deleteInactiveProfile(
+        second.ID,
+        { reply = it },
+        { managed },
+        { fail("unexpected delete") },
+    ) {
+      completions.add(it)
+    }
+    managed = true
+    reply(Result.success(first))
+    assertTrue(completions.single().isFailure)
+  }
+
+  @Test
+  fun backDuringFormProfileReadBlocksSwitchingThroughInteractiveLogin() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    val client = mock<Client>()
+    var connects = 0
+    var foregroundStarts = 0
+    val actions = LoginActionsDataSourceImpl({ client }, { foregroundStarts++ })
+    val form = CoroutineScope(coroutineContext + Job())
+    val screen = CoroutineScope(coroutineContext + Job())
+    val tracked =
+        TrackedLoginDataSource(BrowserLogin(screen), actions, actions, { connects++ }) {
+          backgroundScope
+        }
+    val source = Source()
+    val accounts = UserSwitcherViewModel(source, actions, { fail() }) { backgroundScope }
+    val server = "https://hs.example.com"
+    val logs = TSLog.libtailscaleWrapper
+    TSLog.libtailscaleWrapper = mock()
+    try {
+      runCurrent()
+      source.resolve(first)
+      tracked.loginWithCustomControlURL(form, server) { fail("form closed") }
+      assertTrue(AccountMutations.state.value.busy)
+      assertEquals(1, connects)
+      runCurrent()
+      val read = argumentCaptor<(Result<LoginProfile>) -> Unit>()
+      verify(client).currentProfile(read.capture())
+      form.cancel()
+      screen.cancel()
+      accounts.switchProfile(second) { fail("overlapping switch") }
+      runCurrent()
+      assertTrue(source.switches.isEmpty())
+      assertTrue(AccountMutations.state.value.busy)
+
+      read.firstValue(Result.success(first))
+      read.firstValue(Result.success(blank))
+      runCurrent()
+      val add = argumentCaptor<(Result<String>) -> Unit>()
+      verify(client).addProfile(add.capture())
+      assertEquals(0, foregroundStarts)
+      assertTrue(AccountMutations.state.value.busy)
+      add.firstValue(Result.success(""))
+      add.firstValue(Result.success("late"))
+      runCurrent()
+      val prefs = argumentCaptor<Ipn.MaskedPrefs>()
+      val start = argumentCaptor<(Result<Unit>) -> Unit>()
+      verify(client).editPrefsAndStart(prefs.capture(), isNull(), start.capture())
+      assertEquals(server, prefs.firstValue.ControlURL)
+      assertEquals(1, connects)
+      assertEquals(1, foregroundStarts)
+      assertTrue(AccountMutations.state.value.busy)
+
+      start.firstValue(Result.success(Unit))
+      start.firstValue(Result.success(Unit))
+      runCurrent()
+      val interactive = argumentCaptor<(Result<Unit>) -> Unit>()
+      verify(client).startLoginInteractive(interactive.capture())
+      assertTrue(AccountMutations.state.value.busy)
+      interactive.firstValue(Result.success(Unit))
+      runCurrent()
+      assertFalse(AccountMutations.state.value.busy)
+      source.resolve(blank)
+      accounts.switchProfile(second) {}
+      runCurrent()
+      interactive.firstValue(Result.failure(IllegalStateException("late")))
+      runCurrent()
+      assertTrue(AccountMutations.state.value.busy)
+      source.switches.single()(Result.success("done"))
+      runCurrent()
+      assertFalse(AccountMutations.state.value.busy)
+    } finally {
+      form.cancel()
+      screen.cancel()
+      accounts.viewModelScope.cancel()
+      TSLog.libtailscaleWrapper = logs
+    }
+  }
+
+  @Test
+  fun accountLoginClearsAnOldHoldButAnInteractiveTimeoutPreservesANewerDisconnect() = runTest {
+    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    val source = Source()
+    val client = mock<Client>()
+    var held = true
+    val actions = LoginActionsDataSourceImpl({ client }, { assertFalse(held) })
+    val vm = UserSwitcherViewModel(source, actions, { held = false }) { backgroundScope }
+    val logs = TSLog.libtailscaleWrapper
+    TSLog.libtailscaleWrapper = mock()
+    try {
+      runCurrent()
+      source.resolve(blank)
+      vm.login()
+      runCurrent()
+      val start = argumentCaptor<(Result<Unit>) -> Unit>()
+      verify(client).editPrefsAndStart(any(), isNull(), start.capture())
+      assertFalse(held)
+      held = true
+      vm.login()
+      start.firstValue(Result.success(Unit))
+      runCurrent()
+      val interactive = argumentCaptor<(Result<Unit>) -> Unit>()
+      verify(client).startLoginInteractive(interactive.capture())
+      assertTrue(AccountMutations.state.value.busy)
+      interactive.firstValue(Result.failure(IllegalStateException("timeout")))
+      runCurrent()
+      assertTrue(held)
+      assertFalse(AccountMutations.state.value.busy)
+      assertFalse(LoadingIndicator.isBusy)
+      assertEquals(ErrorDialogType.LOGIN_FAILED, vm.errorDialog.value)
+    } finally {
+      vm.viewModelScope.cancel()
+      TSLog.libtailscaleWrapper = logs
+    }
   }
 
   @Test
@@ -170,6 +463,7 @@ class AccountActionTest {
     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
     val source = Source()
     val logins = mutableListOf<CoroutineScope>()
+    lateinit var finishLogin: (Result<Unit>) -> Unit
     val actions =
         object : LoginActionsDataSource {
           override fun login(
@@ -179,16 +473,29 @@ class AccountActionTest {
               completionHandler: (Result<Unit>) -> Unit,
           ) {
             logins.add(scope)
+            finishLogin = completionHandler
           }
         }
-    val vm = UserSwitcherViewModel(source, actions) { backgroundScope }
-    vm.addProfile { fail() }
+    var connects = 0
+    val vm = UserSwitcherViewModel(source, actions, { connects++ }) { backgroundScope }
     runCurrent()
+    source.resolve(first)
+    vm.addProfile { fail() }
+    vm.login()
+    runCurrent()
+    assertEquals(1, connects)
     vm.viewModelScope.cancel()
     runCurrent()
     assertSame(backgroundScope, source.addScope)
     source.addReply!!(Result.success(""))
+    source.addReply!!(Result.success("duplicate"))
+    runCurrent()
     assertSame(backgroundScope, logins.single())
+    assertEquals(1, connects)
     assertFalse(LoadingIndicator.isBusy)
+    assertTrue(AccountMutations.state.value.busy)
+    finishLogin(Result.success(Unit))
+    runCurrent()
+    assertFalse(AccountMutations.state.value.busy)
   }
 }

@@ -16,7 +16,7 @@ DOCKER_IMAGE := waymesh-android-build-amd64-20261221-1
 # integration tests. Bump this tag when docker/Dockerfile.android-integration
 # or the required tool versions change, using:
 # tailscale-android-integration-amd64-YYYYMMDD-N
-ANDROID_INTEGRATION_DOCKER_IMAGE := waymesh-android-integration-amd64-20261213-2
+ANDROID_INTEGRATION_DOCKER_IMAGE := waymesh-android-integration-amd64-20261226-2
 export TS_USE_TOOLCHAIN=1
 
 # If set, additional comma-separated build tags passed to the libtailscale Go
@@ -216,9 +216,10 @@ build-unstripped-aar: tailscale.version $(GOBIN)/gomobile
 	mkdir -p $(dir $(ABS_UNSTRIPPED_AAR))
 	rm -f $(ABS_UNSTRIPPED_AAR)
 	# Align all ELF LOAD segments for Android devices with 16 KB pages.
+	set -e; tags=$$(./build-tags.sh); ldflags=$$(./version-ldflags.sh); \
 	$(GOBIN)/gomobile bind -trimpath -target $(GOMOBILE_TARGET) -androidapi 26 \
-		-tags "$$(./build-tags.sh) $(GOMOBILE_BUILD_TAGS)" \
-		-ldflags "-linkmode=external -extldflags=-Wl,-z,max-page-size=16384 $$(./version-ldflags.sh)" \
+		-tags "$$tags $(GOMOBILE_BUILD_TAGS)" \
+		-ldflags "-linkmode=external -extldflags=-Wl,-z,max-page-size=16384 $$ldflags" \
 		-o $(ABS_UNSTRIPPED_AAR) ./libtailscale || { echo "gomobile bind failed"; exit 1; }
 	@if [ ! -f $(ABS_UNSTRIPPED_AAR) ]; then \
 	    echo "Error: $(ABS_UNSTRIPPED_AAR) was not created"; exit 1; \
@@ -302,12 +303,18 @@ checkandroidsdk: ## Check that Android SDK is installed
 
 .PHONY: go-test
 go-test: ## Run the Go tests (excludes packages requiring Android NDK)
-	./tool/go test $$(./tool/go list ./... | grep -v '^github.com/tailscale/tailscale-android/libtailscale$$')
+	@set -e; packages=$$(./tool/go list ./...); \
+		packages=$$(printf '%s\n' "$$packages" | grep -Fxv 'github.com/tailscale/tailscale-android/libtailscale'); \
+		test -n "$$packages"; ./tool/go test $$packages
 	./tool/go test ./libtailscale/tunnelpolicy.go ./libtailscale/tunnelpolicy_test.go
 	./tool/go test ./libtailscale/multitun.go ./libtailscale/multitun_test.go
 	./tool/go test ./libtailscale/filestreams.go ./libtailscale/streamutil.go ./libtailscale/fileops.go ./libtailscale/fileops_test.go ./libtailscale/streamutil_test.go
 	./tool/go test ./libtailscale/nextdns.go ./libtailscale/nextdns_test.go
 	./tool/go test ./libtailscale/networkstatenotifier.go ./libtailscale/networkstatenotifier_test.go ./libtailscale/networkchange_test.go
+	./tool/go test ./libtailscale/app.go ./libtailscale/callbacks.go ./libtailscale/interfaces.go \
+		./libtailscale/networkstatenotifier.go ./libtailscale/localapi.go ./libtailscale/notifier.go \
+		./libtailscale/store.go ./libtailscale/syspolicy_handler.go ./libtailscale/fileops.go \
+		./libtailscale/filestreams.go ./libtailscale/streamutil.go ./libtailscale/app_test.go
 	@# The libtailscale package needs the NDK, so its tests run as file sets above.
 	@for f in libtailscale/*_test.go; do \
 		grep -q "\./$$f" $(firstword $(MAKEFILE_LIST)) || { echo "go-test does not run $$f"; exit 1; }; \
@@ -399,7 +406,7 @@ docker-run-build: docker-build-image docker-android-dir ## Build unsigned univer
 
 .PHONY: docker-tailscale-debug
 docker-tailscale-debug: docker-build-image docker-android-dir ## Build tailscale-debug.apk inside the docker env (stable signer across runs)
-	@docker run --rm $(DOCKER_RUN_VOLS) $(DOCKER_IMAGE) make tailscale-debug GOMOBILE_TARGET=$(GOMOBILE_TARGET)
+	@docker run --rm $(DOCKER_RUN_VOLS) $(DOCKER_IMAGE) make tailscale-debug GOMOBILE_TARGET=$(GOMOBILE_TARGET) DEBUG_APK="$(DEBUG_APK)"
 
 # Exercise the release code from this checkout, using a disposable test identity.
 .PHONY: docker-waymesh-smoke waymesh-smoke
@@ -420,6 +427,19 @@ sign-smoke:
 			--ks "$$temp/test.p12" --ks-pass pass:android --v4-signing-enabled false \
 			--out waymesh-smoke.apk android/build/outputs/apk/release/android-release-unsigned.apk
 
+# Each suite owns the same AVD and results. Its build must also be the only APK writer.
+VM_SUITES := android-integration-test android-smoke-test
+VM_GOALS := $(filter $(VM_SUITES) $(addsuffix -run,$(VM_SUITES)),$(MAKECMDGOALS))
+ifneq ($(VM_GOALS),)
+DEBUG_BUILD_GOALS := $(filter docker-tailscale-debug apk tailscale-debug $(DEBUG_APK) install run,$(MAKECMDGOALS))
+ifneq ($(words $(VM_GOALS) $(DEBUG_BUILD_GOALS)),1)
+$(error Run one Android emulator suite per invocation, separately from explicit debug builds)
+endif
+ifneq ($(filter /%,$(DEBUG_APK))$(filter ..,$(subst /, ,$(DEBUG_APK))),)
+$(error DEBUG_APK must be a path relative to the checkout)
+endif
+endif
+
 define run-androidvmtest
 	@rm -f $(ANDROID_TEST_SUMMARY) $(ANDROID_TEST_RESULTS)
 	@docker run --rm --device /dev/kvm \
@@ -439,18 +459,16 @@ define run-androidvmtest
 		/usr/local/bin/run-android-integration-test /workspace/$(DEBUG_APK) -artifacts -outputdir=/workspace/$(ANDROID_INTEGRATION_ARTIFACTS_DIR) $(1)
 endef
 
-.PHONY: android-integration-test
-android-integration-test: docker-tailscale-debug android-integration-test-run ## Build APK and run adb-backed Android integration tests in Docker
-
-.PHONY: android-integration-test-run
-android-integration-test-run: docker-build-android-integration-image docker-android-integration-dir ## Run adb-backed Android integration tests in Docker using existing APK
+.PHONY: android-integration-test android-integration-test-run
+android-integration-test: docker-tailscale-debug ## Build APK and run adb-backed Android integration tests in Docker
+android-integration-test-run: ## Run adb-backed Android integration tests in Docker using existing APK
+android-integration-test android-integration-test-run: docker-build-android-integration-image docker-android-integration-dir
 	$(call run-androidvmtest,-run '^TestAndroid' -skip '^TestAndroidSmoke$$')
 
-.PHONY: android-smoke-test
-android-smoke-test: docker-tailscale-debug android-smoke-test-run ## Build APK and run the Android UI smoke test in Docker
-
-.PHONY: android-smoke-test-run
-android-smoke-test-run: docker-build-android-integration-image docker-android-integration-dir ## Run the Android UI smoke test in Docker using existing APK
+.PHONY: android-smoke-test android-smoke-test-run
+android-smoke-test: docker-tailscale-debug ## Build APK and run the Android UI smoke test in Docker
+android-smoke-test-run: ## Run the Android UI smoke test in Docker using existing APK
+android-smoke-test android-smoke-test-run: docker-build-android-integration-image docker-android-integration-dir
 	# The wrapper caps automatic retries at five minutes. This stateful suite
 	# takes longer even on success. Preserve the first failure and recording;
 	# rerun the full job on a fresh emulator with the normal 30-minute limit.
@@ -469,8 +487,7 @@ clean: ## Remove build artifacts. Does not purge docker build envs. Use docker-r
 	@echo "Cleaning up old build artifacts"
 	-rm -rf android/build $(DEBUG_APK) $(LIBTAILSCALE_AAR) android/libs *.apk *.aab
 	@echo "Cleaning cached toolchain"
-	-rm -rf $(HOME)/.cache/tailscale-go{,.extracted}
-	-pkill -f gradle
+	-rm -rf "$(HOME)/.cache/tailscale-go" "$(HOME)/.cache/tailscale-go.extracted"
 	-rm tailscale.version
 
 .PHONY: help

@@ -88,7 +88,7 @@ class HardwareKeyStore() {
       // Already loaded.
       return
     }
-    val entry: KeyStore.Entry = keyStore.getEntry(id, null)
+    val entry: KeyStore.Entry? = keyStore.getEntry(id, null)
     if (entry !is KeyStore.PrivateKeyEntry) {
       throw NoSuchKeyException()
     }

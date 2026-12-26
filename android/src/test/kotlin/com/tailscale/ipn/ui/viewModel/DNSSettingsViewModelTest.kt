@@ -3,8 +3,14 @@
 
 package com.tailscale.ipn.ui.viewModel
 
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.Bundle
 import androidx.lifecycle.viewModelScope
+import com.tailscale.ipn.NetworkChangeCallback
+import com.tailscale.ipn.NextDns
 import com.tailscale.ipn.mdm.AlwaysNeverUserDecides
+import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.mdm.SettingState
 import com.tailscale.ipn.ui.dataSource.DNSSettingsDataSource
 import com.tailscale.ipn.ui.model.Ipn
@@ -14,6 +20,7 @@ import com.tailscale.ipn.util.TSLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -26,12 +33,17 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito.mock
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doNothing
+import org.mockito.kotlin.verifyNoInteractions
+import org.mockito.kotlin.whenever
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DNSSettingsViewModelTest {
@@ -221,6 +233,86 @@ class DNSSettingsViewModelTest {
   }
 
   @Test
+  fun enrollmentAloneHidesNextDnsAndBlocksStaleEditorActions() = runTest {
+    val storage = lazyOf(mock(SharedPreferences::class.java))
+    val managed = mock(Bundle::class.java)
+    whenever(managed.containsKey("ManagedByCaption")).thenReturn(true)
+    whenever(managed.getString("ManagedByCaption")).thenReturn("Example")
+    val original = if (MDMSettings.isMDMConfigured) mock(Bundle::class.java) else null
+    val previousPrivateDns = NetworkChangeCallback.namedPrivateDns.value
+    val previousProfile = NextDns.profile.value
+    try {
+      MDMSettings.loadFrom(storage, null)
+      NetworkChangeCallback.namedPrivateDns.value = false
+      NextDns.profile.value = "123456"
+      val (source, vm) = startWith(Tailcfg.DNSConfig())
+      try {
+        assertTrue(vm.uiState.value.showNextDns)
+        MDMSettings.loadFrom(storage, managed)
+        // The confirmation may arrive before Compose has dismissed the old editor.
+        val context = mock(Context::class.java)
+        NextDns.set(context, "abcdef")
+        NextDns.set(context, null)
+        verifyNoInteractions(context)
+        assertEquals("123456", NextDns.profile.value)
+        runCurrent()
+        assertFalse(vm.uiState.value.showNextDns)
+        assertFalse(vm.uiState.value.mdmHiddenFromUser)
+        assertEquals(DNSEnablementState.ENABLED, vm.uiState.value.enablementState)
+        NetworkChangeCallback.namedPrivateDns.value = true
+        runCurrent()
+        assertEquals(DNSEnablementState.ENABLED, vm.uiState.value.enablementState)
+        MDMSettings.loadFrom(storage, null)
+        runCurrent()
+        assertEquals(DNSEnablementState.PRIVATE, vm.uiState.value.enablementState)
+        assertTrue(vm.uiState.value.showNextDns)
+        assertTrue(source.requests.isEmpty())
+      } finally {
+        vm.viewModelScope.cancel()
+      }
+    } finally {
+      NextDns.profile.value = previousProfile
+      NetworkChangeCallback.namedPrivateDns.value = previousPrivateDns
+      MDMSettings.loadFrom(storage, original)
+    }
+  }
+
+  @Test
+  fun dnsChangeChecksTheReturnedValueEvenWhenPolicyChangesDuringTheWrite() = runTest {
+    val (source, vm) = startWith(Tailcfg.DNSConfig())
+    try {
+      for (enabled in listOf(true, false)) {
+        source.prefs.value = Ipn.Prefs(CorpDNS = !enabled)
+        val pending = async { vm.setCorpDNS(enabled) }
+        runCurrent()
+        val (mask, callback) = source.edits.removeFirst()
+        assertEquals(Ipn.MaskedPrefs(CorpDNSSet = true), mask)
+        assertEquals(enabled, mask.CorpDNS)
+        source.dnsSettingsPolicy.value =
+            SettingState(
+                if (enabled) AlwaysNeverUserDecides.Never else AlwaysNeverUserDecides.Always,
+                true,
+            )
+        callback(Result.success(Ipn.Prefs(CorpDNS = !enabled)))
+        assertTrue(pending.await().isFailure)
+        runCurrent()
+        assertEquals(!enabled, vm.uiState.value.useCorpDNS)
+        assertTrue(vm.setCorpDNS(enabled).isFailure)
+        assertTrue(source.edits.isEmpty())
+
+        source.dnsSettingsPolicy.value = SettingState(AlwaysNeverUserDecides.UserDecides, false)
+        val retry = async { vm.setCorpDNS(enabled) }
+        runCurrent()
+        val applied = Ipn.Prefs(CorpDNS = enabled)
+        source.edits.removeFirst().second(Result.success(applied))
+        assertSame(applied, retry.await().getOrThrow())
+      }
+    } finally {
+      vm.viewModelScope.cancel()
+    }
+  }
+
+  @Test
   fun preferenceDoesNotImplyWorkingDns() = runTest {
     val (source, vm) = startWith(Tailcfg.DNSConfig())
     try {
@@ -274,6 +366,7 @@ class DNSSettingsViewModelTest {
         MutableStateFlow<SelfNodeUpdate?>(SelfNodeUpdate(revision = 1, stableID = "A"))
 
     val requests = ArrayDeque<(Result<Tailcfg.DNSConfig>) -> Unit>()
+    val edits = ArrayDeque<Pair<Ipn.MaskedPrefs, (Result<Ipn.Prefs>) -> Unit>>()
 
     override fun dnsConfig(
         scope: CoroutineScope,
@@ -286,7 +379,9 @@ class DNSSettingsViewModelTest {
         scope: CoroutineScope,
         prefs: Ipn.MaskedPrefs,
         callback: (Result<Ipn.Prefs>) -> Unit,
-    ) = error("Unexpected editPrefs call")
+    ) {
+      edits.addLast(prefs to callback)
+    }
 
     fun publishSelfNodeUpdate(stableID: String?) {
       selfNodeUpdate.value =

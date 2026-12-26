@@ -6,6 +6,7 @@ package com.tailscale.ipn.ui.view
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -24,20 +25,19 @@ import com.tailscale.ipn.R
 import com.tailscale.ipn.ShareActivity
 import com.tailscale.ipn.ui.components.*
 import com.tailscale.ipn.ui.dataSource.TaildropDataSourceImpl
+import com.tailscale.ipn.ui.dataSource.currentTaildropSender
+import com.tailscale.ipn.ui.dataSource.taildropSenders
 import com.tailscale.ipn.ui.dataSource.withFailedSends
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 
 @Composable
-internal fun SendFilesButton(
-    modifier: Modifier = Modifier,
-    peerId: String? = null,
-    enabled: Boolean = true,
-) {
+internal fun rememberFilePicker(peerId: String? = null): () -> Unit {
   val context = LocalContext.current
   val files =
-      rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
-          uris: List<Uri> ->
+      rememberLauncherForActivityResult(
+          remember { ActivityResultContracts.OpenMultipleDocuments() },
+      ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
           val share =
               Intent(context, ShareActivity::class.java).apply {
@@ -51,14 +51,19 @@ internal fun SendFilesButton(
         }
       }
   val launchFailed = rememberLaunchFailure()
+  return {
+    try {
+      files.launch(arrayOf("*/*"))
+    } catch (_: ActivityNotFoundException) {
+      launchFailed()
+    }
+  }
+}
+
+@Composable
+internal fun SendFilesButton(modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
   Button(
-      onClick = {
-        try {
-          files.launch(arrayOf("*/*"))
-        } catch (_: ActivityNotFoundException) {
-          launchFailed()
-        }
-      },
+      onClick = onClick,
       modifier = modifier.heightIn(min = 50.dp),
       enabled = enabled,
   ) {
@@ -74,18 +79,22 @@ fun TransferView(vm: MainViewModel, openDirectory: () -> Unit, back: () -> Unit)
   val pending by vm.pendingTaildrop.pendingItems.collectAsStateWithLifecycle()
   val reported by Notifier.outgoingFiles.collectAsStateWithLifecycle()
   val failed by TaildropDataSourceImpl.failedSends.sends.collectAsStateWithLifecycle()
-  val netmap by Notifier.netmap.collectAsStateWithLifecycle()
-  val sender = netmap?.SelfNode?.StableID
+  val senders = remember { Notifier.netmap.taildropSenders() }
+  val sender by
+      senders.collectAsStateWithLifecycle(initialValue = Notifier.netmap.currentTaildropSender())
   val outgoing =
       remember(reported, failed, sender) {
         withFailedSends(reported.orEmpty(), failed, sender).takeLast(10)
       }
   val active by vm.isVpnActive.collectAsStateWithLifecycle()
   val context = LocalContext.current
+  // The VPN can disconnect while the document picker is in front of this screen.
+  val pickFiles = rememberFilePicker()
+  val launchFailed = rememberLaunchFailure()
   SettingsPage(R.string.wm_taildrop, back) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
       NetworkHero(R.drawable.wm_send)
-      if (active) SendFilesButton(modifier = Modifier.fillMaxWidth(), enabled = true)
+      if (active) SendFilesButton(Modifier.fillMaxWidth(), enabled = true, onClick = pickFiles)
       else
           Panel {
             Hint(stringResource(R.string.connect_to_vpn))
@@ -93,6 +102,7 @@ fun TransferView(vm: MainViewModel, openDirectory: () -> Unit, back: () -> Unit)
                 modifier =
                     Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                 enabled = false,
+                onClick = pickFiles,
             )
           }
       if (outgoing.isNotEmpty()) {
@@ -145,10 +155,16 @@ fun TransferView(vm: MainViewModel, openDirectory: () -> Unit, back: () -> Unit)
             R.drawable.baseline_notifications_none_24,
             R.string.wm_notifications,
             {
-              context.startActivity(
-                  Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                      .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName),
-              )
+              try {
+                context.startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                )
+              } catch (_: ActivityNotFoundException) {
+                launchFailed()
+              } catch (_: SecurityException) {
+                launchFailed()
+              }
             },
         )
       }

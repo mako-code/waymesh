@@ -6,6 +6,8 @@ set -euo pipefail
 
 AVD="${AVD:-tailscale-integration}"
 AVD_IMAGE="${AVD_IMAGE:-system-images;android-33;google_apis;x86_64}"
+EMULATOR_PORT=5554
+export ANDROID_SERIAL="emulator-$EMULATOR_PORT"
 KEYCODE_MENU=82
 APK="${1:-/workspace/tailscale-debug.apk}"
 shift || true
@@ -44,6 +46,13 @@ case "$package" in
 esac
 
 begin_section "Start emulator"
+# A failed launch must not send the tests to an existing emulator on this port.
+devices=$(timeout 10 adb devices)
+if grep -q "^${ANDROID_SERIAL}[[:space:]]" <<< "$devices"; then
+    echo "Refusing to reset an existing emulator: $ANDROID_SERIAL" >&2
+    exit 1
+fi
+
 # Recent command-line tools and the emulator can choose different default
 # AVD directories. Use one explicit home for the registry and device data.
 export ANDROID_USER_HOME="$HOME/.android"
@@ -67,6 +76,7 @@ if [[ ! -s "$ANDROID_AVD_HOME/$AVD.ini" ]] || ! grep -Fxq -- "$AVD" <<< "$availa
 fi
 
 emulator -avd "${AVD}" \
+    -port "$EMULATOR_PORT" \
     -no-window \
     -cores 2 \
     -memory 2048 \
@@ -81,7 +91,8 @@ emulator_pid=$!
 
 cleanup() {
     if kill -0 "$emulator_pid" 2>/dev/null; then
-        timeout 10 adb emu kill >/dev/null 2>&1 || true
+        # A serial can be reused. Signal only the process we launched.
+        kill -TERM "$emulator_pid" 2>/dev/null || true
         for _ in {1..10}; do
             kill -0 "$emulator_pid" 2>/dev/null || break
             sleep 1
@@ -109,6 +120,12 @@ while [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '
     fi
     sleep 2
 done
+
+avd_name=$(timeout 10 adb emu avd name | tr -d '\r')
+if [[ "${avd_name%%$'\n'*}" != "$AVD" ]] || ! kill -0 "$emulator_pid" 2>/dev/null; then
+    echo "Cannot confirm $ANDROID_SERIAL is the $AVD emulator we launched" >&2
+    exit 1
+fi
 
 adb shell input keyevent "${KEYCODE_MENU}" >/dev/null 2>&1 || true
 end_section

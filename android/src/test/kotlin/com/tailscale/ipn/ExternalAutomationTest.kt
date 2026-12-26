@@ -40,16 +40,17 @@ class ExternalAutomationTest {
 
   @Test
   fun managedDeviceRejectsOtherAppsEvenAfterOptIn() {
+    loadPolicy(null)
     ExternalAutomation.setAllowed(context, true)
+    assertTrue(ExternalAutomation.allowed(context))
 
-    // A non-empty restrictions bundle means an MDM provider manages the device.
-    loadPolicy(mock<Bundle>())
+    loadPolicy(mock<Bundle> { on { isEmpty } doReturn false })
 
     assertFalse(ExternalAutomation.allowed(context))
   }
 }
 
-private class MemoryPreferences : SharedPreferences {
+internal class MemoryPreferences : SharedPreferences {
   private val values = mutableMapOf<String, Any?>()
 
   override fun getAll(): Map<String, *> = values.toMap()

@@ -29,14 +29,17 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.mdm.MDMSettingsChangedReceiver
+import com.tailscale.ipn.mdm.StringArrayListMDMSetting
 import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.Netmap
 import com.tailscale.ipn.ui.notifier.FavoritesManager
 import com.tailscale.ipn.ui.notifier.HealthNotifier
 import com.tailscale.ipn.ui.notifier.Notifier
+import com.tailscale.ipn.ui.viewModel.AppRules
 import com.tailscale.ipn.ui.viewModel.AppViewModel
 import com.tailscale.ipn.ui.viewModel.AppViewModelFactory
+import com.tailscale.ipn.update.UpdateReconnect
 import com.tailscale.ipn.util.FeatureFlags
 import com.tailscale.ipn.util.HardwareKeyStore
 import com.tailscale.ipn.util.NoSuchKeyException
@@ -319,12 +322,13 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
     return runningPreferences.submit(wantRunning)
   }
 
-  // encryptToPref a byte array of data using the Jetpack Security
-  // library and writes it to a global encrypted preference store.
+  @android.annotation.SuppressLint("UseKtx") // The KTX editor discards the commit result.
   @Throws(IOException::class, GeneralSecurityException::class)
   override fun encryptToPref(prefKey: String?, plaintext: String?) {
     // Native state writes must be durable before returning across the bridge.
-    getEncryptedPrefs().edit(commit = true) { putString(prefKey, plaintext) }
+    if (!getEncryptedPrefs().edit().putString(prefKey, plaintext).commit()) {
+      throw IOException("Could not persist engine state")
+    }
   }
 
   // decryptFromPref decrypts a encrypted preference using the Jetpack Security
@@ -492,17 +496,9 @@ class App : UninitializedApp(), libtailscale.AppContext, ViewModelStoreOwner {
       MDMSettings.NoSuchKeyException::class,
   )
   override fun getSyspolicyStringArrayJSONValue(key: String): String {
-    val setting = MDMSettings.allSettingsByKey[key]?.flow?.value
-    if (setting?.isSet != true) {
-      throw MDMSettings.NoSuchKeyException()
-    }
-    try {
-      val list = setting.value as? List<*>
-      return Json.encodeToString(list)
-    } catch (e: Exception) {
-      TSLog.d("MDM", "$key value cannot be serialized to JSON. Throwing NoSuchKeyException.")
-      throw MDMSettings.NoSuchKeyException()
-    }
+    val setting = MDMSettings.allSettingsByKey[key] as? StringArrayListMDMSetting
+    val values = setting?.flow?.value?.value ?: throw MDMSettings.NoSuchKeyException()
+    return Json.encodeToString(values)
   }
 
   fun notifyPolicyChanged() {
@@ -716,73 +712,63 @@ open class UninitializedApp : Application() {
 
   internal fun startAutomaticVPN(deadline: Long = 0) = sendVpnStart(deadline)
 
-  private fun sendVpnStart(deadline: Long?) {
-    // Android accepts a tunnel only from the app that prepared last. Every connect passes here,
-    // so no caller can forget it. Only an activity can show the prompt when consent is missing.
-    if (android.net.VpnService.prepare(this) != null) {
-      notifyStartFailure()
-      return
-    }
-    val intent =
-        Intent(this, IPNService::class.java).apply {
-          action = IPNService.ACTION_START_VPN
-          if (deadline != null) putExtra(IPNService.AUTO_DEADLINE, deadline)
-        }
-    // FLAG_UPDATE_CURRENT ensures that if the intent is already pending, the existing intent will
-    // be updated rather than creating multiple redundant instances.
-    val pendingIntent =
+  // Success means Android accepted the command. The service and the engine
+  // report whether a tunnel actually came up.
+  private fun sendVpnStart(deadline: Long?): Boolean {
+    try {
+      if (android.net.VpnService.prepare(this) == null) {
+        val intent =
+            Intent(this, IPNService::class.java).apply {
+              action = IPNService.ACTION_START_VPN
+              if (deadline != null) putExtra(IPNService.AUTO_DEADLINE, deadline)
+            }
+        // Automatic requests carry a deadline. They must never replace a manual start.
         PendingIntent.getForegroundService(
-            this,
-            if (deadline == null) 0 else 1,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or
-                PendingIntent.FLAG_IMMUTABLE, // FLAG_IMMUTABLE for Android 12+
-        )
-    try {
-      pendingIntent.send()
-    } catch (foregroundServiceStartException: IllegalStateException) {
-      TSLog.e(
-          TAG,
-          "startVPN hit ForegroundServiceStartNotAllowedException: $foregroundServiceStartException",
-      )
-    } catch (securityException: SecurityException) {
-      TSLog.e(TAG, "startVPN hit SecurityException: $securityException")
+                this,
+                if (deadline == null) 0 else 1,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            .send()
+        return true
+      }
     } catch (e: Exception) {
-      TSLog.e(TAG, "startVPN hit exception: $e")
+      TSLog.e(TAG, "Could not start VPN: ${e.javaClass.simpleName}")
     }
+    return false
   }
 
-  fun stopVPN() {
+  fun stopVPN(): Boolean {
+    val started = backendStarted()
+    if (started && !sendVpnCommand(IPNService.ACTION_STOP_VPN)) {
+      notifyVpnFailure(R.string.vpn_stop_failed)
+      return false
+    }
+    // A cold process may have a pause or update recovery pending. A stale
+    // notification by itself must not disable the user's network rules.
     tunnelWasActive = false
-    // A widget or notification left over from a dead process offers Disconnect. With nothing to
-    // stop, holding automation would silently disable the user's rules. A pause outlives the
-    // process, though, and must not reconnect after this.
-    if (!backendStarted()) {
-      if (Everyday.paused()) Everyday.holdAutomation(true)
-      return
+    val prefs = toolsPrefs()
+    // stayDisconnected already holds Everyday. Take it first and publish the hold before
+    // clearing recovery so a queued replacement start fails the service's automation check.
+    synchronized(Everyday) {
+      synchronized(UpdateReconnect) {
+        if (started || Everyday.paused() || UpdateReconnect.pending(prefs))
+            Everyday.holdAutomation(true)
+        UpdateReconnect.clear(prefs)
+      }
     }
-    Everyday.holdAutomation(true)
-    val intent = Intent(this, IPNService::class.java).apply { action = IPNService.ACTION_STOP_VPN }
-    try {
-      startService(intent)
-    } catch (illegalStateException: IllegalStateException) {
-      TSLog.e(TAG, "stopVPN hit IllegalStateException in startService(): $illegalStateException")
-    } catch (e: Exception) {
-      TSLog.e(TAG, "stopVPN hit exception in startService(): $e")
-    }
+    return true
   }
 
-  fun restartVPN() {
-    val intent =
-        Intent(this, IPNService::class.java).apply { action = IPNService.ACTION_RESTART_VPN }
-    try {
-      startService(intent)
-    } catch (illegalStateException: IllegalStateException) {
-      TSLog.e(TAG, "restartVPN hit IllegalStateException in startService(): $illegalStateException")
-    } catch (e: Exception) {
-      TSLog.e(TAG, "restartVPN hit exception in startService(): $e")
-    }
-  }
+  fun restartVPN() = sendVpnCommand(IPNService.ACTION_RESTART_VPN)
+
+  private fun sendVpnCommand(action: String): Boolean =
+      try {
+        startService(Intent(this, IPNService::class.java).setAction(action)) != null
+      } catch (e: Exception) {
+        TSLog.e(TAG, "Could not dispatch $action: ${e.javaClass.simpleName}")
+        false
+      }
 
   fun createNotificationChannel(id: String, name: String, description: String, importance: Int) {
     val channel = NotificationChannel(id, name, importance)
@@ -861,26 +847,30 @@ open class UninitializedApp : Application() {
   }
 
   /** Tells the user to open the app, which handles sign-in and VPN consent. */
-  fun notifyStartFailure() {
-    val intent =
-        Intent(this, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
-    val pendingIntent =
-        PendingIntent.getActivity(
-            this,
-            START_FAILURE_NOTIFICATION_ID,
-            intent,
-            PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE,
-        )
-    notifyStatus(
-        NotificationCompat.Builder(this, failureChannel())
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(getString(R.string.title_connection_failed))
-            .setContentText(getString(R.string.body_open_tailscale))
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .build(),
-        START_FAILURE_NOTIFICATION_ID,
-    )
+  fun notifyVpnFailure(@androidx.annotation.StringRes title: Int) {
+    try {
+      val intent =
+          Intent(this, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+      val pendingIntent =
+          PendingIntent.getActivity(
+              this,
+              START_FAILURE_NOTIFICATION_ID,
+              intent,
+              PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE,
+          )
+      notifyStatus(
+          NotificationCompat.Builder(this, failureChannel())
+              .setSmallIcon(R.drawable.ic_notification)
+              .setContentTitle(getString(title))
+              .setContentText(getString(R.string.body_open_tailscale))
+              .setContentIntent(pendingIntent)
+              .setAutoCancel(true)
+              .build(),
+          START_FAILURE_NOTIFICATION_ID,
+      )
+    } catch (e: RuntimeException) {
+      TSLog.w(TAG, "Failed to report VPN command failure: ${e.javaClass.simpleName}")
+    }
   }
 
   fun buildStatusNotification(
@@ -996,24 +986,32 @@ open class UninitializedApp : Application() {
           .putStringSet(SELECTED_APPS_KEY, names.toSet())
           .commit()
 
-  fun updateUserSelectedPackages(packageNames: Set<String>, allowSelected: Boolean) {
-    if (packageNames.any { it.isBlank() } || (allowSelected && packageNames.isEmpty())) return
-    if (allowSelectedPackages() == allowSelected && selectedPackageNames().toSet() == packageNames)
-        return
-    getUnencryptedPrefs().edit {
-      putBoolean(ALLOW_SELECTED_APPS_KEY, allowSelected)
-      putStringSet(SELECTED_APPS_KEY, packageNames.toSet())
+  // Both keys are written by one editor. Read the same snapshot so that the
+  // selected packages are never interpreted using the opposite list mode.
+  internal fun selectedAppRules(): AppRules {
+    val values = getUnencryptedPrefs().all
+    return AppRules(
+        values[ALLOW_SELECTED_APPS_KEY] == true,
+        (values[SELECTED_APPS_KEY] as? Set<*>)?.filterIsInstance<String>()?.toSet().orEmpty(),
+    )
+  }
+
+  internal val installedPolicy = MutableStateFlow<InstalledPolicy?>(null)
+
+  internal fun refreshAppRulesIfNeeded(): Boolean =
+      !shouldRestartForAppRules(Notifier.state.value, appViewModel.vpnActive.value) ||
+          installedPolicy.value?.policy == currentBuilderPolicy() ||
+          restartVPN()
+
+  fun updateUserSelectedPackages(packageNames: Set<String>, allowSelected: Boolean): Boolean {
+    if (packageNames.any { it.isBlank() } || (allowSelected && packageNames.isEmpty())) return false
+    if (selectedAppRules() != AppRules(allowSelected, packageNames)) {
+      getUnencryptedPrefs().edit {
+        putBoolean(ALLOW_SELECTED_APPS_KEY, allowSelected)
+        putStringSet(SELECTED_APPS_KEY, packageNames.toSet())
+      }
     }
-    if (shouldRestartForAppRules(Notifier.state.value, appViewModel.vpnActive.value)) restartVPN()
-  }
-
-  fun selectedPackageNames(): List<String> {
-    return getUnencryptedPrefs().getStringSet(SELECTED_APPS_KEY, emptySet())?.toList()
-        ?: emptyList()
-  }
-
-  fun allowSelectedPackages(): Boolean {
-    return getUnencryptedPrefs().getBoolean(ALLOW_SELECTED_APPS_KEY, false)
+    return refreshAppRulesIfNeeded()
   }
 
   fun getAppScopedViewModel(): AppViewModel {

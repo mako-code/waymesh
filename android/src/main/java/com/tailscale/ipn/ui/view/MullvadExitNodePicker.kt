@@ -112,7 +112,10 @@ private fun MullvadExitNodePickerScreen(
       if (state.loaded && state.nodes.isEmpty()) {
         item { Hint(stringResource(R.string.tools_no_exits)) }
       }
-      if (state.best != null && state.nodes.size > 1) {
+      if (
+          state.best != null &&
+              (state.nodes.size > 1 || state.nodes.singleOrNull()?.online == false)
+      ) {
         item {
           SettingsGroup(spaced = true) {
             ListItemExitNode(

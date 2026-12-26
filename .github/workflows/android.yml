@@ -51,6 +51,9 @@ jobs:
             scope=historical
           else
             python3 scripts/test_ci_scope.py
+            if [[ -z "$REQUESTED" || -f scripts/test_build.py ]]; then
+              python3 scripts/test_build.py
+            fi
             scope=$(python3 scripts/ci-scope.py)
           fi
           case "$scope" in

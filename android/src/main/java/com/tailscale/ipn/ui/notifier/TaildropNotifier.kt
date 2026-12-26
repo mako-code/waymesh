@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.SystemClock
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
@@ -22,28 +23,59 @@ import com.tailscale.ipn.util.TSLog
 
 object TaildropNotifier {
   private const val TAG = "TaildropNotifier"
+  // The full file URI or inbox ID is the notification tag and the PendingIntent data.
+  private const val NOTIFICATION_ID = 0
   // Notification extras cross a binder transaction; keep the preview well clear of its limit.
   private const val PREVIEW_CHARS = 120
   // Files sent together arrive one by one. Only the first of them makes a sound.
   private const val QUIET_MS = 10_000L
-  private var lastFile = -QUIET_MS
+  private val fileBatch = FileBatch()
+  internal val inlineReceipts = InlineReceipts()
 
-  @Synchronized
-  internal fun joinsPrevious(now: Long): Boolean {
-    val joins = now - lastFile < QUIET_MS
-    lastFile = now
-    return joins
+  internal class FileBatch {
+    private var lastFile = -QUIET_MS
+
+    @Synchronized
+    fun joinsPrevious(now: Long): Boolean {
+      val joins = now - lastFile < QUIET_MS
+      lastFile = now
+      return joins
+    }
   }
 
   fun cancel(context: Context, id: String) {
-    NotificationManagerCompat.from(context).cancel(id.hashCode())
+    NotificationManagerCompat.from(context).cancel(id, NOTIFICATION_ID)
+  }
+
+  fun cancel(context: Context, share: PendingInlineShare) {
+    // Only the inline inbox survives an upgrade. Never guess a legacy ID for a new receipt
+    // when the user has already swiped away its tagged notification.
+    if (share.taggedNotification) return cancel(context, share.id)
+    val manager = NotificationManagerCompat.from(context)
+    val id = share.id
+    val active = manager.activeNotifications
+    val legacyId = id.hashCode()
+    if (
+        active.none { it.tag == id && it.id == NOTIFICATION_ID } &&
+            active.any {
+              it.tag == null &&
+                  it.id == legacyId &&
+                  it.notification.channelId == App.FILE_CHANNEL_ID &&
+                  it.notification.deleteIntent != null
+            }
+    ) {
+      manager.cancel(legacyId)
+    } else {
+      manager.cancel(id, NOTIFICATION_ID)
+    }
   }
 
   fun notifyFile(context: Context, uri: String, name: String) {
+    inlineReceipts.receivedFile(uri)
     val tapIntent =
         Intent(context, InlineShareActivity::class.java)
             .putExtra(InlineShareActionReceiver.EXTRA_FILE, uri)
-    val quiet = joinsPrevious(SystemClock.elapsedRealtime())
+    val quiet = fileBatch.joinsPrevious(SystemClock.elapsedRealtime())
     post(
         context,
         uri,
@@ -82,13 +114,14 @@ object TaildropNotifier {
     val dismissIntent =
         Intent(context, InlineShareActionReceiver::class.java).apply {
           action = InlineShareActionReceiver.ACTION_DISMISS
+          data = Uri.fromParts("waymesh-taildrop", pending.id, "dismiss")
           putExtra(InlineShareActionReceiver.EXTRA_ID, pending.id)
         }
 
     val dismissPendingIntent =
         PendingIntent.getBroadcast(
             context,
-            "dismiss-${pending.id}".hashCode(),
+            0,
             dismissIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -118,10 +151,11 @@ object TaildropNotifier {
     val pendingIntent =
         PendingIntent.getActivity(
             context,
-            id.hashCode(),
-            tapIntent.addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS,
-            ),
+            0,
+            tapIntent.apply {
+              data = Uri.fromParts("waymesh-taildrop", id, "tap")
+              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -147,6 +181,6 @@ object TaildropNotifier {
             .customize()
             .build()
 
-    NotificationManagerCompat.from(context).notify(id.hashCode(), notification)
+    NotificationManagerCompat.from(context).notify(id, NOTIFICATION_ID, notification)
   }
 }

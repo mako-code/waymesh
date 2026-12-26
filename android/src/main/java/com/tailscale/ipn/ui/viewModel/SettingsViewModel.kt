@@ -3,16 +3,31 @@
 
 package com.tailscale.ipn.ui.viewModel
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.tailscale.ipn.R
+import com.tailscale.ipn.awaitSingleCallback
 import com.tailscale.ipn.ui.dataSource.SettingsDataSource
+import com.tailscale.ipn.ui.model.IpnState
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.launch
+
+enum class TailnetLockState(@param:StringRes val title: Int) {
+  ENABLED(R.string.enabled),
+  DISABLED(R.string.disabled),
+  UNAVAILABLE(R.string.tailnet_lock_unavailable),
+}
 
 data class SettingsNav(
     val controls: () -> Unit,
@@ -60,24 +75,43 @@ class SettingsViewModel(
               dataSource.netmap.value?.SelfNode?.isAdmin == true,
           )
 
-  // True if tailnet lock is enabled.  nil if not yet known.
-  private val _tailNetLockEnabled = MutableStateFlow<Boolean?>(null)
-  val tailNetLockEnabled: StateFlow<Boolean?> = _tailNetLockEnabled.asStateFlow()
+  // Collect afresh on each resume. A profile switch cancels the previous lookup.
+  @OptIn(ExperimentalCoroutinesApi::class)
+  val tailnetLockState: Flow<TailnetLockState?> =
+      dataSource.netmap
+          .map { it?.SelfNode?.StableID }
+          .distinctUntilChanged()
+          .transformLatest {
+            emit(null)
+            val result =
+                awaitSingleCallback<IpnState.NetworkLockStatus> {
+                  dataSource.tailnetLockStatus(viewModelScope, it)
+                }
+            emit(
+                when (result.getOrNull()?.Enabled) {
+                  true -> TailnetLockState.ENABLED
+                  false -> TailnetLockState.DISABLED
+                  null -> TailnetLockState.UNAVAILABLE
+                },
+            )
+          }
 
-  private val _isClientRemoteLoggingEnabled = MutableStateFlow(false)
+  val isMDMConfiguredFlow = dataSource.isMDMConfiguredFlow
+  private val _isClientRemoteLoggingEnabled = MutableStateFlow(dataSource.isClientLoggingEnabled())
   val isClientRemoteLoggingEnabled: StateFlow<Boolean> = _isClientRemoteLoggingEnabled.asStateFlow()
 
   init {
-    _isClientRemoteLoggingEnabled.value = dataSource.isClientLoggingEnabled()
-
-    dataSource.tailnetLockStatus(viewModelScope) { result ->
-      result.onSuccess { status -> _tailNetLockEnabled.value = status.Enabled }
+    viewModelScope.launch {
+      isMDMConfiguredFlow.collect {
+        _isClientRemoteLoggingEnabled.value = dataSource.isClientLoggingEnabled()
+      }
     }
   }
 
-  fun toggleIsClientRemoteLoggingEnabled() {
-    val enabled = !isClientRemoteLoggingEnabled.value
-    _isClientRemoteLoggingEnabled.value = enabled
-    dataSource.setClientLoggingEnabled(enabled)
+  fun setClientRemoteLoggingEnabled(enabled: Boolean) {
+    if (!isMDMConfiguredFlow.value && dataSource.isClientLoggingEnabled() != enabled) {
+      dataSource.setClientLoggingEnabled(enabled)
+    }
+    _isClientRemoteLoggingEnabled.value = dataSource.isClientLoggingEnabled()
   }
 }

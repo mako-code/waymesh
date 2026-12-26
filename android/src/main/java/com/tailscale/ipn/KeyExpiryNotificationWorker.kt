@@ -12,7 +12,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import java.time.Instant
 
 class KeyExpiryNotificationWorker(
     appContext: Context,
@@ -22,17 +21,6 @@ class KeyExpiryNotificationWorker(
     val expectedExpiry =
         inputData.getString(KeyExpiryNotificationScheduler.INPUT_EXPECTED_EXPIRY)
             ?: return Result.success()
-
-    if (!KeyExpiryNotificationScheduler.isCurrentExpiry(applicationContext, expectedExpiry)) {
-      return Result.success()
-    }
-
-    val expiry =
-        runCatching { Instant.parse(expectedExpiry) }.getOrNull() ?: return Result.success()
-
-    if (!Instant.now().isBefore(expiry)) {
-      return Result.success()
-    }
 
     if (
         ActivityCompat.checkSelfPermission(
@@ -66,9 +54,10 @@ class KeyExpiryNotificationWorker(
             .setContentIntent(pendingIntent)
             .build()
 
-    NotificationManagerCompat.from(applicationContext)
-        .notify(App.KEY_EXPIRY_NOTIFICATION_ID, notification)
-    KeyExpiryNotificationScheduler.markWarned(applicationContext, expectedExpiry)
+    KeyExpiryNotificationScheduler.notifyIfCurrent(applicationContext, expectedExpiry, id) {
+      NotificationManagerCompat.from(applicationContext)
+          .notify(App.KEY_EXPIRY_NOTIFICATION_ID, notification)
+    }
 
     return Result.success()
   }

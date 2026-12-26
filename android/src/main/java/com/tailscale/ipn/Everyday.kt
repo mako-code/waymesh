@@ -4,8 +4,8 @@
 package com.tailscale.ipn
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.NetworkCapabilities
-import android.net.VpnService
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -132,16 +132,18 @@ internal fun canReconnectAfterUpdate(
     otherVpn: Boolean,
 ) = wasActive && ready && !otherVpn && allowAutomaticStart(held, deadline, 0)
 
-internal object Everyday {
-  private const val WORK = "waymesh-resume"
+internal val Everyday = EverydayTools { UninitializedApp.get().toolsPrefs() }
+
+private const val RESUME_WORK = "waymesh-resume"
+
+internal class EverydayTools(preferences: () -> SharedPreferences) {
+  private val prefs by lazy(preferences)
   private val json = Json { ignoreUnknownKeys = true }
   val revision = MutableStateFlow(0)
   val lastRule = MutableStateFlow<Event?>(null)
   val connections = MutableStateFlow(0)
   val relayed = MutableStateFlow(0)
   val direct = MutableStateFlow(0)
-  private val prefs
-    get() = UninitializedApp.get().toolsPrefs()
 
   private var haveBaseline = false
   internal val changes = MutableStateFlow<android.net.Network?>(null)
@@ -172,17 +174,19 @@ internal object Everyday {
   private val configs = java.util.concurrent.ConcurrentHashMap<String, ToolsConfig>()
   private val events = java.util.concurrent.atomic.AtomicReference<List<HistoryItem>?>(null)
 
-  fun config(key: String): ToolsConfig =
+  // Missing data is a first launch. Unreadable data must survive until it can be
+  // decoded again or the user explicitly clears it.
+  fun config(key: String): ToolsConfig? =
       configs[key]
           ?: runCatching {
-                json.decodeFromString<ToolsConfig>(prefs.getString("config:$key", null) ?: "{}")
-              }
-              .getOrDefault(ToolsConfig())
-              .let { configs.putIfAbsent(key, it) ?: it }
+            json.decodeFromString<ToolsConfig>(prefs.getString("config:$key", null) ?: "{}")
+          }
+              .getOrNull()
+              ?.let { configs.putIfAbsent(key, it) ?: it }
 
   @Synchronized
   fun edit(key: String, change: (ToolsConfig) -> ToolsConfig) {
-    val next = change(config(key))
+    val next = change(config(key) ?: return)
     prefs.edit {
       putString("config:$key", json.encodeToString(next))
       putBoolean("rules:$key", next.cellular || next.wifi)
@@ -191,20 +195,20 @@ internal object Everyday {
     revision.update { it + 1 }
   }
 
-  fun history(): List<HistoryItem> =
+  fun history(): List<HistoryItem>? =
       events.get()
           ?: runCatching {
-                json.decodeFromString<List<HistoryItem>>(prefs.getString("events", null) ?: "[]")
-              }
-              .getOrDefault(emptyList())
-              .let { if (events.compareAndSet(null, it)) it else events.get() ?: it }
+            json.decodeFromString<List<HistoryItem>>(prefs.getString("events", null) ?: "[]")
+          }
+              .getOrNull()
+              ?.let { if (events.compareAndSet(null, it)) it else events.get() ?: it }
 
   fun logging() = prefs.getBoolean("history", false)
 
   @Synchronized
   fun log(event: Event) {
     if (!logging()) return
-    val items = addEvent(history(), HistoryItem(System.currentTimeMillis(), event))
+    val items = addEvent(history() ?: return, HistoryItem(System.currentTimeMillis(), event))
     prefs.edit { putString("events", json.encodeToString(items)) }
     events.set(items)
     revision.update { it + 1 }
@@ -227,19 +231,42 @@ internal object Everyday {
   fun pauseOwner() = prefs.getString("owner", null)
 
   @Synchronized
-  fun clearPause(expected: Long = deadline()) {
+  fun clearPause(expected: Long = deadline(), cancelWork: Boolean = true) {
     if (expected == 0L || expected != deadline()) return
     prefs.edit {
       remove("resume")
       remove("owner")
     }
     // Clear the token first. Even a worker already in flight must fail the deadline check.
-    WorkManager.getInstance(UninitializedApp.get()).cancelUniqueWork(WORK)
+    if (cancelWork) WorkManager.getInstance(UninitializedApp.get()).cancelUniqueWork(RESUME_WORK)
     revision.update { it + 1 }
     WaymeshWidget.refresh(UninitializedApp.get())
   }
 
   fun held() = prefs.getBoolean("manualStop", false)
+
+  @Synchronized
+  fun onTunnelRequested(automatic: Boolean) {
+    // Only the worker can finish a timed resume. Android accepting the command
+    // doesn't guarantee that the engine will leave Stopped.
+    if (automatic) cancelPendingConnection() else onManualConnect()
+  }
+
+  @Synchronized
+  fun onManualConnect() {
+    holdAutomation(false)
+    clearPause()
+  }
+
+  @Synchronized
+  fun stayDisconnected(app: App, expected: Long): Boolean {
+    if (expected <= 0 || deadline() != expected) return true
+    // A timed start may be waiting for its preference edit. Queue an ordered
+    // stop in that case, since cancelling the worker alone cannot undo the edit.
+    if (app.tunnelRequested.value) return app.stopVPN()
+    holdAutomation(true)
+    return true
+  }
 
   @Synchronized
   fun holdAutomation(hold: Boolean) {
@@ -265,7 +292,8 @@ internal object Everyday {
       putLong("resume", until)
       putString("owner", owner)
     }
-    WorkManager.getInstance(context).enqueueUniqueWork(WORK, ExistingWorkPolicy.REPLACE, work)
+    WorkManager.getInstance(context)
+        .enqueueUniqueWork(RESUME_WORK, ExistingWorkPolicy.REPLACE, work)
     revision.update { it + 1 }
     log(Event.PAUSED)
   }
@@ -309,7 +337,7 @@ internal object Everyday {
         delay(1800)
         if (Notifier.state.value != Ipn.State.Stopped) return@collectLatest
         val owner = activeAccount() ?: return@collectLatest
-        val c = config(owner)
+        val c = config(owner) ?: return@collectLatest
         if (!c.cellular && !c.wifi) return@collectLatest
         val caps =
             application
@@ -326,7 +354,7 @@ internal object Everyday {
                 paused(),
             ) ?: return@collectLatest
         if (activeAccount() != owner) return@collectLatest
-        synchronized(this@Everyday) {
+        synchronized(this@EverydayTools) {
           if (
               held() ||
                   config(owner) != c ||
@@ -371,29 +399,38 @@ internal object Everyday {
     if (!allowAutomaticStart(held(), deadline(), expected)) return false
     // prepare() would disconnect the other VPN. Only the user may do that.
     if (application.isAnotherVpnActive()) return false
-    if (!application.isAbleToStartVPN() || VpnService.prepare(application) != null) {
+    if (!application.isAbleToStartVPN() || !application.startAutomaticVPN(expected)) {
       blocked()
       return false
     }
     lastRule.value = event
     log(event)
-    application.startAutomaticVPN(expected)
     return true
   }
 
   // Android stops the tunnel to replace the package, and restarts it only for an always-on VPN.
-  fun reconnectAfterUpdate(app: UninitializedApp, wasActive: Boolean = app.tunnelWasActive) {
-    if (
-        canReconnectAfterUpdate(
-            wasActive,
-            app.isAbleToStartVPN(),
-            held(),
-            deadline(),
-            app.isAnotherVpnActive(),
-        ) && VpnService.prepare(app) == null
-    )
-        app.startAutomaticVPN()
-  }
+  fun reconnectAfterUpdate(
+      app: UninitializedApp,
+      wasActive: Boolean = app.tunnelWasActive,
+  ): Boolean =
+      canReconnectAfterUpdate(
+          wasActive,
+          app.isAbleToStartVPN(),
+          held(),
+          deadline(),
+          app.isAnotherVpnActive(),
+      ) && app.startAutomaticVPN()
+}
+
+// WantRunning can move the engine to Starting or Running before Android
+// establishes the tunnel. A retried worker can also arrive during that gap.
+internal suspend fun awaitTimedResume(
+    state: Ipn.State,
+    active: StateFlow<Boolean>,
+    request: () -> Boolean,
+): Boolean {
+  if (state == Ipn.State.Stopped && !request()) return false
+  return withTimeoutOrNull(12_000) { active.first { it } } == true
 }
 
 class ResumeWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -405,29 +442,32 @@ class ResumeWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         withTimeoutOrNull(10000) { Notifier.state.first { it != Ipn.State.NoState } }
             ?: return retryOrStop(expected)
     if (expected != Everyday.deadline()) return Result.success()
-    if (state != Ipn.State.Stopped) {
-      Everyday.clearPause(expected)
+    if (state != Ipn.State.Stopped && state != Ipn.State.Starting && state != Ipn.State.Running) {
+      Everyday.clearPause(expected, cancelWork = false)
       return Result.success()
     }
     val account = activeAccount() ?: return retryOrStop(expected)
     if (expected != Everyday.deadline()) return Result.success()
     if (account != Everyday.pauseOwner()) {
-      Everyday.clearPause(expected)
+      Everyday.clearPause(expected, cancelWork = false)
       return Result.success()
     }
-    if (!Everyday.resumeIfCurrent(app, expected, account)) return retryOrStop(expected)
-    val started = withTimeoutOrNull(12000) { Notifier.state.first { it != Ipn.State.Stopped } }
-    if (started == null) return retryOrStop(expected)
-    if (expected == Everyday.deadline()) Everyday.clearPause(expected)
+    val started =
+        awaitTimedResume(state, app.getAppScopedViewModel().vpnActive) {
+          Everyday.resumeIfCurrent(app, expected, account)
+        }
+    if (!started) return retryOrStop(expected)
+    Everyday.clearPause(expected, cancelWork = false)
     return Result.success()
   }
 
   private fun retryOrStop(expected: Long): Result {
+    if (expected != Everyday.deadline()) return Result.success()
     if (runAttemptCount < 2) return Result.retry()
     // A pause that can no longer resume must not keep blocking network rules,
     // Places and the service restart.
     android.util.Log.w("ResumeWorker", "Automatic resume failed; clearing the pause")
-    Everyday.clearPause(expected)
+    Everyday.clearPause(expected, cancelWork = false)
     return Result.failure()
   }
 }

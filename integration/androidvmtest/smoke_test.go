@@ -11,8 +11,7 @@ import (
 var quickSmoke = flag.Bool("android.quick", false, "run only startup, login, peer traffic and appearance checks")
 
 func TestAndroidSmoke(t *testing.T) {
-	e := newAndroidEnv(t, loopbackControl)
-	requireNoDebugPolicies(t)
+	e := newAndroidEnv(t, smokeSuite)
 	e.resetApp(t)
 	prepareDeviceForUI(t, e.adb)
 	disableBrowser(t, e)

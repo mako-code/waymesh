@@ -5,6 +5,7 @@ package com.tailscale.ipn.ui.viewModel
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -99,21 +100,11 @@ internal class BrowserLogin(
     }
   }
 
-  // Submitting a form replaces a pending attempt. The form gets its own reply, because
-  // opening the browser ends the attempt before the request returns. Only that reply belongs
-  // to the form: the attempt continues if the user leaves it.
-  fun submit(
-      formScope: CoroutineScope,
-      completionHandler: (Result<Unit>) -> Unit,
-      request: (CoroutineScope, (Result<Unit>) -> Unit) -> Unit,
-  ) {
+  // Only an accepted form replaces the pending attempt. The form observes
+  // its reply independently because a browser handoff can finish us first.
+  fun submit(request: Deferred<Result<Unit>>) {
     finish()
-    start { completion ->
-      request(scope) { result ->
-        completion(result)
-        formScope.launch { completionHandler(result) }
-      }
-    }
+    start { completion -> launch { completion(request.awaitAccountResult()) } }
   }
 
   // An unavailable DNS or status service must never cancel the login attempt

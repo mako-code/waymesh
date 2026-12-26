@@ -86,7 +86,7 @@ private fun RunExitNodeGraphic() {
   fun ArrowForward() {
     Icon(
         Icons.AutoMirrored.Outlined.ArrowForward,
-        "Arrow Forward",
+        contentDescription = null,
         modifier = Modifier.size(24.dp),
         tint = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -99,21 +99,21 @@ private fun RunExitNodeGraphic() {
   ) {
     Icon(
         painter = painterResource(id = R.drawable.computer),
-        "Computer icon",
+        contentDescription = null,
         tint = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.size(36.dp),
     )
     ArrowForward()
     Icon(
         painter = painterResource(id = R.drawable.android),
-        "Android icon",
+        contentDescription = null,
         tint = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.size(36.dp),
     )
     ArrowForward()
     Icon(
         painter = painterResource(id = R.drawable.globe),
-        "Globe icon",
+        contentDescription = null,
         tint = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.size(36.dp),
     )

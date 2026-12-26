@@ -86,17 +86,23 @@ class FavoritesManager(
     scope.launch(dispatcher) { for (request in writes) write(request) }
   }
 
-  private fun resolveProfile(seq: Long) {
+  private fun retryBackoff(attempt: Int) = retryDelay * (1 shl attempt.coerceAtMost(5))
+
+  private fun resolveProfile(seq: Long, attempt: Int = 0) {
     client.currentProfile { result ->
       scope.launch(dispatcher) {
-        if (seq != profileSeq) return@launch
+        if (seq != profileSeq || ipnStateFlow.value != Ipn.State.Running) return@launch
         val profile =
             result
-                .onFailure { TSLog.e(TAG, "Error loading current profile: ${it.message}") }
-                .getOrNull()
-                ?.ID
-                ?.takeIf { it.isNotEmpty() }
-        if (profile == null) return@launch // dont know what profile we are on so leave state alone
+                .getOrElse {
+                  TSLog.e(TAG, "Error loading current profile: ${it.message}")
+                  delay(retryBackoff(attempt))
+                  if (seq == profileSeq && ipnStateFlow.value == Ipn.State.Running)
+                      resolveProfile(seq, attempt + 1)
+                  return@launch
+                }
+                .ID
+        if (profile.isEmpty()) return@launch
         if (profile != currentProfile) {
           reset()
           currentProfile = profile
@@ -136,7 +142,7 @@ class FavoritesManager(
               // Without loaded favorites the star does nothing, so keep trying while
               // connected. Reconnecting starts a fresh load.
               scope.launch(dispatcher) {
-                delay(retryDelay * (1 shl attempt.coerceAtMost(5)))
+                delay(retryBackoff(attempt))
                 if (
                     loadGeneration == generation &&
                         currentProfile == profile &&

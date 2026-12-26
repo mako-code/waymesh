@@ -239,8 +239,12 @@ class HealthNotifierTest {
 
   @Test
   fun realDerpFailureAfterToggleOnShowsWarning() = runTest {
-    val (healthFlow, _, notifier) = createRunningNotifier()
+    val (healthFlow, ipnFlow, notifier) = createRunningNotifier()
 
+    ipnFlow.value = Ipn.State.Stopped
+    runCurrent()
+    ipnFlow.value = Ipn.State.Running
+    runCurrent()
     healthFlow.value = healthState(derpWarning())
     settle()
     assertEquals(
@@ -254,12 +258,14 @@ class HealthNotifierTest {
   fun warmingUpWarningsAreIgnored() = runTest {
     val (healthFlow, _, notifier) = createRunningNotifier()
 
-    healthFlow.value = healthState(warmingUpWarning(), derpWarning())
+    val independent = derpWarning().copy(WarnableCode = "independent", DependsOn = null)
+    healthFlow.value = healthState(warmingUpWarning(), derpWarning(), independent)
     settle()
-    assertTrue(
-        "DERP warning should be hidden by warming-up dependency",
-        notifier.currentWarnings.value.none { it.WarnableCode == "no-derp-connection" },
-    )
+    assertTrue(notifier.currentWarnings.value.isEmpty())
+
+    healthFlow.value = healthState(derpWarning(), independent)
+    settle()
+    assertEquals(setOf(derpWarning(), independent), notifier.currentWarnings.value)
   }
 
   @Test

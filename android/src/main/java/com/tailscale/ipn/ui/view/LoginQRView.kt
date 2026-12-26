@@ -22,7 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -32,11 +31,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tailscale.ipn.R
+import com.tailscale.ipn.ui.components.SimpleActivityIndicator
 import com.tailscale.ipn.ui.dataSource.LoginQRDataSource
 import com.tailscale.ipn.ui.theme.AppTheme
+import com.tailscale.ipn.ui.viewModel.LoginQRState
 import com.tailscale.ipn.ui.viewModel.LoginQRViewModel
 import com.tailscale.ipn.ui.viewModel.LoginQRViewModelFactory
-import com.tailscale.ipn.ui.viewModel.generateQRCode
+import com.tailscale.ipn.ui.viewModel.loginQRState
 
 @Composable
 fun LoginQRView(
@@ -46,27 +47,13 @@ fun LoginQRView(
   val factory = remember(dataSource) { LoginQRViewModelFactory(dataSource) }
   val loginQRViewModel: LoginQRViewModel = viewModel(factory = factory)
 
-  val image by loginQRViewModel.qrCode.collectAsStateWithLifecycle()
-  val numCode by loginQRViewModel.numCode.collectAsStateWithLifecycle()
-
-  LoginQRScreen(
-      state =
-          LoginQRUIState(
-              image = image,
-              numCode = numCode,
-          ),
-      onDismiss = onDismiss,
-  )
+  val state by loginQRViewModel.state.collectAsStateWithLifecycle()
+  LoginQRScreen(state, onDismiss)
 }
-
-private data class LoginQRUIState(
-    val image: ImageBitmap?,
-    val numCode: String?,
-)
 
 @Composable
 private fun LoginQRScreen(
-    state: LoginQRUIState,
+    state: LoginQRState,
     onDismiss: () -> Unit,
 ) {
   Surface(color = MaterialTheme.colorScheme.scrim, modifier = Modifier.fillMaxSize()) {
@@ -79,42 +66,46 @@ private fun LoginQRScreen(
           verticalArrangement = Arrangement.spacedBy(10.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
       ) {
-        Text(
-            text = stringResource(R.string.scan_to_connect_to_your_tailnet),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-        )
-
-        Box(
-            modifier = Modifier.size(200.dp).background(MaterialTheme.colorScheme.onSurface),
-            contentAlignment = Alignment.Center,
-        ) {
-          state.image?.let {
-            Image(
-                bitmap = it,
-                contentDescription = stringResource(R.string.scan_to_connect_to_your_tailnet),
-                modifier = Modifier.fillMaxSize(),
-            )
-          }
-        }
-        state.numCode?.let {
-          Text(
-              text = stringResource(R.string.enter_code_to_connect_to_tailnet),
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurface,
-          )
-          Box(
-              modifier =
-                  Modifier.clip(RoundedCornerShape(6.dp))
-                      .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)),
-              contentAlignment = Alignment.Center,
-          ) {
+        when (state) {
+          LoginQRState.Loading -> SimpleActivityIndicator()
+          LoginQRState.Failed ->
+              Text(
+                  text = stringResource(R.string.login_qr_failed),
+                  style = MaterialTheme.typography.titleMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  textAlign = TextAlign.Center,
+              )
+          is LoginQRState.Ready -> {
             Text(
-                text = it,
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                text = stringResource(R.string.scan_to_connect_to_your_tailnet),
+                style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
             )
+            Image(
+                bitmap = state.image,
+                contentDescription = stringResource(R.string.scan_to_connect_to_your_tailnet),
+                modifier = Modifier.size(200.dp),
+            )
+            state.numCode?.let {
+              Text(
+                  text = stringResource(R.string.enter_code_to_connect_to_tailnet),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
+              )
+              Box(
+                  modifier =
+                      Modifier.clip(RoundedCornerShape(6.dp))
+                          .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)),
+                  contentAlignment = Alignment.Center,
+              ) {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+              }
+            }
           }
         }
         Button(onClick = onDismiss, modifier = Modifier.padding(top = 16.dp)) {
@@ -130,11 +121,7 @@ private fun LoginQRScreen(
 private fun LoginQRViewPreview() {
   AppTheme {
     LoginQRScreen(
-        state =
-            LoginQRUIState(
-                image = "https://tailscale.com".generateQRCode(200),
-                numCode = "123456789",
-            ),
+        state = loginQRState("https://login.tailscale.com/a/123456789"),
         onDismiss = {},
     )
   }

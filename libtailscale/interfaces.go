@@ -3,18 +3,7 @@
 
 package libtailscale
 
-import (
-	"log"
-
-	_ "golang.org/x/mobile/bind"
-)
-
-// Start starts the application, storing state in the given dataDir and using
-// the given appCtx. directFileRoot is unused; Taildrop stores files through
-// the ShareFileHelper.
-func Start(dataDir, directFileRoot string, hwAttestationPref bool, appCtx AppContext) Application {
-	return start(dataDir, hwAttestationPref, appCtx)
-}
+import "log"
 
 // AppContext provides a context within which the Application is running. This
 // context is a hook into functionality that's implemented on the Java side.
@@ -185,16 +174,26 @@ type NotificationManager interface {
 // of various state changes.
 
 func RequestVPN(service IPNService) {
-	onVPNRequested <- service
+	select {
+	case onVPNRequested <- service:
+	case <-backendFailed:
+		service.DisconnectVPN()
+	}
 }
 
 // RefreshVPN reapplies Android app rules on an existing service. It never starts a VPN.
 func RefreshVPN(serviceID string) {
-	onRefreshVPN <- serviceID
+	select {
+	case onRefreshVPN <- serviceID:
+	case <-backendFailed:
+	}
 }
 
 func ServiceDisconnect(service IPNService) {
-	onDisconnect <- service
+	select {
+	case onDisconnect <- service:
+	case <-backendFailed:
+	}
 }
 
 func SendLog(logstr []byte) {
@@ -208,17 +207,5 @@ func SendLog(logstr []byte) {
 }
 
 func SetShareFileHelper(fileHelper ShareFileHelper) {
-	// Drain the channel if there's an old value.
-	select {
-	case <-onShareFileHelper:
-	default:
-		// Channel was already empty.
-	}
-	select {
-	case onShareFileHelper <- fileHelper:
-	default:
-		// In the unlikely case the channel is still full, drain it and try again.
-		<-onShareFileHelper
-		onShareFileHelper <- fileHelper
-	}
+	sharedFileOps.setHelper(fileHelper)
 }

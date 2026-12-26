@@ -20,12 +20,11 @@ import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.util.AdvertisedRoutesHelper
 import com.tailscale.ipn.ui.util.LoadingIndicator
-import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.util.TSLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.buffer
@@ -36,6 +35,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 
 /**
@@ -47,10 +47,6 @@ open class IpnViewModel(
     private val runExitNodeDataSource: RunExitNodeDataSource = RunExitNodeDataSourceImpl(),
 ) : ViewModel() {
   protected val TAG = this::class.simpleName
-
-  val loggedInUser: StateFlow<IpnLocal.LoginProfile?> = MutableStateFlow(null)
-
-  private var profileRequest = 0L
 
   val prefs = Notifier.prefs
   val netmap = Notifier.netmap
@@ -76,6 +72,35 @@ open class IpnViewModel(
               SharingStarted.Eagerly,
               if (Notifier.state.value > Ipn.State.NeedsLogin) netmap.value?.SelfNode else null,
           )
+
+  // Share the read across screens. Drop the cached owner when unobserved so
+  // returning to a tool never exposes another account's saved settings.
+  internal val currentProfile: StateFlow<CurrentProfile?> by lazy {
+    val client = Client(viewModelScope)
+    currentProfileUpdates(Notifier.state, selfNode) {
+          awaitSingleCallback(client::currentProfile).onFailure {
+            TSLog.e(TAG, "Error loading current profile: ${it.message}")
+          }
+        }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(500, replayExpirationMillis = 0),
+            null,
+        )
+  }
+
+  val loggedInUser: StateFlow<IpnLocal.LoginProfile?> by lazy {
+    currentProfile
+        .map { it?.user }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), null)
+  }
+
+  // A tap can reach a retained screen before the background selfNode collector catches up.
+  internal fun isCurrent(profile: CurrentProfile): Boolean {
+    val state = Notifier.state.value
+    val self = if (state > Ipn.State.NeedsLogin) netmap.value?.SelfNode else null
+    return currentProfile.value == profile && profile.matches(state, self)
+  }
 
   enum class NodeState {
     NONE,
@@ -135,30 +160,13 @@ open class IpnViewModel(
   }
 
   init {
-    // A single transition can publish state and identity together. Refresh once,
-    // and ignore a previous account's responses if they arrive late.
-    viewModelScope.launch {
-      combine(
-              Notifier.state,
-              selfNode.map { it?.StableID }.distinctUntilChanged(),
-          ) { state, id ->
-            state to id
-          }
-          .distinctUntilChanged()
-          .collect { loadUserProfiles() }
-    }
-
     TSLog.d(TAG, "Created")
   }
 
   // VPN Control
-  fun startVPN() {
-    UninitializedApp.get().startVPN()
-  }
+  fun startVPN() = UninitializedApp.get().startVPN()
 
-  fun stopVPN() {
-    UninitializedApp.get().stopVPN()
-  }
+  fun stopVPN() = UninitializedApp.get().stopVPN()
 
   // Login/Logout
 
@@ -186,18 +194,6 @@ open class IpnViewModel(
         authKey = authKey,
         completionHandler = completionHandler,
     )
-  }
-
-  // User Profiles
-
-  private fun loadUserProfiles() {
-    val request = ++profileRequest
-    Client(viewModelScope).currentProfile { result ->
-      if (request != profileRequest) return@currentProfile
-      result
-          .onSuccess { loggedInUser.set(if (it.isEmpty()) null else it) }
-          .onFailure { TSLog.e(TAG, "Error loading current profile: ${it.message}") }
-    }
   }
 
   // Exit Node Manipulation
@@ -228,6 +224,62 @@ open class IpnViewModel(
     }
   }
 }
+
+// Match the self identity fields that reset the notifier's network map.
+internal fun Tailcfg.Node.profileIdentity() = Triple(ID, StableID, User)
+
+// Only the connect screens need to distinguish a confirmed blank from a pending or failed read.
+internal data class CurrentProfile(
+    val state: Ipn.State,
+    private val identity: Triple<Long, String, Long>?,
+    private val mutation: AccountMutations.State,
+    val profile: IpnLocal.LoginProfile? = null,
+) {
+  val user = profile?.takeUnless { it.isEmpty() }
+  val needsLogin = state == Ipn.State.NeedsLogin || profile?.isEmpty() == true
+
+  fun matches(state: Ipn.State, self: Tailcfg.Node?): Boolean =
+      this.state == state &&
+          identity == self?.profileIdentity() &&
+          mutation === AccountMutations.state.value &&
+          !mutation.busy
+}
+
+// An account change suspends actions until it finishes. While the read is pending or retrying,
+// an explicit Connect is still possible. A successful blank profile stops the retries.
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun currentProfileUpdates(
+    state: Flow<Ipn.State>,
+    selfNode: Flow<Tailcfg.Node?>,
+    read: suspend () -> Result<IpnLocal.LoginProfile>,
+): Flow<CurrentProfile?> =
+    combine(
+            state,
+            selfNode.map { it?.profileIdentity() }.distinctUntilChanged(),
+            AccountMutations.state,
+            ::Triple,
+        )
+        .distinctUntilChanged()
+        .transformLatest { (state, identity, mutation) ->
+          if (mutation.busy) {
+            emit(null)
+            return@transformLatest
+          }
+          val checking = CurrentProfile(state, identity, mutation)
+          emit(checking)
+          var backoff = 1_000L
+          while (true) {
+            val profile = read().getOrNull()
+            if (mutation !== AccountMutations.state.value) return@transformLatest
+            if (profile != null) {
+              emit(checking.copy(profile = profile))
+              return@transformLatest
+            }
+            delay(backoff)
+            backoff = (backoff * 2).coerceAtMost(30_000L)
+          }
+        }
+        .buffer(0)
 
 // Logout and account changes can leave a final network snapshot on the bus.
 // Invalidate display data at the state boundary even if the UI stays subscribed.

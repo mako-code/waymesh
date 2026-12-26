@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -35,9 +36,29 @@ func taildropSend(t *testing.T, e *androidEnv) {
 func taildropSendAndLeave(t *testing.T, e *androidEnv) {
 	const copies = 3
 	name, content := taildropFile(t, "slow", 4<<10)
+	pending := "files/0-" + name + ".pending"
+	t.Cleanup(func() { e.adb.runAllowError(t, "shell", "run-as", probePackage, "rm", "-f", pending) })
 	shareFromProbe(t, e, name, content, copies)
-	time.Sleep(time.Second)
+	var front string
+	var sharing bool
+	if !waitUntil(func() bool {
+		if _, err := e.adb.runOutputAllowError("shell", "run-as", probePackage, "ls", pending); err != nil {
+			return false
+		}
+		front, sharing = taildropActivities(e.adb.shellOutput(t, "dumpsys", "activity", "-a", "activities"))
+		return sharing && strings.Contains(front, " cmp="+shareActivity+" ")
+	}) {
+		t.Fatalf("never saw ShareActivity in front while opening 0-%s; resumed intent: %s", name, front)
+	}
 	e.adb.shell(t, "input", "keyevent", "BACK")
+	if !waitUntil(func() bool {
+		front, sharing = taildropActivities(e.adb.shellOutput(t, "dumpsys", "activity", "-a", "activities"))
+		return front != "" && !sharing
+	}) {
+		t.Fatalf("ShareActivity did not exit after BACK while opening 0-%s; resumed intent: %s", name, front)
+	}
+	// No -f here: a missing marker means the provider timed out before we saw the exit.
+	e.adb.shell(t, "run-as", probePackage, "rm", pending)
 	for i := range copies {
 		file := fmt.Sprintf("%d-%s", i, name)
 		deadline := time.Now().Add(30 * time.Second)
@@ -87,8 +108,8 @@ func openFromNotification(t *testing.T, e *androidEnv, name string) {
 	e.adb.shell(t, "input", "tap", strconv.Itoa(w/2), strconv.Itoa(h*38/100))
 	var front string
 	if !waitUntil(func() bool {
-		front = e.adb.shellOutput(t, "dumpsys activity activities | grep -E 'ResumedActivity'")
-		return !strings.Contains(front, androidPackage+"/") && !strings.Contains(strings.ToLower(front), "launcher")
+		front, _ = taildropActivities(e.adb.shellOutput(t, "dumpsys", "activity", "-a", "activities"))
+		return openedTaildropTarget(front, name)
 	}) {
 		t.Fatalf("tapping the notification for %s opened neither the file nor its folder:\n%s", name, front)
 	}
@@ -97,6 +118,50 @@ func openFromNotification(t *testing.T, e *androidEnv, name string) {
 		t.Errorf("the notification for %s stayed after it was opened", name)
 	}
 	showMainScreen(t, e)
+}
+
+var shareActivity = androidPackage + "/com.tailscale.ipn.ShareActivity"
+
+// Each activity's history entry includes its launch Intent followed by its state. A stopped
+// viewer can still have the right URI, and a stopped ShareActivity still holds its URI grants.
+func taildropActivities(dump string) (resumedIntent string, shareOpen bool) {
+	var inHistory bool
+	var intent string
+	for line := range strings.Lines(dump) {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "* Hist "):
+			inHistory = true
+			intent = ""
+			// Android 13 closes the ActivityRecord before the task ID.
+			if strings.Contains(line, " "+shareActivity+" ") || strings.Contains(line, " "+shareActivity+"}") {
+				shareOpen = true
+			}
+		case inHistory && strings.HasPrefix(line, "Intent { "):
+			intent = line
+		case inHistory && strings.HasPrefix(line, "state="):
+			if strings.HasPrefix(line, "state=RESUMED ") && resumedIntent == "" {
+				resumedIntent = intent
+			}
+			inHistory = false
+		}
+	}
+	return resumedIntent, shareOpen
+}
+
+func openedTaildropTarget(intent, name string) bool {
+	// pickTaildropFolder selects Documents on the emulator's primary storage.
+	const tree = "dat=content://com.android.externalstorage.documents/tree/primary%3ADocuments"
+	const dir = tree + "/document/primary%3ADocuments"
+	fields := strings.Fields(intent)
+	if !slices.Contains(fields, "act=android.intent.action.VIEW") ||
+		!strings.Contains(intent, " cmp=") || strings.Contains(intent, "cmp="+androidPackage+"/") ||
+		strings.Contains(intent, "ResolverActivity") || strings.Contains(strings.ToLower(intent), "launcher") {
+		return false
+	}
+	return slices.Contains(fields, dir+"%2F"+url.PathEscape(name)) ||
+		(slices.Contains(fields, "typ=vnd.android.document/directory") &&
+			(slices.Contains(fields, dir) || slices.Contains(fields, tree)))
 }
 
 func waitUntil(done func() bool) bool {
